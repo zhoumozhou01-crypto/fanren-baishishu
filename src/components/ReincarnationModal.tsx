@@ -5,6 +5,7 @@ import {
   Check,
   RotateCcw,
   Sparkles,
+  BookOpen,
 } from 'lucide-react';
 import {
   APTITUDE_TIERS,
@@ -25,6 +26,7 @@ interface Props {
   state: CharacterState;
   settlement: SettlementData;
   onConfirmNextLife: (plan: ReincarnationPurchasePlan) => void;
+  onReviewStory?: () => void;
 }
 
 export const ReincarnationModal: React.FC<Props> = ({
@@ -32,6 +34,7 @@ export const ReincarnationModal: React.FC<Props> = ({
   state,
   settlement,
   onConfirmNextLife,
+  onReviewStory,
 }) => {
   const basePoints = state.heritage.points + settlement.pointsEarned;
 
@@ -64,7 +67,6 @@ export const ReincarnationModal: React.FC<Props> = ({
     return total;
   }, [aptIdx, compIdx, bloodIdx, traits, singleOpts, state.heritage]);
 
-  if (!open) return null;
 
   const remaining = basePoints - spent;
   const ratingInfo = RATING_META[settlement.rating] ?? RATING_META['坚韧'];
@@ -125,7 +127,8 @@ export const ReincarnationModal: React.FC<Props> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex flex-col"
+      className={`fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex flex-col ${open ? '' : 'hidden'}`}
+      aria-hidden={!open}
       role="dialog"
       aria-modal="true"
       aria-label="百世书轮回结算阁"
@@ -140,9 +143,24 @@ export const ReincarnationModal: React.FC<Props> = ({
             第 {state.lifeNumber} 世「{state.identity.name}」尘埃落定
           </p>
         </div>
-        <div className="text-right font-sans-ui">
-          <div className="text-[10px] text-[var(--text-muted)]">可用轮回点数</div>
-          <div className="text-xl font-bold text-[var(--accent-gold)]">{remaining}</div>
+        <div className="flex items-center gap-3">
+          <div className="text-right font-sans-ui">
+            <div className="text-[10px] text-[var(--text-muted)]">可用轮回点数</div>
+            <div className="text-xl font-bold text-[var(--accent-gold)]">{remaining}</div>
+          </div>
+          {onReviewStory && (
+            <button
+              type="button"
+              data-testid="review-story-btn"
+              onClick={onReviewStory}
+              className="shrink-0 px-2.5 py-1.5 rounded-xl border border-[var(--accent-gold-border)] bg-[var(--bg-surface-2)] text-[11px] font-sans-ui font-medium text-[var(--text-primary)] hover:border-[var(--accent-gold)] flex items-center gap-1"
+              aria-label="回看剧情，暂缓结算"
+              title="暂缓结算，回看剧情"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-[var(--accent-gold)]" />
+              回看剧情
+            </button>
+          )}
         </div>
       </div>
 

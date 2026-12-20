@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpenCheck,
   BookMarked,
   Brain,
   ChevronDown,
@@ -42,6 +43,7 @@ import {
 import { AttributesDrawer } from './AttributesDrawer';
 import { MemoryVaultDrawer } from './MemoryVaultDrawer';
 import { ReincarnationModal } from './ReincarnationModal';
+import { StoryRichText } from './StoryRichText';
 
 interface Props {
   save: SaveSlot;
@@ -75,6 +77,8 @@ export const GamePlay: React.FC<Props> = ({
   const [memoryNotice, setMemoryNotice] = useState<string | null>(null);
   const [expandedRecallIds, setExpandedRecallIds] = useState<Record<string, boolean>>({});
   const [choicesExpanded, setChoicesExpanded] = useState(true);
+  // 待结算状态（save.pendingSettlement）与结算阁是否展开相互独立：死亡时不自动弹窗遮挡临终剧情
+  const [settlementModalOpen, setSettlementModalOpen] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
@@ -279,6 +283,11 @@ export const GamePlay: React.FC<Props> = ({
     abortRef.current?.abort();
   };
 
+  // 撤回 / 重新生成会清除待结算状态，同步收起结算阁
+  useEffect(() => {
+    if (!save.pendingSettlement) setSettlementModalOpen(false);
+  }, [save.pendingSettlement]);
+
   const handleUndo = () => {
     if (streaming || save.messages.length === 0) return;
     const msgs = [...save.messages];
@@ -345,6 +354,8 @@ export const GamePlay: React.FC<Props> = ({
       const cause =
         nextState.hp <= 0 ? '气血枯竭，道消身陨（面板微调）' : '寿元耗尽，大限已至（面板微调）';
       setDrawerOpen(false);
+      // 面板手动微调触发死亡：直接弹出结算阁（仍可点「回看剧情」临时收起）
+      setSettlementModalOpen(true);
       onUpdateSave({
         ...save,
         state: nextState,
@@ -373,6 +384,7 @@ export const GamePlay: React.FC<Props> = ({
     });
     const nextSave = executeReincarnation(save, plan);
     openingTriggeredForLife.current = '';
+    setSettlementModalOpen(false);
     onUpdateSave(nextSave);
   };
 
@@ -529,7 +541,6 @@ export const GamePlay: React.FC<Props> = ({
               );
             }
 
-            const paragraphs = msg.content.split(/\n+/).filter((p) => p.trim());
             return (
               <article key={msg.id} className="space-y-2.5">
                 {msg.highlightEvent && (
@@ -553,11 +564,10 @@ export const GamePlay: React.FC<Props> = ({
                   </div>
                 )}
 
-                <div className="scroll-card rounded-2xl px-4 py-4 text-[15px] text-[var(--text-primary)] narrative-prose">
-                  {paragraphs.map((p, i) => (
-                    <p key={i}>{p}</p>
-                  ))}
-                </div>
+                <StoryRichText
+                  text={msg.content}
+                  className="scroll-card rounded-2xl px-4 py-4 text-[15px] text-[var(--text-primary)] narrative-prose"
+                />
 
                 {/* Delta pills */}
                 {msg.deltas && msg.deltas.length > 0 && (
@@ -714,10 +724,7 @@ export const GamePlay: React.FC<Props> = ({
           {streaming && (
             <article className="scroll-card rounded-2xl px-4 py-4 text-[15px] text-[var(--text-primary)] narrative-prose border-[var(--accent-gold-border)]">
               {streamDisplay ? (
-                streamDisplay
-                  .split(/\n+/)
-                  .filter((p) => p.trim())
-                  .map((p, i) => <p key={i}>{p}</p>)
+                <StoryRichText text={streamDisplay} />
               ) : (
                 <div className="flex items-center gap-2 text-xs font-sans-ui text-[var(--accent-gold)]">
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -770,6 +777,36 @@ export const GamePlay: React.FC<Props> = ({
       {!save.isEnded && (
         <footer className="shrink-0 safe-bottom bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-subtle)] px-3 pt-2 pb-2 font-sans-ui">
           <div className="max-w-2xl mx-auto space-y-2">
+            {save.pendingSettlement && !streaming ? (
+              <div
+                data-testid="life-end-banner"
+                className="life-end-banner gold-frame rounded-2xl px-3.5 py-3 space-y-2.5 text-center"
+              >
+                <div className="flex items-center justify-center gap-2 text-xs text-[var(--text-secondary)] leading-relaxed">
+                  <span className="seal-stamp shrink-0 px-1.5 py-0.5 rounded text-[10px] font-bold">终</span>
+                  <span>
+                    此世已终 ·{' '}
+                    {(() => {
+                      const cause = save.pendingSettlement?.causeOfDeath ?? '';
+                      const lifespanEnded =
+                        s.age >= s.maxAge || /寿|坐化|大限/.test(cause);
+                      return lifespanEnded ? '寿尽坐化' : '道消身陨';
+                    })()}
+                    ，请阅毕残卷后开启轮回
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="open-settlement-btn"
+                  onClick={() => setSettlementModalOpen(true)}
+                  className="w-full py-3 px-4 rounded-xl bg-[var(--accent-gold)] text-[#14100b] font-bold text-sm flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition"
+                >
+                  <BookOpenCheck className="w-4 h-4" />
+                  【翻开百世书 · 进入轮回结算】
+                </button>
+              </div>
+            ) : (
+            <>
             {/* Collapsible Choices */}
             {!streaming && activeChoices.length > 0 && !save.pendingSettlement && (
               <div>
@@ -841,6 +878,8 @@ export const GamePlay: React.FC<Props> = ({
                 </button>
               )}
             </form>
+            </>
+            )}
           </div>
         </footer>
       )}
@@ -865,13 +904,15 @@ export const GamePlay: React.FC<Props> = ({
         onUpdateState={handleManualStateUpdate}
       />
 
-      {/* Reincarnation Settlement Modal */}
+      {/* Reincarnation Settlement Modal — kept mounted while pending so drafted purchases survive "回看剧情" */}
       {save.pendingSettlement && (
         <ReincarnationModal
-          open={Boolean(save.pendingSettlement)}
+          key={`${save.id}-${save.state.lifeNumber}`}
+          open={settlementModalOpen}
           state={save.state}
           settlement={save.pendingSettlement}
           onConfirmNextLife={handleConfirmNextLife}
+          onReviewStory={() => setSettlementModalOpen(false)}
         />
       )}
     </div>

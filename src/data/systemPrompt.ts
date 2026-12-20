@@ -126,7 +126,10 @@ ${pinnedMemoriesText}
 ${recalledMemoriesText}
 
 【前世纪要与早年压缩记忆】
-${pastLivesText}${save.compressedMemory ? `\n\n本世早年压缩纪要：\n${save.compressedMemory}` : ''}`;
+${pastLivesText}${save.compressedMemory ? `\n\n本世早年压缩纪要：\n${save.compressedMemory}` : ''}
+
+【正文排版建议】
+正文中人物说话请使用中文双引号“……”；对重要人名、境界、功法宝物、关键线索与交易数额可适度使用 **重点** 或【专名】标注（每段控制在 2~5 处，保持古典克制质感）。`;
 }
 
 export function buildSystemPrompt(

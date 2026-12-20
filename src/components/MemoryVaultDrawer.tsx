@@ -69,7 +69,8 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
   onMemoriesChanged,
 }) => {
   const [memories, setMemories] = useState<MemoryItem[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const loadedSaveIdRef = useRef<string | null>(null);
 
   const [categoryFilter, setCategoryFilter] = useState<'all' | MemoryCategory>('all');
   const [lifeFilter, setLifeFilter] = useState<'all' | number>('all');
@@ -91,9 +92,14 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
   const currentEmbModel = resolveEmbeddingCredentials(apiConfig).model.trim();
 
   const reload = async () => {
-    setLoading(true);
+    // 首次加载 / 切换存档时清空旧列表并显示加载态，避免闪现「共 0 条 / 暂无符合条件」
+    if (loadedSaveIdRef.current !== saveId) {
+      setMemories([]);
+      setLoading(true);
+    }
     const list = await getMemoriesBySaveId(saveId);
     setMemories(list);
+    loadedSaveIdRef.current = saveId;
     setLoading(false);
   };
 
@@ -387,13 +393,13 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
           <div className="flex items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-secondary)]">
               <span>
-                共 <strong className="text-[var(--text-primary)]">{stats.total}</strong> 条
+                共 <strong className="text-[var(--text-primary)]">{loading ? '—' : stats.total}</strong> 条
               </span>
               <span>
                 常驻置顶 <strong className="text-[var(--accent-gold)]">{stats.pinnedCount}</strong>
               </span>
               <span>
-                {stats.vectorizedCount}/{stats.total} 已向量化
+                {loading ? '—' : `${stats.vectorizedCount}/${stats.total}`} 已向量化
               </span>
             </div>
 
@@ -547,7 +553,7 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
         {/* Memory List */}
         <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-2.5 font-sans-ui text-xs">
           {loading ? (
-            <div className="text-center py-8 text-[var(--text-muted)]">正在翻阅百世记忆卷…</div>
+            <div className="text-center py-8 text-[var(--text-muted)]">正在翻阅前尘记忆…</div>
           ) : displayedMemories.length === 0 ? (
             <div className="scroll-card rounded-2xl p-5 text-center space-y-1.5">
               <p className="text-sm text-[var(--text-secondary)]">暂无符合条件的记忆条目</p>
