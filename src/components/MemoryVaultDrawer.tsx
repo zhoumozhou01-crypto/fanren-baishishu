@@ -1,0 +1,882 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Brain,
+  CheckCircle2,
+  Edit3,
+  Pin,
+  PinOff,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Square,
+  Star,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  deleteMemory,
+  getMemoriesBySaveId,
+  putMemory,
+} from '../services/memoryDb';
+import {
+  embedMemoryItemsInBackground,
+  hasUsableEmbeddingConfig,
+  MEMORY_CATEGORIES_LIST,
+  MEMORY_CATEGORY_META,
+  resolveEmbeddingCredentials,
+  retrieveMemoriesForTurn,
+} from '../services/memoryRag';
+import type { ApiConfig, MemoryCategory, MemoryItem } from '../types/game';
+
+interface Props {
+  open: boolean;
+  saveId: string;
+  currentLifeNumber: number;
+  apiConfig: ApiConfig;
+  refreshToken: number;
+  onClose: () => void;
+  onMemoriesChanged?: () => void;
+}
+
+interface EditorForm {
+  id?: string;
+  category: MemoryCategory;
+  title: string;
+  content: string;
+  tagsText: string;
+  importance: 1 | 2 | 3 | 4 | 5;
+  pinned: boolean;
+}
+
+const EMPTY_FORM: EditorForm = {
+  category: 'karma',
+  title: '',
+  content: '',
+  tagsText: '',
+  importance: 3,
+  pinned: false,
+};
+
+export const MemoryVaultDrawer: React.FC<Props> = ({
+  open,
+  saveId,
+  currentLifeNumber,
+  apiConfig,
+  refreshToken,
+  onClose,
+  onMemoriesChanged,
+}) => {
+  const [memories, setMemories] = useState<MemoryItem[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  const [categoryFilter, setCategoryFilter] = useState<'all' | MemoryCategory>('all');
+  const [lifeFilter, setLifeFilter] = useState<'all' | number>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchScores, setSearchScores] = useState<Map<string, number> | null>(null);
+  const [searchEngine, setSearchEngine] = useState<'vector' | 'lexical' | null>(null);
+  const [searching, setSearching] = useState(false);
+
+  const [rebuilding, setRebuilding] = useState(false);
+  const [rebuildProgress, setRebuildProgress] = useState<{ done: number; total: number } | null>(null);
+  const [rebuildNotice, setRebuildNotice] = useState<string | null>(null);
+  const rebuildAbortRef = useRef<AbortController | null>(null);
+
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editorForm, setEditorForm] = useState<EditorForm>(EMPTY_FORM);
+
+  const vectorReady = hasUsableEmbeddingConfig(apiConfig);
+  const currentEmbModel = resolveEmbeddingCredentials(apiConfig).model.trim();
+
+  const reload = async () => {
+    setLoading(true);
+    const list = await getMemoriesBySaveId(saveId);
+    setMemories(list);
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    void reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, saveId, refreshToken]);
+
+  useEffect(() => {
+    return () => {
+      rebuildAbortRef.current?.abort();
+    };
+  }, []);
+
+  // Live / debounced search recall
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q) {
+      setSearchScores(null);
+      setSearchEngine(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setSearching(true);
+      const res = await retrieveMemoriesForTurn({
+        memories,
+        queryText: q,
+        currentLifeNumber,
+        apiConfig,
+        topK: memories.length || 10,
+        includePinnedInSearch: true,
+      });
+      if (!cancelled) {
+        const map = new Map<string, number>();
+        for (const r of res.recalled) {
+          map.set(r.item.id, r.score);
+        }
+        setSearchScores(map);
+        setSearchEngine(res.engine);
+        setSearching(false);
+      }
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery, memories, currentLifeNumber, apiConfig]);
+
+  const stats = useMemo(() => {
+    const total = memories.length;
+    const pinnedCount = memories.filter((m) => m.pinned).length;
+    const vectorizedCount = memories.filter(
+      (m) => Array.isArray(m.embedding) && m.embedding.length > 0
+    ).length;
+    const outdatedCount =
+      vectorReady && currentEmbModel
+        ? memories.filter(
+            (m) =>
+              Array.isArray(m.embedding) &&
+              m.embedding.length > 0 &&
+              m.embeddingModel &&
+              m.embeddingModel !== currentEmbModel
+          ).length
+        : 0;
+    const lifeNumbers = Array.from(new Set(memories.map((m) => m.lifeNumber))).sort((a, b) => a - b);
+    return { total, pinnedCount, vectorizedCount, outdatedCount, lifeNumbers };
+  }, [memories, vectorReady, currentEmbModel]);
+
+  const displayedMemories = useMemo(() => {
+    let list = memories.filter((m) => {
+      if (categoryFilter !== 'all' && m.category !== categoryFilter) return false;
+      if (lifeFilter !== 'all' && m.lifeNumber !== lifeFilter) return false;
+      return true;
+    });
+
+    if (searchScores) {
+      list = [...list].sort((a, b) => (searchScores.get(b.id) ?? 0) - (searchScores.get(a.id) ?? 0));
+    } else {
+      list = [...list].sort((a, b) => {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+        if (a.status !== b.status) return a.status === 'active' ? -1 : 1;
+        return b.updatedAt - a.updatedAt;
+      });
+    }
+    return list;
+  }, [memories, categoryFilter, lifeFilter, searchScores]);
+
+  if (!open) return null;
+
+  const handleTogglePin = async (item: MemoryItem) => {
+    const updated: MemoryItem = {
+      ...item,
+      pinned: !item.pinned,
+      updatedAt: Date.now(),
+    };
+    await putMemory(updated);
+    setMemories((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+    onMemoriesChanged?.();
+  };
+
+  const handleToggleStatus = async (item: MemoryItem) => {
+    const updated: MemoryItem = {
+      ...item,
+      status: item.status === 'active' ? 'resolved' : 'active',
+      updatedAt: Date.now(),
+    };
+    await putMemory(updated);
+    setMemories((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+    onMemoriesChanged?.();
+  };
+
+  const handleConfirmDelete = async (id: string) => {
+    await deleteMemory(id);
+    setMemories((prev) => prev.filter((m) => m.id !== id));
+    setDeleteConfirmId(null);
+    onMemoriesChanged?.();
+  };
+
+  const openCreateEditor = () => {
+    setEditorForm({ ...EMPTY_FORM });
+    setEditorOpen(true);
+  };
+
+  const openEditEditor = (item: MemoryItem) => {
+    setEditorForm({
+      id: item.id,
+      category: item.category,
+      title: item.title,
+      content: item.content,
+      tagsText: item.tags.join('、'),
+      importance: item.importance,
+      pinned: item.pinned,
+    });
+    setEditorOpen(true);
+  };
+
+  const handleSaveEditor = async () => {
+    const title = editorForm.title.trim();
+    const content = editorForm.content.trim();
+    if (!title || !content) return;
+
+    const tags = editorForm.tagsText
+      .split(/[、,，\s]+/)
+      .map((x) => x.trim())
+      .filter(Boolean)
+      .slice(0, 12);
+
+    const now = Date.now();
+    const existing = editorForm.id ? memories.find((m) => m.id === editorForm.id) : undefined;
+    const contentChanged = !existing || existing.content !== content || existing.title !== title;
+
+    const item: MemoryItem = existing
+      ? {
+          ...existing,
+          category: editorForm.category,
+          title,
+          content,
+          tags,
+          importance: editorForm.importance,
+          pinned: editorForm.pinned,
+          embedding: contentChanged ? null : existing.embedding,
+          embeddingModel: contentChanged ? null : existing.embeddingModel,
+          updatedAt: now,
+        }
+      : {
+          id: `mem-${now}-${Math.random().toString(36).slice(2, 7)}`,
+          saveId,
+          lifeNumber: currentLifeNumber,
+          category: editorForm.category,
+          title,
+          content,
+          tags,
+          importance: editorForm.importance,
+          pinned: editorForm.pinned,
+          status: 'active',
+          embedding: null,
+          embeddingModel: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+
+    await putMemory(item);
+    setMemories((prev) =>
+      existing ? prev.map((m) => (m.id === item.id ? item : m)) : [item, ...prev]
+    );
+    setEditorOpen(false);
+    onMemoriesChanged?.();
+
+    if (vectorReady && contentChanged) {
+      void embedMemoryItemsInBackground(apiConfig, [item], (_d, _t, updated) => {
+        if (updated) {
+          setMemories((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+        }
+      });
+    }
+  };
+
+  const handleRebuildVectors = async () => {
+    if (!vectorReady) {
+      setRebuildNotice('请先在「模型设置 -> 记忆与向量模型」中开启语义向量增强并填写 API Key。');
+      return;
+    }
+    if (memories.length === 0) {
+      setRebuildNotice('当前记忆阁暂无条目可重建向量。');
+      return;
+    }
+
+    const controller = new AbortController();
+    rebuildAbortRef.current = controller;
+    setRebuilding(true);
+    setRebuildNotice(null);
+    setRebuildProgress({ done: 0, total: memories.length });
+
+    const res = await embedMemoryItemsInBackground(
+      apiConfig,
+      memories,
+      (done, total, updatedItem) => {
+        setRebuildProgress({ done, total });
+        if (updatedItem) {
+          setMemories((prev) => prev.map((m) => (m.id === updatedItem.id ? updatedItem : m)));
+        }
+      },
+      controller.signal
+    );
+
+    setRebuilding(false);
+    rebuildAbortRef.current = null;
+    if (res.aborted) {
+      setRebuildNotice(`已中止重建（已完成 ${res.succeeded} 条）。`);
+    } else if (res.failed > 0) {
+      setRebuildNotice(`向量重建结束：成功 ${res.succeeded} 条，失败 ${res.failed} 条。`);
+    } else {
+      setRebuildNotice(`全部 ${res.succeeded} 条记忆向量已更新（模型：${currentEmbModel}）。`);
+    }
+    onMemoriesChanged?.();
+  };
+
+  const handleAbortRebuild = () => {
+    rebuildAbortRef.current?.abort();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-black/75 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-label="百世记忆阁"
+    >
+      <div className="scroll-card w-full max-w-md h-full flex flex-col border-l border-[var(--accent-gold-border)]">
+        {/* Header */}
+        <div className="safe-top px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Brain className="w-4 h-4 text-[var(--accent-gold)] shrink-0" />
+            <h2 className="text-base font-bold text-[var(--text-primary)] truncate">百世记忆阁</h2>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-sans-ui font-semibold shrink-0 border ${
+                vectorReady
+                  ? 'bg-[var(--accent-jade-soft)] border-[var(--accent-jade)]/40 text-[var(--accent-jade)]'
+                  : 'bg-[var(--accent-gold-soft)] border-[var(--accent-gold-border)] text-[var(--accent-gold)]'
+              }`}
+            >
+              {vectorReady ? '向量语义' : '本地词法'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            aria-label="关闭记忆阁"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Top Overview & Rebuild Bar */}
+        <div className="px-3.5 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] font-sans-ui text-xs space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-secondary)]">
+              <span>
+                共 <strong className="text-[var(--text-primary)]">{stats.total}</strong> 条
+              </span>
+              <span>
+                常驻置顶 <strong className="text-[var(--accent-gold)]">{stats.pinnedCount}</strong>
+              </span>
+              <span>
+                {stats.vectorizedCount}/{stats.total} 已向量化
+              </span>
+            </div>
+
+            {rebuilding ? (
+              <button
+                type="button"
+                onClick={handleAbortRebuild}
+                className="shrink-0 px-2.5 py-1 rounded-lg bg-[var(--accent-seal)] text-white text-[11px] font-bold flex items-center gap-1"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                中止
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleRebuildVectors}
+                className="shrink-0 px-2.5 py-1 rounded-lg border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] text-[11px] font-medium flex items-center gap-1"
+              >
+                <RefreshCw className="w-3 h-3" />
+                一键重建全部向量
+              </button>
+            )}
+          </div>
+
+          {rebuilding && rebuildProgress && (
+            <div className="space-y-1">
+              <div className="flex justify-between text-[10px] text-[var(--accent-gold)]">
+                <span>正在后台计算向量…</span>
+                <span>
+                  已完成 {rebuildProgress.done} / {rebuildProgress.total}
+                </span>
+              </div>
+              <div className="h-1.5 rounded-full bg-[var(--bg-surface-2)] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[var(--accent-gold)] transition-all"
+                  style={{
+                    width: `${Math.round(
+                      (rebuildProgress.done / Math.max(1, rebuildProgress.total)) * 100
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {stats.pinnedCount > 8 && (
+            <div className="flex items-center gap-1.5 text-[11px] text-[var(--accent-gold)]">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span>当前常驻置顶已超过 8 条，建议仅保留最核心的羁绊与执念以节省上下文。</span>
+            </div>
+          )}
+
+          {stats.outdatedCount > 0 && (
+            <div className="flex items-center gap-1.5 text-[11px] text-[var(--accent-gold)]">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                检测到 {stats.outdatedCount} 条记忆由旧向量模型生成，建议点击「一键重建全部向量」。
+              </span>
+            </div>
+          )}
+
+          {rebuildNotice && (
+            <div className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-2)] text-[11px] text-[var(--text-secondary)]">
+              {rebuildNotice}
+            </div>
+          )}
+        </div>
+
+        {/* Search & Filter Bar */}
+        <div className="px-3.5 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 font-sans-ui space-y-2">
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="输入自然语言试测召回（如：青云集、刀祖古墓）"
+                className="w-full rounded-xl pl-8 pr-7 py-1.5 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-gold)]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  aria-label="清空搜索"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <select
+              aria-label="按世数筛选"
+              value={lifeFilter === 'all' ? 'all' : String(lifeFilter)}
+              onChange={(e) =>
+                setLifeFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))
+              }
+              className="shrink-0 rounded-xl px-2 py-1.5 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+            >
+              <option value="all">全部世数</option>
+              {stats.lifeNumbers.map((n) => (
+                <option key={n} value={n}>
+                  第 {n} 世
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {searchQuery.trim() && (
+            <div className="text-[10px] text-[var(--text-muted)] flex items-center justify-between">
+              <span>
+                {searching
+                  ? '正在计算召回相关度…'
+                  : `试测检索引擎：${searchEngine === 'vector' ? '语义向量混合' : '本地中文词法'}`}
+              </span>
+              <span>按相关度降序排列</span>
+            </div>
+          )}
+
+          {/* Category pills (wrapped cleanly, zero page overflow) */}
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => setCategoryFilter('all')}
+              className={`px-2 py-0.5 rounded-full text-[11px] border transition ${
+                categoryFilter === 'all'
+                  ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)] text-[#14100b] font-bold'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
+              }`}
+            >
+              全部
+            </button>
+            {MEMORY_CATEGORIES_LIST.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setCategoryFilter(cat)}
+                className={`px-2 py-0.5 rounded-full text-[11px] border transition ${
+                  categoryFilter === cat
+                    ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)] text-[#14100b] font-bold'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
+                }`}
+              >
+                {MEMORY_CATEGORY_META[cat].shortLabel}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Memory List */}
+        <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-2.5 font-sans-ui text-xs">
+          {loading ? (
+            <div className="text-center py-8 text-[var(--text-muted)]">正在翻阅百世记忆卷…</div>
+          ) : displayedMemories.length === 0 ? (
+            <div className="scroll-card rounded-2xl p-5 text-center space-y-1.5">
+              <p className="text-sm text-[var(--text-secondary)]">暂无符合条件的记忆条目</p>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                游玩过程中重要人物、地点、因果会自动铭刻于此，也可点击下方「+ 手动铭刻记忆」录入。
+              </p>
+            </div>
+          ) : (
+            displayedMemories.map((item) => {
+              const score = searchScores?.get(item.id);
+              const hasVec = Array.isArray(item.embedding) && item.embedding.length > 0;
+              const isOutdated =
+                hasVec && vectorReady && currentEmbModel && item.embeddingModel !== currentEmbModel;
+              const isConfirmingDelete = deleteConfirmId === item.id;
+
+              return (
+                <div
+                  key={item.id}
+                  data-testid="memory-card"
+                  className={`scroll-card rounded-2xl p-3 space-y-2 transition ${
+                    item.pinned
+                      ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)]/40'
+                      : ''
+                  } ${item.status === 'resolved' ? 'opacity-75' : ''}`}
+                >
+                  {/* Card Top Meta */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      <span className="seal-stamp px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0">
+                        第 {item.lifeNumber} 世
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface-2)] text-[var(--accent-gold)] text-[10px] font-medium">
+                        {MEMORY_CATEGORY_META[item.category]?.label ?? '记事'}
+                      </span>
+                      {item.pinned && (
+                        <span className="px-1.5 py-0.5 rounded bg-[var(--accent-gold)] text-[#14100b] text-[10px] font-bold">
+                          常驻置顶
+                        </span>
+                      )}
+                      {item.status === 'resolved' && (
+                        <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface-2)] text-[var(--text-muted)] text-[10px]">
+                          已了结
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {score !== undefined && (
+                        <span
+                          data-testid="memory-score-badge"
+                          className="px-1.5 py-0.5 rounded-md bg-[var(--accent-jade-soft)] text-[var(--accent-jade)] text-[10px] font-bold"
+                        >
+                          相关度 {Math.round(score * 100)}%
+                        </span>
+                      )}
+                      <span
+                        title={
+                          isOutdated
+                            ? '向量模型已切换，建议重建'
+                            : hasVec
+                              ? `已向量化（${item.embeddingModel || '未知模型'}）`
+                              : '待向量化'
+                        }
+                        className={`w-2 h-2 rounded-full ${
+                          isOutdated
+                            ? 'bg-amber-400'
+                            : hasVec
+                              ? 'bg-[var(--accent-jade)]'
+                              : 'bg-[var(--text-muted)]/50'
+                        }`}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Title & Stars */}
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold font-serif text-[var(--text-primary)] break-words">
+                      {item.title}
+                    </h3>
+                    <div className="flex items-center gap-0.5 shrink-0" aria-label={`重要度 ${item.importance} 星`}>
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <Star
+                          key={n}
+                          className={`w-3 h-3 ${
+                            n <= item.importance
+                              ? 'text-[var(--accent-gold)] fill-[var(--accent-gold)]'
+                              : 'text-[var(--text-muted)]/35'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Content */}
+                  <p className="text-xs leading-relaxed text-[var(--text-secondary)] break-words">
+                    {item.content}
+                  </p>
+
+                  {/* Tags */}
+                  {item.tags.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {item.tags.map((tag, i) => (
+                        <span
+                          key={i}
+                          className="px-1.5 py-0.5 rounded bg-[var(--bg-surface-2)] text-[10px] text-[var(--text-muted)]"
+                        >
+                          #{tag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Quick Actions */}
+                  {isConfirmingDelete ? (
+                    <div className="pt-1.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-[var(--accent-seal)] font-medium">
+                        确定抹去这条记忆？
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setDeleteConfirmId(null)}
+                          className="px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)]"
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleConfirmDelete(item.id)}
+                          className="px-2.5 py-1 rounded-lg bg-[var(--accent-seal)] text-white text-[11px] font-bold"
+                        >
+                          确认删除
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="pt-1.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-1 text-[11px]">
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleTogglePin(item)}
+                          className={`px-2 py-1 rounded-lg flex items-center gap-1 transition ${
+                            item.pinned
+                              ? 'bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] font-semibold'
+                              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-2)]'
+                          }`}
+                        >
+                          {item.pinned ? (
+                            <>
+                              <PinOff className="w-3 h-3" />
+                              取消置顶
+                            </>
+                          ) : (
+                            <>
+                              <Pin className="w-3 h-3" />
+                              置顶
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleStatus(item)}
+                          className="px-2 py-1 rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-surface-2)] flex items-center gap-1"
+                        >
+                          {item.status === 'active' ? (
+                            <>
+                              <CheckCircle2 className="w-3 h-3" />
+                              标记已了结
+                            </>
+                          ) : (
+                            <>
+                              <RotateCcw className="w-3 h-3" />
+                              重启
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => openEditEditor(item)}
+                          className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--accent-gold)]"
+                          aria-label="编辑记忆"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteConfirmId(item.id)}
+                          className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--accent-seal)]"
+                          aria-label="删除记忆"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Bottom Sticky Add Button */}
+        <div className="safe-bottom px-4 pt-2.5 pb-2.5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface-2)] font-sans-ui">
+          <button
+            type="button"
+            onClick={openCreateEditor}
+            className="w-full py-2.5 px-4 rounded-xl bg-[var(--accent-gold)] text-[#14100b] font-bold text-sm flex items-center justify-center gap-1.5 shadow-sm"
+          >
+            <Plus className="w-4 h-4" />
+            手动铭刻记忆
+          </button>
+        </div>
+
+        {/* Inline Editor Modal */}
+        {editorOpen && (
+          <div
+            className="fixed inset-0 z-60 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label={editorForm.id ? '编辑记忆' : '手动铭刻记忆'}
+          >
+            <div className="scroll-card w-full max-w-md rounded-t-2xl sm:rounded-2xl border-[var(--accent-gold-border)] p-4 space-y-3 font-sans-ui text-xs">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-[var(--accent-gold)]">
+                  {editorForm.id ? '修订记忆条目' : '手动铭刻新记忆'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setEditorOpen(false)}
+                  className="p-1 text-[var(--text-muted)]"
+                  aria-label="关闭编辑器"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[var(--text-secondary)] mb-1">分类</label>
+                  <select
+                    value={editorForm.category}
+                    onChange={(e) =>
+                      setEditorForm({ ...editorForm, category: e.target.value as MemoryCategory })
+                    }
+                    className="w-full rounded-xl px-2.5 py-2 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                  >
+                    {MEMORY_CATEGORIES_LIST.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {MEMORY_CATEGORY_META[cat].label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[var(--text-secondary)] mb-1">重要度（1~5 星）</label>
+                  <select
+                    value={editorForm.importance}
+                    onChange={(e) =>
+                      setEditorForm({
+                        ...editorForm,
+                        importance: Number(e.target.value) as 1 | 2 | 3 | 4 | 5,
+                      })
+                    }
+                    className="w-full rounded-xl px-2.5 py-2 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--accent-gold)]"
+                  >
+                    {[5, 4, 3, 2, 1].map((n) => (
+                      <option key={n} value={n}>
+                        {n} 星
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[var(--text-secondary)] mb-1">记忆标题</label>
+                <input
+                  type="text"
+                  value={editorForm.title}
+                  onChange={(e) => setEditorForm({ ...editorForm, title: e.target.value })}
+                  placeholder="如：青云集黑市张掌柜"
+                  className="w-full rounded-xl px-3 py-2 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[var(--text-secondary)] mb-1">记忆内容（50~200 字精炼事实）</label>
+                <textarea
+                  rows={4}
+                  value={editorForm.content}
+                  onChange={(e) => setEditorForm({ ...editorForm, content: e.target.value })}
+                  placeholder="记下关键人物关系、秘境坐标、未了仇怨或重要承诺…"
+                  className="w-full rounded-xl px-3 py-2 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-primary)] leading-relaxed"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[var(--text-secondary)] mb-1">实体关键词标签（顿号或逗号分隔）</label>
+                <input
+                  type="text"
+                  value={editorForm.tagsText}
+                  onChange={(e) => setEditorForm({ ...editorForm, tagsText: e.target.value })}
+                  placeholder="如：青云集、张掌柜、黑市"
+                  className="w-full rounded-xl px-3 py-2 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                />
+              </div>
+
+              <label className="flex items-center gap-2 text-[var(--text-secondary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={editorForm.pinned}
+                  onChange={(e) => setEditorForm({ ...editorForm, pinned: e.target.checked })}
+                  className="w-4 h-4 accent-[var(--accent-gold)]"
+                />
+                <span>常驻置顶（每回合强制注入 Prompt，不占检索名额）</span>
+              </label>
+
+              <div className="safe-bottom grid grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setEditorOpen(false)}
+                  className="py-2.5 rounded-xl border border-[var(--border-subtle)] text-[var(--text-secondary)] font-medium"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  disabled={!editorForm.title.trim() || !editorForm.content.trim()}
+                  onClick={handleSaveEditor}
+                  className="py-2.5 rounded-xl bg-[var(--accent-gold)] text-[#14100b] font-bold disabled:opacity-40"
+                >
+                  保存铭刻
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

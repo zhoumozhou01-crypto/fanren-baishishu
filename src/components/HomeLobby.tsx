@@ -10,6 +10,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { getMemoriesBySaveId, putMemoriesBulk } from '../services/memoryDb';
 import { exportSaveToJson, parseImportedSaveJson } from '../services/storage';
 import type { ApiConfig, SaveSlot, ThemeMode } from '../types/game';
 
@@ -63,8 +64,20 @@ export const HomeLobby: React.FC<Props> = ({
       const text = await file.text();
       const parsed = parseImportedSaveJson(text);
       if (parsed.ok) {
+        if (parsed.memories.length > 0) {
+          await putMemoriesBulk(parsed.memories);
+        }
         onImportSave(parsed.save);
-        setImportMsg({ ok: true, text: `已导入存档「${parsed.save.title}」（第 ${parsed.save.state.lifeNumber} 世）` });
+        const memHint =
+          parsed.memories.length > 0
+            ? apiConfig.embedding?.enabled
+              ? `，已恢复 ${parsed.memories.length} 条记忆（可进入「记忆阁」一键后台重建向量）`
+              : `，已恢复 ${parsed.memories.length} 条记忆`
+            : '';
+        setImportMsg({
+          ok: true,
+          text: `已导入存档「${parsed.save.title}」（第 ${parsed.save.state.lifeNumber} 世）${memHint}`,
+        });
       } else {
         setImportMsg({ ok: false, text: parsed.error });
       }
@@ -288,7 +301,7 @@ export const HomeLobby: React.FC<Props> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => exportSaveToJson(slot)}
+                        onClick={async () => { const mems = await getMemoriesBySaveId(slot.id); exportSaveToJson(slot, mems); }}
                         className="p-2 rounded-xl border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-gold)]"
                         title="导出 JSON 存档"
                         aria-label="导出存档"

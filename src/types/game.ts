@@ -2,6 +2,20 @@ export type ThemeMode = 'ink' | 'paper';
 
 export type ApiProtocol = 'openai' | 'gemini';
 
+export type EmbeddingProtocol = 'openai' | 'gemini';
+
+export interface EmbeddingConfig {
+  enabled: boolean;
+  presetId: string;
+  protocol: EmbeddingProtocol;
+  reuseMainCredentials: boolean;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  topK: number;
+  recentTurns: number;
+}
+
 export interface ApiConfig {
   presetId: string;
   protocol: ApiProtocol;
@@ -9,6 +23,64 @@ export interface ApiConfig {
   apiKey: string;
   model: string;
   temperature: number;
+  embedding: EmbeddingConfig;
+}
+
+export type MemoryCategory =
+  | 'character'
+  | 'location'
+  | 'karma'
+  | 'technique'
+  | 'event'
+  | 'vow';
+
+export type MemoryStatus = 'active' | 'resolved';
+
+export interface MemoryItem {
+  id: string;
+  saveId: string;
+  lifeNumber: number;
+  category: MemoryCategory;
+  title: string;
+  content: string;
+  tags: string[];
+  importance: 1 | 2 | 3 | 4 | 5;
+  pinned: boolean;
+  status: MemoryStatus;
+  embedding: number[] | null;
+  embeddingModel: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface MemoryUpdateInput {
+  action?: 'add' | 'update';
+  id?: string;
+  category?: MemoryCategory | string;
+  title: string;
+  content: string;
+  tags?: string[];
+  importance?: number;
+  status?: MemoryStatus;
+  pinned?: boolean;
+}
+
+export interface MemoryRecallSnapshotItem {
+  id: string;
+  title: string;
+  lifeNumber: number;
+  category: MemoryCategory;
+  score: number;
+  pinned: boolean;
+  status: MemoryStatus;
+}
+
+export interface MemoryRecallSnapshot {
+  engine: 'vector' | 'lexical';
+  fallbackReason?: string;
+  pinnedCount: number;
+  recalledCount: number;
+  items: MemoryRecallSnapshotItem[];
 }
 
 export type BackgroundQuality = '普通' | '精良' | '稀有' | '传世';
@@ -51,13 +123,13 @@ export interface KarmaEntry {
 }
 
 export interface ReincarnationHeritage {
-  aptitudeIndex: number;       // index into APTITUDE_TIERS
-  comprehensionIndex: number;  // index into COMPREHENSION_TIERS
-  bloodlineIndex: number;      // index into BLOODLINE_TIERS
-  points: number;              // 轮回点数余额
-  traits: string[];            // 已激活永久命格词条 IDs (max 5)
-  activeSingleLifeOptions: string[]; // 本世已生效的单世定制项 IDs
-  singleLifeNotes?: string;    // 玩家备注（如定向地域、刻印功法）
+  aptitudeIndex: number;
+  comprehensionIndex: number;
+  bloodlineIndex: number;
+  points: number;
+  traits: string[];
+  activeSingleLifeOptions: string[];
+  singleLifeNotes?: string;
 }
 
 export interface IdentityInfo {
@@ -69,19 +141,19 @@ export interface IdentityInfo {
 }
 
 export interface CharacterState {
-  lifeNumber: number;         // 1..100
+  lifeNumber: number;
   age: number;
   maxAge: number;
   hp: number;
   maxHp: number;
   realm: string;
   wealth: string;
-  pillToxicity: number;       // 0..100 丹毒积累
+  pillToxicity: number;
   heritage: ReincarnationHeritage;
   identity: IdentityInfo;
   skills: SkillEntry[];
   karma: KarmaEntry[];
-  openingBackground: string;  // 第一世开局背景（或本世出身背景）
+  openingBackground: string;
 }
 
 export interface StateDeltaPill {
@@ -124,6 +196,8 @@ export interface GameStatePayload {
   addKarma?: (Partial<KarmaEntry> | string)[];
   resolveKarma?: string[];
   karma?: (Partial<KarmaEntry> | string)[];
+  memory_updates?: MemoryUpdateInput[];
+  memoryUpdates?: MemoryUpdateInput[];
   highlightEvent?: HighlightEvent | null;
   choices?: string[];
   triggerReincarnation?: boolean;
@@ -143,6 +217,7 @@ export interface StoryMessage {
   choices?: string[];
   parseWarning?: boolean;
   rawAction?: string;
+  memoryRecall?: MemoryRecallSnapshot;
 }
 
 export interface PastLifeRecord {

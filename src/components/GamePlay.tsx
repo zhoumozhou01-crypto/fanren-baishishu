@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookMarked,
+  Brain,
   ChevronDown,
   ChevronUp,
   Home,
@@ -26,7 +27,20 @@ import {
 } from '../services/stateEngine';
 import { parseGameResponse, stripGameStateForDisplay } from '../services/streamParser';
 import type { ApiConfig, CharacterState, SaveSlot, StoryMessage } from '../types/game';
+import {
+  getMemoriesBySaveId,
+  putMemory,
+  upsertMemoryUpdates,
+} from '../services/memoryDb';
+import {
+  createPastLifeArchiveMemory,
+  embedMemoryItemsInBackground,
+  hasUsableEmbeddingConfig,
+  MEMORY_CATEGORY_META,
+  retrieveMemoriesForTurn,
+} from '../services/memoryRag';
 import { AttributesDrawer } from './AttributesDrawer';
+import { MemoryVaultDrawer } from './MemoryVaultDrawer';
 import { ReincarnationModal } from './ReincarnationModal';
 
 interface Props {
@@ -56,6 +70,10 @@ export const GamePlay: React.FC<Props> = ({
   const [streamDisplay, setStreamDisplay] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [memoryDrawerOpen, setMemoryDrawerOpen] = useState(false);
+  const [memoryRefreshToken, setMemoryRefreshToken] = useState(0);
+  const [memoryNotice, setMemoryNotice] = useState<string | null>(null);
+  const [expandedRecallIds, setExpandedRecallIds] = useState<Record<string, boolean>>({});
   const [choicesExpanded, setChoicesExpanded] = useState(true);
 
   const abortRef = useRef<AbortController | null>(null);
@@ -129,6 +147,34 @@ export const GamePlay: React.FC<Props> = ({
     abortRef.current = controller;
 
     try {
+      // 1. Retrieve relevant memories (vector hybrid or silent lexical fallback)
+      const allMemories = await getMemoriesBySaveId(workingSave.id);
+      const recentAssistant = [...workingSave.messages]
+        .reverse()
+        .find((m) => m.role === 'assistant');
+      const queryText = [
+        actionText,
+        workingSave.state.identity.region,
+        recentAssistant ? recentAssistant.content.slice(0, 180) : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+
+      const retrieval = await retrieveMemoriesForTurn({
+        memories: allMemories,
+        queryText,
+        currentLifeNumber: workingSave.state.lifeNumber,
+        apiConfig,
+      });
+
+      if (retrieval.fallbackReason) {
+        setMemoryNotice(retrieval.fallbackReason);
+      } else {
+        setMemoryNotice(null);
+      }
+
+      const recentTurns = apiConfig.embedding?.recentTurns ?? 6;
+
       let fullRaw = '';
       const onChunk = (soFar: string) => {
         fullRaw = soFar;
@@ -136,10 +182,13 @@ export const GamePlay: React.FC<Props> = ({
       };
 
       if (apiConfig.apiKey.trim()) {
-        const sysPrompt = buildSystemPrompt(workingSave);
+        const sysPrompt = buildSystemPrompt(workingSave, {
+          pinned: retrieval.pinned,
+          recalled: retrieval.recalled,
+        });
         const chatMsgs = isOpening
           ? [{ role: 'user' as const, content: actionText }]
-          : buildChatMessages(workingSave, 14);
+          : buildChatMessages(workingSave, recentTurns);
         fullRaw = await streamCompletion(
           apiConfig,
           sysPrompt,
@@ -174,7 +223,25 @@ export const GamePlay: React.FC<Props> = ({
             : [],
         parseWarning: parsed.parseWarning,
         rawAction: actionText,
+        memoryRecall: retrieval.snapshot,
       };
+
+      // Persist AI-extracted memory_updates to IndexedDB & vectorize asynchronously
+      const rawMemUpdates =
+        parsed.payload?.memory_updates ?? parsed.payload?.memoryUpdates ?? [];
+      if (Array.isArray(rawMemUpdates) && rawMemUpdates.length > 0) {
+        const persisted = await upsertMemoryUpdates(
+          workingSave.id,
+          applied.nextState.lifeNumber,
+          rawMemUpdates
+        );
+        setMemoryRefreshToken((n) => n + 1);
+        if (hasUsableEmbeddingConfig(apiConfig) && persisted.length > 0) {
+          void embedMemoryItemsInBackground(apiConfig, persisted).then(() => {
+            setMemoryRefreshToken((n) => n + 1);
+          });
+        }
+      }
 
       const updatedSave: SaveSlot = {
         ...workingSave,
@@ -294,6 +361,16 @@ export const GamePlay: React.FC<Props> = ({
   };
 
   const handleConfirmNextLife = (plan: ReincarnationPurchasePlan) => {
+    const settlement = save.pendingSettlement ?? buildFallbackSettlement(save.state);
+    const archiveMem = createPastLifeArchiveMemory(save.id, save.state, settlement);
+    void putMemory(archiveMem).then(() => {
+      setMemoryRefreshToken((n) => n + 1);
+      if (hasUsableEmbeddingConfig(apiConfig)) {
+        void embedMemoryItemsInBackground(apiConfig, [archiveMem]).then(() => {
+          setMemoryRefreshToken((n) => n + 1);
+        });
+      }
+    });
     const nextSave = executeReincarnation(save, plan);
     openingTriggeredForLife.current = '';
     onUpdateSave(nextSave);
@@ -332,6 +409,14 @@ export const GamePlay: React.FC<Props> = ({
             </div>
 
             <div className="flex items-center gap-1.5 font-sans-ui shrink-0">
+              <button
+                type="button"
+                onClick={() => setMemoryDrawerOpen(true)}
+                className="px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] hover:border-[var(--accent-gold-border)] text-[11px] font-medium flex items-center gap-1"
+              >
+                <Brain className="w-3.5 h-3.5 text-[var(--accent-gold)]" />
+                <span>记忆阁</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setDrawerOpen(true)}
@@ -402,6 +487,25 @@ export const GamePlay: React.FC<Props> = ({
               className="shrink-0 px-2 py-0.5 rounded bg-[var(--accent-gold)] text-[#14100b] font-bold"
             >
               配置 Key
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Lightweight Memory Engine Fallback Notice */}
+      {memoryNotice && (
+        <div
+          data-testid="memory-fallback-notice"
+          className="shrink-0 bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] px-3 py-1 font-sans-ui"
+        >
+          <div className="max-w-2xl mx-auto flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
+            <span className="truncate">{memoryNotice}</span>
+            <button
+              type="button"
+              onClick={() => setMemoryNotice(null)}
+              className="shrink-0 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            >
+              知道了
             </button>
           </div>
         </div>
@@ -492,6 +596,66 @@ export const GamePlay: React.FC<Props> = ({
                       >
                         重生成
                       </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Collapsible Memory Recall Insight Pill */}
+                {msg.memoryRecall && msg.memoryRecall.items.length > 0 && (
+                  <div className="font-sans-ui">
+                    <button
+                      type="button"
+                      data-testid="memory-recall-pill"
+                      onClick={() =>
+                        setExpandedRecallIds((prev) => ({
+                          ...prev,
+                          [msg.id]: !prev[msg.id],
+                        }))
+                      }
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/90 text-[11px] text-[var(--text-secondary)] hover:border-[var(--accent-gold-border)] transition"
+                    >
+                      <Brain className="w-3 h-3 text-[var(--accent-gold)]" />
+                      <span>
+                        {msg.memoryRecall.pinnedCount > 0
+                          ? `已注入 ${msg.memoryRecall.pinnedCount} 常驻 + ${msg.memoryRecall.recalledCount} 召回`
+                          : `已召回 ${msg.memoryRecall.recalledCount} 条记忆`}
+                        {' · '}
+                        {msg.memoryRecall.engine === 'vector' ? '向量语义' : '本地词法'}
+                      </span>
+                      {expandedRecallIds[msg.id] ? (
+                        <ChevronUp className="w-3 h-3" />
+                      ) : (
+                        <ChevronDown className="w-3 h-3" />
+                      )}
+                    </button>
+
+                    {expandedRecallIds[msg.id] && (
+                      <div
+                        data-testid="memory-recall-panel"
+                        className="mt-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 space-y-1.5 text-[11px]"
+                      >
+                        {msg.memoryRecall.fallbackReason && (
+                          <div className="text-[10px] text-[var(--accent-gold)]">
+                            {msg.memoryRecall.fallbackReason}
+                          </div>
+                        )}
+                        {msg.memoryRecall.items.map((rm) => (
+                          <div
+                            key={rm.id}
+                            className="flex items-center justify-between gap-2 text-[var(--text-secondary)]"
+                          >
+                            <span className="truncate">
+                              <span className="text-[var(--accent-gold)]">
+                                [第{rm.lifeNumber}世·{MEMORY_CATEGORY_META[rm.category]?.shortLabel ?? '记'}]
+                              </span>{' '}
+                              {rm.title}
+                            </span>
+                            <span className="shrink-0 text-[10px] text-[var(--text-muted)]">
+                              {rm.pinned ? '常驻置顶' : `相关度 ${Math.round(rm.score * 100)}%`}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
                     )}
                   </div>
                 )}
@@ -663,6 +827,17 @@ export const GamePlay: React.FC<Props> = ({
           </div>
         </footer>
       )}
+
+      {/* Memory Vault Drawer */}
+      <MemoryVaultDrawer
+        open={memoryDrawerOpen}
+        saveId={save.id}
+        currentLifeNumber={save.state.lifeNumber}
+        apiConfig={apiConfig}
+        refreshToken={memoryRefreshToken}
+        onClose={() => setMemoryDrawerOpen(false)}
+        onMemoriesChanged={() => setMemoryRefreshToken((n) => n + 1)}
+      />
 
       {/* 8 Attributes Drawer */}
       <AttributesDrawer

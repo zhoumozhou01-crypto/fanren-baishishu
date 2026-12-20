@@ -5,14 +5,20 @@ import {
   DESTINY_TRAITS,
   SINGLE_LIFE_OPTIONS,
 } from './worldRules';
-import type { SaveSlot } from '../types/game';
+import { MEMORY_CATEGORY_META, type ScoredMemoryItem } from '../services/memoryRag';
+import type { MemoryItem, SaveSlot } from '../types/game';
 
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
 }
 
-export function buildSystemPrompt(save: SaveSlot): string {
+export interface PromptMemoryContext {
+  pinned: MemoryItem[];
+  recalled: ScoredMemoryItem[];
+}
+
+export function buildSystemPrompt(save: SaveSlot, memoryContext?: PromptMemoryContext): string {
   const s = save.state;
   const apt = APTITUDE_TIERS[s.heritage.aptitudeIndex]?.name ?? '凡品下';
   const comp = COMPREHENSION_TIERS[s.heritage.comprehensionIndex]?.name ?? '平庸';
@@ -47,6 +53,29 @@ export function buildSystemPrompt(save: SaveSlot): string {
           )
           .join('\n')
       : '暂无跨世因果';
+
+  const pinnedMemoriesText =
+    memoryContext && memoryContext.pinned.length > 0
+      ? memoryContext.pinned
+          .map((m) => {
+            const cat = MEMORY_CATEGORY_META[m.category]?.label ?? '记事';
+            const st = m.status === 'resolved' ? '【已了结】' : '';
+            return `- [第${m.lifeNumber}世 · ${cat}] ${m.title}${st}：${m.content}`;
+          })
+          .join('\n')
+      : '暂无常驻置顶记忆';
+
+  const recalledMemoriesText =
+    memoryContext && memoryContext.recalled.length > 0
+      ? memoryContext.recalled
+          .map((r) => {
+            const m = r.item;
+            const cat = MEMORY_CATEGORY_META[m.category]?.label ?? '记事';
+            const st = m.status === 'resolved' ? '【已了结】' : '';
+            return `- [第${m.lifeNumber}世 · ${cat}] ${m.title}${st}：${m.content}`;
+          })
+          .join('\n')
+      : '本回合暂未召回额外记忆';
 
   const pastLivesText =
     save.pastLives.length > 0
@@ -96,7 +125,14 @@ ${skillsText}
 ${karmaText}
 本世开局背景：${s.openingBackground}
 
-【六、前世纪要与早年记忆】
+【六、百世记忆库注入（常驻核心 + 语义/词法召回）】
+【常驻核心记忆】
+${pinnedMemoriesText}
+
+【检索到的前尘与当世记忆】
+${recalledMemoriesText}
+
+【前世纪要与早年压缩记忆】
 ${pastLivesText}
 ${save.compressedMemory ? `\n本世早年压缩纪要：\n${save.compressedMemory}` : ''}
 
@@ -117,6 +153,7 @@ ${save.compressedMemory ? `\n本世早年压缩纪要：\n${save.compressedMemor
   "pillToxicityDelta": 0,
   "addSkills": [],
   "addKarma": [],
+  "memory_updates": [],
   "highlightEvent": null,
   "choices": ["行动选项一", "行动选项二", "行动选项三"],
   "triggerReincarnation": false,
@@ -130,6 +167,7 @@ ${save.compressedMemory ? `\n本世早年压缩纪要：\n${save.compressedMemor
 - hp / maxHp：当前与最大气血灵力；若角色重伤身死设 hp 为 0 且 triggerReincarnation 为 true。
 - addSkills：新习得功法/百艺/随身物数组，元素形如 {"name":"引气诀","category":"功法","rank":"入门"}。
 - addKarma：新埋下或推进的跨世因果伏笔，元素形如 {"title":"寒山藏剑洞","detail":"埋下玄铁剑于寒山北坡古松下"}。
+- memory_updates（可选数组）：仅当本回合出现新重要人物羁绊、地点秘境、跨世因果、功法机缘、世间大事、个人执念或旧因果了结时输出，元素形如 {"action":"add"|"update","category":"character"|"location"|"karma"|"technique"|"event"|"vow","title":"简短标题","content":"50~150字精炼事实","tags":["关键词1","关键词2"],"importance":1到5,"status":"active"|"resolved"}；日常琐事勿滥填。
 - highlightEvent：仅当发生破境、获宝、跨世回响或生死大劫时填写 {"type":"breakthrough"|"treasure"|"echo"|"crisis","title":"简短标题","detail":"一句点睛"}，否则为 null。
 - choices：给出 3~4 个风格迥异、符合当前情境的行动选项。
 - settlement：仅当 triggerReincarnation 为 true 时填写 {"summary":"百字生平盖棺定论","rating":"坚韧","pointsEarned":35,"causeOfDeath":"死因简述","highlightEvents":["生平高光一"]}，平时为 null。`;

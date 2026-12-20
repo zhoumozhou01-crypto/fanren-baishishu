@@ -69,6 +69,26 @@ function buildMockResponse(save: SaveSlot, userAction: string, isOpening: boolea
       region: s.identity.region,
       faction: s.identity.faction,
       wealth: s.wealth,
+      memory_updates: [
+        {
+          action: 'add',
+          category: 'karma',
+          title: '初启《凡人百世书》',
+          content: `于${s.identity.region}夜半灯尽时觉醒无字黑书《凡人百世书》，得百世轮回之机，肉身虽陨而因果底蕴不灭。`,
+          tags: ['凡人百世书', s.identity.region, s.identity.name],
+          importance: 5,
+          status: 'active',
+        },
+        {
+          action: 'add',
+          category: 'location',
+          title: `${s.identity.region}初落脚处`,
+          content: `第一世起始之地为${s.identity.region}，出身「${s.identity.origin}」，周边暗流涌动，青云集坊市与紫衣门势力皆在此境活动。`,
+          tags: [s.identity.region, '青云集', '紫衣门'],
+          importance: 3,
+          status: 'active',
+        },
+      ],
       highlightEvent: {
         type: 'echo',
         title: '初启《凡人百世书》',
@@ -201,6 +221,17 @@ ${s.skills.some((k) => k.isPastLifeMemory) ? '前世记忆中的行气关窍在�
         turnCount % 2 === 0
           ? [{ name: '敛息藏气诀', category: '功法', rank: '入门' }]
           : [],
+      memory_updates: [
+        {
+          action: 'add',
+          category: 'technique',
+          title: `第${s.lifeNumber}世破境${promoted}`,
+          content: `苦修两载寒暑，于${s.identity.region}顺利踏入${promoted}，并摸索出吐纳敛息之法，亦察觉坊市灵石日益紧俏。`,
+          tags: [promoted, '吐纳', '敛息藏气诀', s.identity.region],
+          importance: 4,
+          status: 'active',
+        },
+      ],
       highlightEvent: {
         type: 'breakthrough',
         title: `破境成功 · ${promoted}`,
@@ -264,6 +295,26 @@ ${JSON.stringify(payload)}
       {
         title: '寒山北坡枯松坐标',
         detail: `第${s.lifeNumber}世于寒山北坡暗记的隐秘岩穴，可供后世藏宝避祸。`,
+      },
+    ],
+    memory_updates: [
+      {
+        action: 'add',
+        category: 'location',
+        title: '寒山北坡枯松暗穴',
+        content: `于城外寒山北坡枯松下暗中记下一处隐蔽岩穴坐标，地势偏僻少人涉足，可作跨世藏宝与避祸之所。`,
+        tags: ['寒山北坡', '藏宝洞府', '残破小隐阵图'],
+        importance: 4,
+        status: 'active',
+      },
+      {
+        action: 'add',
+        category: 'event',
+        title: '刀祖古墓三十载将启',
+        content: `茶楼偶闻青州秘闻：三十年一开的刀祖古墓开启在即，紫衣门与各方散修皆暗中集结，青州风雨欲来。`,
+        tags: ['刀祖古墓', '紫衣门', '青州'],
+        importance: 4,
+        status: 'active',
       },
     ],
     highlightEvent: {

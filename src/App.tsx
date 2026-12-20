@@ -3,6 +3,7 @@ import { ApiSettingsModal } from './components/ApiSettingsModal';
 import { CharacterCreation } from './components/CharacterCreation';
 import { GamePlay } from './components/GamePlay';
 import { HomeLobby } from './components/HomeLobby';
+import { deleteMemoriesBySaveId } from './services/memoryDb';
 import {
   loadApiConfig,
   loadSaveSlots,
@@ -63,6 +64,7 @@ export function App() {
 
   const handleDeleteSave = (id: string) => {
     setSaves((prev) => prev.filter((item) => item.id !== id));
+    void deleteMemoriesBySaveId(id);
     if (activeSaveId === id) {
       setActiveSaveId(null);
       setView('lobby');

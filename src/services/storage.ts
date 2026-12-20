@@ -1,4 +1,6 @@
-import type { ApiConfig, SaveSlot, ThemeMode } from '../types/game';
+import { DEFAULT_EMBEDDING_CONFIG } from './memoryRag';
+import { sanitizeMemoryItem } from './memoryDb';
+import type { ApiConfig, MemoryItem, SaveSlot, ThemeMode } from '../types/game';
 
 const SAVES_KEY = 'fanren_baishishu_saves_v1';
 const API_KEY = 'fanren_baishishu_api_v1';
@@ -11,6 +13,7 @@ export const DEFAULT_API_CONFIG: ApiConfig = {
   apiKey: '',
   model: 'grok-3-mini',
   temperature: 0.85,
+  embedding: { ...DEFAULT_EMBEDDING_CONFIG },
 };
 
 export function loadTheme(): ThemeMode {
@@ -33,14 +36,18 @@ export function saveTheme(theme: ThemeMode): void {
 export function loadApiConfig(): ApiConfig {
   try {
     const raw = localStorage.getItem(API_KEY);
-    if (!raw) return DEFAULT_API_CONFIG;
+    if (!raw) return structuredClone(DEFAULT_API_CONFIG);
     const parsed = JSON.parse(raw);
     return {
       ...DEFAULT_API_CONFIG,
       ...parsed,
+      embedding: {
+        ...DEFAULT_EMBEDDING_CONFIG,
+        ...(parsed?.embedding ?? {}),
+      },
     };
   } catch {
-    return DEFAULT_API_CONFIG;
+    return structuredClone(DEFAULT_API_CONFIG);
   }
 }
 
@@ -72,11 +79,19 @@ export function saveSaveSlots(slots: SaveSlot[]): void {
   }
 }
 
-export function exportSaveToJson(slot: SaveSlot): void {
+export function exportSaveToJson(slot: SaveSlot, memories: MemoryItem[] = []): void {
+  // Strip floating-point embeddings to keep JSON export compact & portable
+  const portableMemories = memories.map((m) => ({
+    ...m,
+    embedding: null,
+    embeddingModel: null,
+  }));
+
   const payload = {
     schema: 'fanren-baishishu-save-v1',
     exportedAt: new Date().toISOString(),
     save: slot,
+    memories: portableMemories,
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], {
     type: 'application/json;charset=utf-8',
@@ -93,7 +108,9 @@ export function exportSaveToJson(slot: SaveSlot): void {
 
 export function parseImportedSaveJson(
   text: string
-): { ok: true; save: SaveSlot } | { ok: false; error: string } {
+):
+  | { ok: true; save: SaveSlot; memories: MemoryItem[] }
+  | { ok: false; error: string } {
   try {
     const parsed = JSON.parse(text);
     const candidate: SaveSlot | undefined =
@@ -129,6 +146,7 @@ export function parseImportedSaveJson(
     heritage.comprehensionIndex = numericOk(heritage.comprehensionIndex) ? heritage.comprehensionIndex : 0;
     heritage.bloodlineIndex = numericOk(heritage.bloodlineIndex) ? heritage.bloodlineIndex : 0;
 
+    const newSaveId = 'save-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
     const sanitized: SaveSlot = {
       ...candidate,
       title: typeof candidate.title === 'string' && candidate.title.trim() ? candidate.title : '导入的旧卷',
@@ -141,7 +159,7 @@ export function parseImportedSaveJson(
         pillToxicity: numericOk(candidate.state.pillToxicity) ? candidate.state.pillToxicity : 0,
         openingBackground: typeof candidate.state.openingBackground === 'string' ? candidate.state.openingBackground : '',
       },
-      id: 'save-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+      id: newSaveId,
       updatedAt: Date.now(),
       createdAt: candidate.createdAt || Date.now(),
       messages: Array.isArray(candidate.messages) ? candidate.messages : [],
@@ -150,7 +168,23 @@ export function parseImportedSaveJson(
       pendingSettlement: candidate.pendingSettlement ?? null,
       isEnded: Boolean(candidate.isEnded),
     };
-    return { ok: true, save: sanitized };
+
+    const rawMemories = Array.isArray(parsed?.memories) ? parsed.memories : [];
+    const restoredMemories: MemoryItem[] = [];
+    for (const rawM of rawMemories) {
+      const m = sanitizeMemoryItem(
+        {
+          ...rawM,
+          id: `mem-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          embedding: null,
+          embeddingModel: null,
+        },
+        newSaveId
+      );
+      if (m) restoredMemories.push(m);
+    }
+
+    return { ok: true, save: sanitized, memories: restoredMemories };
   } catch {
     return { ok: false, error: '无法解析 JSON 文件，请确认选择的是有效的存档文件。' };
   }

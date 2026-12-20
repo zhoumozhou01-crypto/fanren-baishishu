@@ -1,0 +1,566 @@
+import { formatHttpError } from './llmClient';
+import { putMemory } from './memoryDb';
+import type {
+  ApiConfig,
+  CharacterState,
+  EmbeddingConfig,
+  EmbeddingProtocol,
+  MemoryCategory,
+  MemoryItem,
+  MemoryRecallSnapshot,
+  SettlementData,
+} from '../types/game';
+
+export interface EmbeddingPreset {
+  id: string;
+  name: string;
+  protocol: EmbeddingProtocol;
+  baseUrl: string;
+  models: string[];
+  note: string;
+}
+
+export const EMBEDDING_PRESETS: EmbeddingPreset[] = [
+  {
+    id: 'siliconflow',
+    name: 'SiliconFlow (BGE-M3)',
+    protocol: 'openai',
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    models: ['BAAI/bge-m3', 'BAAI/bge-large-zh-v1.5'],
+    note: '中文语义检索极强，OpenAI 兼容 /embeddings 协议',
+  },
+  {
+    id: 'openai',
+    name: 'OpenAI Embeddings',
+    protocol: 'openai',
+    baseUrl: 'https://api.openai.com/v1',
+    models: ['text-embedding-3-small', 'text-embedding-3-large'],
+    note: 'OpenAI 官方向量模型，支持多语言语义检索',
+  },
+  {
+    id: 'gemini',
+    name: 'Google Gemini 原生',
+    protocol: 'gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    models: ['text-embedding-004', 'gemini-embedding-001'],
+    note: 'Google 原生 embedContent 协议',
+  },
+  {
+    id: 'custom',
+    name: '自定义中转站',
+    protocol: 'openai',
+    baseUrl: 'https://your-relay.example.com/v1',
+    models: ['BAAI/bge-m3', 'text-embedding-3-small'],
+    note: '任意支持 /embeddings 的中转站或自建服务',
+  },
+];
+
+export const MEMORY_CATEGORY_META: Record<
+  MemoryCategory,
+  { label: string; shortLabel: string }
+> = {
+  character: { label: '人物羁绊', shortLabel: '人物' },
+  location: { label: '地点秘境', shortLabel: '地点' },
+  karma: { label: '跨世因果', shortLabel: '因果' },
+  technique: { label: '功法机缘', shortLabel: '功法' },
+  event: { label: '世间大事', shortLabel: '大事' },
+  vow: { label: '个人执念', shortLabel: '执念' },
+};
+
+export const MEMORY_CATEGORIES_LIST: MemoryCategory[] = [
+  'character',
+  'location',
+  'karma',
+  'technique',
+  'event',
+  'vow',
+];
+
+export const DEFAULT_EMBEDDING_CONFIG: EmbeddingConfig = {
+  enabled: false,
+  presetId: 'siliconflow',
+  protocol: 'openai',
+  reuseMainCredentials: true,
+  baseUrl: 'https://api.siliconflow.cn/v1',
+  apiKey: '',
+  model: 'BAAI/bge-m3',
+  topK: 5,
+  recentTurns: 6,
+};
+
+function trimSlash(url: string): string {
+  return url.trim().replace(/\/+$/, '');
+}
+
+export function resolveEmbeddingCredentials(apiConfig: ApiConfig): {
+  protocol: EmbeddingProtocol;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+} {
+  const emb = apiConfig.embedding ?? DEFAULT_EMBEDDING_CONFIG;
+  if (emb.reuseMainCredentials) {
+    return {
+      protocol: emb.protocol,
+      baseUrl:
+        emb.protocol === 'gemini' && apiConfig.protocol !== 'gemini'
+          ? emb.baseUrl || 'https://generativelanguage.googleapis.com/v1beta'
+          : apiConfig.baseUrl || emb.baseUrl,
+      apiKey: apiConfig.apiKey || emb.apiKey,
+      model: emb.model,
+    };
+  }
+  return {
+    protocol: emb.protocol,
+    baseUrl: emb.baseUrl,
+    apiKey: emb.apiKey,
+    model: emb.model,
+  };
+}
+
+export function hasUsableEmbeddingConfig(apiConfig: ApiConfig): boolean {
+  const emb = apiConfig.embedding ?? DEFAULT_EMBEDDING_CONFIG;
+  if (!emb.enabled) return false;
+  const creds = resolveEmbeddingCredentials(apiConfig);
+  return Boolean(creds.apiKey.trim() && creds.baseUrl.trim() && creds.model.trim());
+}
+
+export function buildMemoryTextForEmbedding(item: Pick<MemoryItem, 'title' | 'content' | 'tags' | 'category' | 'lifeNumber'>): string {
+  const catLabel = MEMORY_CATEGORY_META[item.category]?.label ?? '记事';
+  const tagsPart = item.tags.length > 0 ? ` 关键词：${item.tags.join('、')}` : '';
+  return `第${item.lifeNumber}世 ${catLabel} ${item.title}：${item.content}${tagsPart}`;
+}
+
+export async function fetchEmbeddingVector(
+  apiConfig: ApiConfig,
+  text: string,
+  timeoutMs = 7500,
+  externalSignal?: AbortSignal
+): Promise<number[]> {
+  const creds = resolveEmbeddingCredentials(apiConfig);
+  if (!creds.apiKey.trim()) {
+    throw new Error('尚未填写向量接口 API Key。');
+  }
+  if (!creds.model.trim()) {
+    throw new Error('请填写向量模型名称。');
+  }
+
+  const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    if (creds.protocol === 'gemini') {
+      const base = trimSlash(creds.baseUrl || 'https://generativelanguage.googleapis.com/v1beta');
+      const modelId = creds.model.trim().replace(/^models\//, '');
+      const url = `${base}/models/${encodeURIComponent(modelId)}:embedContent?key=${encodeURIComponent(creds.apiKey.trim())}`;
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: `models/${modelId}`,
+          content: { parts: [{ text }] },
+        }),
+        signal: controller.signal,
+      });
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => '');
+        throw new Error(formatHttpError(resp.status, errText, resp.statusText));
+      }
+      const json = await resp.json();
+      const values = json?.embedding?.values;
+      if (!Array.isArray(values) || values.length === 0) {
+        throw new Error('Gemini 向量接口返回数据中未包含有效的 embedding.values 数组。');
+      }
+      return values.map(Number);
+    } else {
+      const url = `${trimSlash(creds.baseUrl)}/embeddings`;
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${creds.apiKey.trim()}`,
+        },
+        body: JSON.stringify({
+          model: creds.model.trim(),
+          input: text,
+        }),
+        signal: controller.signal,
+      });
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => '');
+        throw new Error(formatHttpError(resp.status, errText, resp.statusText));
+      }
+      const json = await resp.json();
+      const vec = json?.data?.[0]?.embedding;
+      if (!Array.isArray(vec) || vec.length === 0) {
+        throw new Error('向量接口返回数据中未包含有效的 data[0].embedding 数组。');
+      }
+      return vec.map(Number);
+    }
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') {
+      throw new Error('向量接口请求超时或已中止。');
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
+export async function testEmbeddingConnection(
+  apiConfig: ApiConfig
+): Promise<{ ok: boolean; latencyMs: number; dimensions?: number; message: string }> {
+  const start = performance.now();
+  try {
+    const vec = await fetchEmbeddingVector(apiConfig, '凡人百世书：青云集坊市与百世因果测试', 15000);
+    const latencyMs = Math.round(performance.now() - start);
+    return {
+      ok: true,
+      latencyMs,
+      dimensions: vec.length,
+      message: `连通成功 · 向量维度 ${vec.length} · ${latencyMs} ms`,
+    };
+  } catch (err) {
+    const latencyMs = Math.round(performance.now() - start);
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      latencyMs,
+      message: msg.startsWith('HTTP ')
+        ? msg
+        : `向量接口测试失败：${msg}`,
+    };
+  }
+}
+
+/**
+ * Chinese 2-gram + alphanumeric word tokenizer for lexical similarity fallback & hybrid boost.
+ */
+export function extractTokens(text: string): Set<string> {
+  const cleaned = (text || '')
+    .toLowerCase()
+    .replace(/[\s\p{P}\p{S}]+/gu, ' ')
+    .trim();
+  const tokens = new Set<string>();
+  if (!cleaned) return tokens;
+
+  // Latin/number words
+  const words = cleaned.match(/[a-z0-9]{2,}/g);
+  if (words) {
+    for (const w of words) tokens.add(w);
+  }
+
+  // CJK segments -> 2-grams (plus single char if segment length === 1)
+  const cjkSegments = cleaned.match(/[\u4e00-\u9fff]+/g);
+  if (cjkSegments) {
+    for (const seg of cjkSegments) {
+      if (seg.length === 1) {
+        tokens.add(seg);
+      } else {
+        for (let i = 0; i < seg.length - 1; i++) {
+          tokens.add(seg.slice(i, i + 2));
+        }
+        if (seg.length <= 4) tokens.add(seg);
+      }
+    }
+  }
+  return tokens;
+}
+
+export function computeKeywordOverlap(query: string, item: MemoryItem): number {
+  const qTokens = extractTokens(query);
+  if (qTokens.size === 0) return 0;
+
+  const docText = `${item.title} ${item.content} ${item.tags.join(' ')}`;
+  const dTokens = extractTokens(docText);
+  if (dTokens.size === 0) return 0;
+
+  let hitCount = 0;
+  for (const t of qTokens) {
+    if (dTokens.has(t)) hitCount++;
+  }
+
+  // Extra boost for exact tag or title substring hit
+  const qLower = query.toLowerCase();
+  let exactBonus = 0;
+  if (item.title.trim() && qLower.includes(item.title.trim().toLowerCase())) {
+    exactBonus += 0.35;
+  }
+  for (const tag of item.tags) {
+    const t = tag.trim().toLowerCase();
+    if (t.length >= 2 && qLower.includes(t)) {
+      exactBonus += 0.22;
+    }
+  }
+
+  const baseOverlap = hitCount / Math.max(1, Math.min(qTokens.size, 18));
+  return Math.min(1, baseOverlap + exactBonus);
+}
+
+export function cosineSimilarity(a: number[], b: number[]): number {
+  if (a.length === 0 || a.length !== b.length) return 0;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    dot += x * y;
+    normA += x * x;
+    normB += y * y;
+  }
+  if (normA === 0 || normB === 0) return 0;
+  const raw = dot / (Math.sqrt(normA) * Math.sqrt(normB));
+  // Clamp to [0, 1] for intuitive scoring
+  return Math.max(0, Math.min(1, raw));
+}
+
+function computeRecencyOrCrossLifeBonus(item: MemoryItem, currentLifeNumber: number, now: number): number {
+  const ageHours = Math.max(0, (now - item.updatedAt) / (1000 * 60 * 60));
+  const recency = Math.exp(-ageHours / 72); // decays gently over ~3 days
+  // Cross-life echo bonus for high-importance karma/character memories from past lives
+  const crossLifeBonus =
+    item.lifeNumber < currentLifeNumber && item.importance >= 4 && (item.category === 'karma' || item.category === 'character' || item.category === 'location')
+      ? 0.85
+      : 0;
+  return Math.max(recency, crossLifeBonus);
+}
+
+export interface ScoredMemoryItem {
+  item: MemoryItem;
+  score: number;
+}
+
+export interface MemoryRetrievalResult {
+  engine: 'vector' | 'lexical';
+  fallbackReason?: string;
+  pinned: MemoryItem[];
+  recalled: ScoredMemoryItem[];
+  snapshot: MemoryRecallSnapshot;
+}
+
+export async function retrieveMemoriesForTurn(params: {
+  memories: MemoryItem[];
+  queryText: string;
+  currentLifeNumber: number;
+  apiConfig: ApiConfig;
+  topK?: number;
+  includePinnedInSearch?: boolean;
+}): Promise<MemoryRetrievalResult> {
+  const { memories, queryText, currentLifeNumber, apiConfig, includePinnedInSearch = false } = params;
+  const topK = params.topK ?? apiConfig.embedding?.topK ?? 5;
+  const now = Date.now();
+
+  const pinned = memories
+    .filter((m) => m.pinned)
+    .sort((a, b) => b.importance - a.importance || b.updatedAt - a.updatedAt);
+
+  const candidates = includePinnedInSearch
+    ? memories
+    : memories.filter((m) => !m.pinned);
+
+  if (candidates.length === 0) {
+    return {
+      engine: hasUsableEmbeddingConfig(apiConfig) ? 'vector' : 'lexical',
+      pinned,
+      recalled: [],
+      snapshot: {
+        engine: hasUsableEmbeddingConfig(apiConfig) ? 'vector' : 'lexical',
+        pinnedCount: pinned.length,
+        recalledCount: 0,
+        items: pinned.map((m) => ({
+          id: m.id,
+          title: m.title,
+          lifeNumber: m.lifeNumber,
+          category: m.category,
+          score: 1,
+          pinned: true,
+          status: m.status,
+        })),
+      },
+    };
+  }
+
+  let engine: 'vector' | 'lexical' = 'lexical';
+  let fallbackReason: string | undefined;
+  let queryVector: number[] | null = null;
+
+  const vectorEligible = candidates.some((c) => Array.isArray(c.embedding) && c.embedding.length > 0);
+  if (apiConfig.embedding?.enabled) {
+    if (!hasUsableEmbeddingConfig(apiConfig)) {
+      fallbackReason = '未配置向量接口 Key，已自动降级为本地词法记忆检索';
+    } else if (!vectorEligible) {
+      fallbackReason = '当前存档尚无已向量化记忆，暂用本地词法检索（可在记忆阁一键重建）';
+    } else {
+      try {
+        queryVector = await fetchEmbeddingVector(apiConfig, queryText, 7000);
+        engine = 'vector';
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        fallbackReason = `向量检索失败，已降级为本地词法检索（${msg.slice(0, 60)}）`;
+        engine = 'lexical';
+      }
+    }
+  }
+
+  const scored: ScoredMemoryItem[] = candidates.map((item) => {
+    const keywordOverlap = computeKeywordOverlap(queryText, item);
+    const impNorm = item.importance / 5;
+    const bonus = computeRecencyOrCrossLifeBonus(item, currentLifeNumber, now);
+
+    let score: number;
+    if (engine === 'vector' && queryVector && item.embedding && item.embedding.length === queryVector.length) {
+      const cos = cosineSimilarity(queryVector, item.embedding);
+      score = 0.65 * cos + 0.15 * keywordOverlap + 0.12 * impNorm + 0.08 * bonus;
+    } else {
+      score = 0.55 * keywordOverlap + 0.30 * impNorm + 0.15 * bonus;
+    }
+
+    if (item.status === 'resolved') {
+      score *= 0.6;
+    }
+
+    return { item, score: Math.max(0, Math.min(1, score)) };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  const recalled = scored.slice(0, Math.max(1, topK));
+
+  const snapshotItems = [
+    ...pinned.map((m) => ({
+      id: m.id,
+      title: m.title,
+      lifeNumber: m.lifeNumber,
+      category: m.category,
+      score: 1,
+      pinned: true,
+      status: m.status,
+    })),
+    ...recalled.map((r) => ({
+      id: r.item.id,
+      title: r.item.title,
+      lifeNumber: r.item.lifeNumber,
+      category: r.item.category,
+      score: Number(r.score.toFixed(3)),
+      pinned: false,
+      status: r.item.status,
+    })),
+  ];
+
+  return {
+    engine,
+    fallbackReason,
+    pinned,
+    recalled,
+    snapshot: {
+      engine,
+      fallbackReason,
+      pinnedCount: pinned.length,
+      recalledCount: recalled.length,
+      items: snapshotItems,
+    },
+  };
+}
+
+/**
+ * Non-blocking background embedding for one or more memory items.
+ * Never throws; silently skips on error so gameplay is never interrupted.
+ */
+export async function embedMemoryItemsInBackground(
+  apiConfig: ApiConfig,
+  items: MemoryItem[],
+  onProgress?: (done: number, total: number, updatedItem?: MemoryItem) => void,
+  signal?: AbortSignal
+): Promise<{ succeeded: number; failed: number; aborted: boolean }> {
+  if (!hasUsableEmbeddingConfig(apiConfig) || items.length === 0) {
+    return { succeeded: 0, failed: 0, aborted: false };
+  }
+
+  const creds = resolveEmbeddingCredentials(apiConfig);
+  let succeeded = 0;
+  let failed = 0;
+
+  for (let i = 0; i < items.length; i++) {
+    if (signal?.aborted) {
+      return { succeeded, failed, aborted: true };
+    }
+    const item = items[i];
+    try {
+      const vec = await fetchEmbeddingVector(
+        apiConfig,
+        buildMemoryTextForEmbedding(item),
+        10000,
+        signal
+      );
+      const updated: MemoryItem = {
+        ...item,
+        embedding: vec,
+        embeddingModel: creds.model.trim(),
+        updatedAt: Date.now(),
+      };
+      await putMemory(updated);
+      succeeded++;
+      onProgress?.(i + 1, items.length, updated);
+    } catch {
+      if (signal?.aborted) {
+        return { succeeded, failed, aborted: true };
+      }
+      failed++;
+      onProgress?.(i + 1, items.length);
+    }
+  }
+
+  return { succeeded, failed, aborted: false };
+}
+
+export function createPastLifeArchiveMemory(
+  saveId: string,
+  state: CharacterState,
+  settlement: SettlementData
+): MemoryItem {
+  const now = Date.now();
+  const unfinishedKarma = state.karma
+    .filter((k) => !k.resolved)
+    .map((k) => k.title)
+    .slice(0, 4);
+  const karmaNote =
+    unfinishedKarma.length > 0 ? ` 未了因果：${unfinishedKarma.join('、')}。` : '';
+  const causePart = settlement.causeOfDeath ? ` 死因：${settlement.causeOfDeath}。` : '';
+
+  const content = `第${state.lifeNumber}世「${state.identity.name}」终年${state.age}岁，止步${state.realm}，评定【${settlement.rating}】（+${settlement.pointsEarned}点）。${settlement.summary}${causePart}${karmaNote}`.slice(
+    0,
+    380
+  );
+
+  const tags = Array.from(
+    new Set(
+      [
+        state.identity.name,
+        state.realm,
+        state.identity.region,
+        state.identity.faction,
+        ...unfinishedKarma,
+      ].filter((x) => x && x !== '无门无派')
+    )
+  ).slice(0, 10);
+
+  return {
+    id: `mem-life-${state.lifeNumber}-${now}`,
+    saveId,
+    lifeNumber: state.lifeNumber,
+    category: 'karma',
+    title: `第 ${state.lifeNumber} 世生平纪要`,
+    content,
+    tags,
+    importance: 5,
+    pinned: false,
+    status: 'active',
+    embedding: null,
+    embeddingModel: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+}

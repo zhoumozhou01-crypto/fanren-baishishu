@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Database,
   Eye,
   EyeOff,
   Loader2,
@@ -12,7 +15,12 @@ import {
   XCircle,
 } from 'lucide-react';
 import { API_PRESETS, testApiConnection } from '../services/llmClient';
-import type { ApiConfig, ApiProtocol } from '../types/game';
+import {
+  DEFAULT_EMBEDDING_CONFIG,
+  EMBEDDING_PRESETS,
+  testEmbeddingConnection,
+} from '../services/memoryRag';
+import type { ApiConfig, ApiProtocol, EmbeddingConfig, EmbeddingProtocol } from '../types/game';
 
 interface Props {
   open: boolean;
@@ -21,35 +29,97 @@ interface Props {
   onSave: (next: ApiConfig) => void;
 }
 
+function hydrateConfig(config: ApiConfig): ApiConfig {
+  return {
+    ...config,
+    embedding: {
+      ...DEFAULT_EMBEDDING_CONFIG,
+      ...(config.embedding ?? {}),
+    },
+  };
+}
+
 export const ApiSettingsModal: React.FC<Props> = ({ open, config, onClose, onSave }) => {
-  const [draft, setDraft] = useState<ApiConfig>(config);
+  const [draft, setDraft] = useState<ApiConfig>(() => hydrateConfig(config));
   const [showKey, setShowKey] = useState(false);
+  const [showEmbKey, setShowEmbKey] = useState(false);
+  const [embExpanded, setEmbExpanded] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [testingEmb, setTestingEmb] = useState(false);
+
+  const scrollBodyRef = useRef<HTMLDivElement | null>(null);
   const resultRef = useRef<HTMLDivElement | null>(null);
+  const embResultRef = useRef<HTMLDivElement | null>(null);
+
   const [testResult, setTestResult] = useState<{
     ok: boolean;
     latencyMs: number;
     message: string;
   } | null>(null);
 
+  const [embTestResult, setEmbTestResult] = useState<{
+    ok: boolean;
+    latencyMs: number;
+    dimensions?: number;
+    message: string;
+  } | null>(null);
+
   useEffect(() => {
     if (!open) return;
-    setDraft(config);
+    const hydrated = hydrateConfig(config);
+    setDraft(hydrated);
     setTestResult(null);
+    setEmbTestResult(null);
+    setEmbExpanded(Boolean(hydrated.embedding.enabled));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
+  const scrollElementFullyIntoView = (el: HTMLDivElement | null) => {
+    if (!el) return;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        el.scrollIntoView({ behavior: 'smooth', block: 'end' });
+        const container = scrollBodyRef.current;
+        if (container) {
+          const elRect = el.getBoundingClientRect();
+          const cRect = container.getBoundingClientRect();
+          if (elRect.bottom > cRect.bottom - 12) {
+            container.scrollBy({
+              top: elRect.bottom - cRect.bottom + 24,
+              behavior: 'smooth',
+            });
+          }
+        }
+      });
+    });
+  };
+
   useEffect(() => {
     if (!testResult) return;
-    const id = window.setTimeout(() => {
-      resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }, 30);
-    return () => window.clearTimeout(id);
+    scrollElementFullyIntoView(resultRef.current);
   }, [testResult]);
+
+  useEffect(() => {
+    if (!embTestResult) return;
+    scrollElementFullyIntoView(embResultRef.current);
+  }, [embTestResult]);
 
   if (!open) return null;
 
   const activePreset = API_PRESETS.find((p) => p.id === draft.presetId) ?? API_PRESETS[0];
+  const emb = draft.embedding;
+  const activeEmbPreset =
+    EMBEDDING_PRESETS.find((p) => p.id === emb.presetId) ?? EMBEDDING_PRESETS[0];
+
+  const updateEmb = (patch: Partial<EmbeddingConfig>) => {
+    setDraft((prev) => ({
+      ...prev,
+      embedding: {
+        ...prev.embedding,
+        ...patch,
+      },
+    }));
+  };
 
   const handleSelectPreset = (presetId: string) => {
     const p = API_PRESETS.find((x) => x.id === presetId);
@@ -64,12 +134,32 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, config, onClose, onSav
     setTestResult(null);
   };
 
+  const handleSelectEmbPreset = (presetId: string) => {
+    const p = EMBEDDING_PRESETS.find((x) => x.id === presetId);
+    if (!p) return;
+    updateEmb({
+      presetId: p.id,
+      protocol: p.protocol,
+      baseUrl: p.baseUrl,
+      model: p.models[0] || emb.model,
+    });
+    setEmbTestResult(null);
+  };
+
   const handleTest = async () => {
     setTesting(true);
     setTestResult(null);
     const res = await testApiConnection(draft);
     setTestResult(res);
     setTesting(false);
+  };
+
+  const handleTestEmbedding = async () => {
+    setTestingEmb(true);
+    setEmbTestResult(null);
+    const res = await testEmbeddingConnection(draft);
+    setEmbTestResult(res);
+    setTestingEmb(false);
   };
 
   const handleSave = () => {
@@ -110,7 +200,10 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, config, onClose, onSav
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 font-sans-ui text-sm">
+        <div
+          ref={scrollBodyRef}
+          className="flex-1 overflow-y-auto px-4 pt-4 pb-8 space-y-4 font-sans-ui text-sm"
+        >
           {/* Privacy note */}
           <div className="flex items-start gap-2 rounded-xl px-3 py-2.5 bg-[var(--accent-gold-soft)] border border-[var(--accent-gold-border)] text-xs text-[var(--text-secondary)]">
             <ShieldCheck className="w-4 h-4 text-[var(--accent-gold)] shrink-0 mt-0.5" />
@@ -325,6 +418,271 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, config, onClose, onSav
                   <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 )}
                 <span className="break-all">{testResult.message}</span>
+              </div>
+            )}
+          </div>
+
+          {/* Memory & Embedding Collapsible Section */}
+          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setEmbExpanded((v) => !v)}
+              className="w-full px-3.5 py-3 flex items-center justify-between text-left"
+              aria-expanded={embExpanded}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Database className="w-4 h-4 text-[var(--accent-gold)] shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-[var(--text-primary)]">
+                    记忆与向量模型（可选）
+                  </div>
+                  <div className="text-[10px] text-[var(--text-muted)] truncate">
+                    {emb.enabled
+                      ? `已启用语义向量 · Top-${emb.topK} · 保留 ${emb.recentTurns} 轮`
+                      : `默认本地词法检索 · Top-${emb.topK} · 保留 ${emb.recentTurns} 轮`}
+                  </div>
+                </div>
+              </div>
+              {embExpanded ? (
+                <ChevronUp className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+              )}
+            </button>
+
+            {embExpanded && (
+              <div className="px-3.5 pb-4 pt-1 border-t border-[var(--border-subtle)] space-y-3.5">
+                {/* Enable toggle */}
+                <label className="flex items-center justify-between gap-2 pt-2 cursor-pointer">
+                  <div>
+                    <div className="text-xs font-semibold text-[var(--text-primary)]">
+                      启用语义向量增强
+                    </div>
+                    <div className="text-[10px] text-[var(--text-muted)]">
+                      关闭或接口异常时自动平滑降级为本地中文词法检索，绝不报错
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={emb.enabled}
+                    onChange={(e) => updateEmb({ enabled: e.target.checked })}
+                    className="w-4 h-4 accent-[var(--accent-gold)] shrink-0"
+                  />
+                </label>
+
+                {/* Top-K & Recent turns sliders (always useful even in lexical mode) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex items-center justify-between text-xs mb-1">
+                      <span className="text-[var(--text-secondary)]">检索条数 Top-K</span>
+                      <span className="font-semibold text-[var(--accent-gold)]">{emb.topK} 条</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={3}
+                      max={10}
+                      step={1}
+                      value={emb.topK}
+                      onChange={(e) => updateEmb({ topK: Number(e.target.value) })}
+                      className="w-full accent-[var(--accent-gold)]"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between text-xs mb-1">
+                      <span className="text-[var(--text-secondary)]">短期原文保留轮数</span>
+                      <span className="font-semibold text-[var(--accent-gold)]">
+                        {emb.recentTurns} 轮
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={4}
+                      max={16}
+                      step={1}
+                      value={emb.recentTurns}
+                      onChange={(e) => updateEmb({ recentTurns: Number(e.target.value) })}
+                      className="w-full accent-[var(--accent-gold)]"
+                    />
+                  </div>
+                </div>
+
+                {/* Embedding Presets */}
+                <div>
+                  <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                    向量模型预设
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {EMBEDDING_PRESETS.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => handleSelectEmbPreset(p.id)}
+                        className={`px-2.5 py-2 rounded-xl text-left border transition ${
+                          emb.presetId === p.id
+                            ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--text-primary)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        <div className="font-semibold text-[11px] truncate">{p.name}</div>
+                        <div className="text-[10px] opacity-75 truncate">
+                          {p.protocol === 'gemini' ? 'Gemini embedContent' : 'OpenAI /embeddings'}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[10px] text-[var(--text-muted)] mt-1">{activeEmbPreset.note}</p>
+                </div>
+
+                {/* Embedding Protocol */}
+                <div>
+                  <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                    向量接口协议
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        { id: 'openai', label: 'OpenAI 兼容 Embeddings' },
+                        { id: 'gemini', label: 'Google Gemini 原生' },
+                      ] as { id: EmbeddingProtocol; label: string }[]
+                    ).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => updateEmb({ protocol: item.id })}
+                        className={`py-1.5 px-2.5 rounded-xl text-[11px] font-medium border transition ${
+                          emb.protocol === item.id
+                            ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Reuse main credentials checkbox */}
+                <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={emb.reuseMainCredentials}
+                    onChange={(e) => updateEmb({ reuseMainCredentials: e.target.checked })}
+                    className="w-4 h-4 accent-[var(--accent-gold)]"
+                  />
+                  <span>复用主对话 Base URL 与 API Key</span>
+                </label>
+
+                {!emb.reuseMainCredentials && (
+                  <div className="space-y-2.5">
+                    <div>
+                      <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                        向量专用 Base URL
+                      </label>
+                      <input
+                        type="url"
+                        value={emb.baseUrl}
+                        onChange={(e) => updateEmb({ baseUrl: e.target.value })}
+                        placeholder="https://api.siliconflow.cn/v1"
+                        className="w-full rounded-xl px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                        向量专用 API Key
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showEmbKey ? 'text' : 'password'}
+                          value={emb.apiKey}
+                          onChange={(e) => updateEmb({ apiKey: e.target.value })}
+                          placeholder="仅保存在本地 localStorage"
+                          className="w-full rounded-xl pl-3 pr-9 py-2 bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowEmbKey((v) => !v)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)]"
+                          aria-label={showEmbKey ? '隐藏向量密钥' : '显示向量密钥'}
+                        >
+                          {showEmbKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Embedding Model */}
+                <div>
+                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                    向量模型名称
+                  </label>
+                  <input
+                    type="text"
+                    value={emb.model}
+                    onChange={(e) => updateEmb({ model: e.target.value })}
+                    placeholder="如 BAAI/bge-m3 / text-embedding-3-small / text-embedding-004"
+                    className="w-full rounded-xl px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs"
+                  />
+                  <div className="flex flex-wrap gap-1.5 mt-1.5">
+                    {activeEmbPreset.models.map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => updateEmb({ model: m })}
+                        className={`px-2 py-0.5 rounded-lg text-[10px] border ${
+                          emb.model === m
+                            ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Test Embedding Connection */}
+                <div>
+                  <button
+                    type="button"
+                    disabled={testingEmb}
+                    onClick={handleTestEmbedding}
+                    className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl border border-[var(--accent-gold-border)] bg-[var(--bg-surface)] text-[var(--accent-gold)] font-medium text-xs hover:bg-[var(--accent-gold-soft)] disabled:opacity-50 transition"
+                  >
+                    {testingEmb ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        正在测试向量接口…
+                      </>
+                    ) : (
+                      <>
+                        <Database className="w-3.5 h-3.5" />
+                        测试向量接口
+                      </>
+                    )}
+                  </button>
+
+                  {embTestResult && (
+                    <div
+                      ref={embResultRef}
+                      role="status"
+                      aria-live="polite"
+                      data-testid="embedding-test-result"
+                      className={`mt-2 flex items-start gap-2 rounded-xl px-3 py-2 text-xs border ${
+                        embTestResult.ok
+                          ? 'bg-[var(--accent-jade-soft)] border-[var(--accent-jade)]/40 text-[var(--accent-jade)]'
+                          : 'bg-[var(--accent-seal-soft)] border-[var(--accent-seal)]/40 text-[var(--accent-seal)]'
+                      }`}
+                    >
+                      {embTestResult.ok ? (
+                        <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                      ) : (
+                        <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      )}
+                      <span className="break-all">{embTestResult.message}</span>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>
