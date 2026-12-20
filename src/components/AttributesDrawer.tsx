@@ -19,7 +19,7 @@ import {
   BLOODLINE_TIERS,
   COMPREHENSION_TIERS,
   DESTINY_TRAITS,
-  SINGLE_LIFE_OPTIONS,
+  getSingleLifeOptionMeta,
 } from '../data/worldRules';
 import type { CharacterState, PastLifeRecord } from '../types/game';
 
@@ -361,7 +361,7 @@ export const AttributesDrawer: React.FC<Props> = ({
                 <div className="text-[11px] text-[var(--text-muted)] mb-1">本世生效定制项</div>
                 <div className="flex flex-wrap gap-1.5">
                   {s.heritage.activeSingleLifeOptions.map((id) => {
-                    const opt = SINGLE_LIFE_OPTIONS.find((o) => o.id === id);
+                    const opt = getSingleLifeOptionMeta(id);
                     return (
                       <span
                         key={id}

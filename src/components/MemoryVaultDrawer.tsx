@@ -109,17 +109,29 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
     };
   }, []);
 
-  // Live / debounced search recall
+  // Reset search & filters whenever switching save or starting a new life
+  useEffect(() => {
+    setSearchQuery('');
+    setCategoryFilter('all');
+    setLifeFilter('all');
+    setSearchScores(null);
+    setSearchEngine(null);
+    setSearching(false);
+    setDeleteConfirmId(null);
+  }, [saveId, currentLifeNumber]);
+
+  // Live / debounced search recall with immediate subtle loading cue during debounce
   useEffect(() => {
     const q = searchQuery.trim();
     if (!q) {
       setSearchScores(null);
       setSearchEngine(null);
+      setSearching(false);
       return;
     }
     let cancelled = false;
+    setSearching(true);
     const timer = window.setTimeout(async () => {
-      setSearching(true);
       const res = await retrieveMemoriesForTurn({
         memories,
         queryText: q,
@@ -493,12 +505,12 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
 
           {searchQuery.trim() && (
             <div className="text-[10px] text-[var(--text-muted)] flex items-center justify-between">
-              <span>
+              <span data-testid={searching ? 'memory-search-loading' : 'memory-search-ready'}>
                 {searching
-                  ? '正在计算召回相关度…'
+                  ? '检索中…'
                   : `试测检索引擎：${searchEngine === 'vector' ? '语义向量混合' : '本地中文词法'}`}
               </span>
-              <span>按相关度降序排列</span>
+              <span>{searching ? '匹配前尘记事' : '按相关度降序排列'}</span>
             </div>
           )}
 

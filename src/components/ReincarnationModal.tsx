@@ -14,6 +14,8 @@ import {
   MAX_DESTINY_TRAITS,
   RATING_META,
   SINGLE_LIFE_OPTIONS,
+  SINGLE_LIFE_TIER_GROUPS,
+  SINGLE_LIFE_TOGGLES,
 } from '../data/worldRules';
 import type { ReincarnationPurchasePlan } from '../services/stateEngine';
 import type { CharacterState, SettlementData } from '../types/game';
@@ -98,6 +100,25 @@ export const ReincarnationModal: React.FC<Props> = ({
       if (remaining < cost) return;
       setSingleOpts([...singleOpts, id]);
     }
+  };
+
+  const selectSingleTier = (
+    groupId: 'region_bias' | 'imprint_art',
+    tierId: string,
+    cost: number
+  ) => {
+    if (singleOpts.includes(tierId)) {
+      setSingleOpts(singleOpts.filter((x) => x !== tierId));
+      return;
+    }
+    const group = SINGLE_LIFE_TIER_GROUPS.find((g) => g.id === groupId);
+    const groupIds = new Set(group?.tiers.map((t) => t.id) ?? []);
+    const currentInGroup = singleOpts.find((x) => groupIds.has(x));
+    const currentCost = currentInGroup
+      ? (SINGLE_LIFE_OPTIONS.find((o) => o.id === currentInGroup)?.cost ?? 0)
+      : 0;
+    if (remaining + currentCost < cost) return;
+    setSingleOpts([...singleOpts.filter((x) => !groupIds.has(x)), tierId]);
   };
 
   const isHundredth = state.lifeNumber >= 100;
@@ -322,17 +343,20 @@ export const ReincarnationModal: React.FC<Props> = ({
             </section>
 
             {/* Single Life Options */}
-            <section className="font-sans-ui">
-              <h4 className="text-xs font-bold text-[var(--text-primary)] mb-2">
+            <section className="font-sans-ui space-y-3">
+              <h4 className="text-xs font-bold text-[var(--text-primary)]">
                 单世定制项（仅对第 {state.lifeNumber + 1} 世生效）
               </h4>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {SINGLE_LIFE_OPTIONS.map((opt) => {
+
+              {/* Independent single-life toggles: 残物感应 25 / 天机遮蔽 40 / 随书渡灵 50 */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {SINGLE_LIFE_TOGGLES.map((opt) => {
                   const selected = singleOpts.includes(opt.id);
                   return (
                     <button
                       key={opt.id}
                       type="button"
+                      data-single-opt={opt.id}
                       disabled={!selected && remaining < opt.cost}
                       onClick={() => toggleSingleOpt(opt.id, opt.cost)}
                       className={`p-3 rounded-xl border text-left transition ${
@@ -343,10 +367,10 @@ export const ReincarnationModal: React.FC<Props> = ({
                     >
                       <div className="flex items-center justify-between gap-2 mb-1">
                         <span className="font-bold text-xs text-[var(--text-primary)]">
-                          {opt.name}
+                          【{opt.name}】
                         </span>
                         <span className="text-[11px] font-semibold text-[var(--accent-jade)]">
-                          {selected ? '已勾选' : `${opt.cost} 点`}
+                          {selected ? `已选 (${opt.cost}点)` : `${opt.cost} 点`}
                         </span>
                       </div>
                       <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
@@ -356,6 +380,61 @@ export const ReincarnationModal: React.FC<Props> = ({
                   );
                 })}
               </div>
+
+              {/* Tiered single-choice groups: 转生定向微调 (20/35/60) & 功法/技艺深度刻印 (30/50/80/100) */}
+              {SINGLE_LIFE_TIER_GROUPS.map((group) => {
+                const groupIds = new Set(group.tiers.map((t) => t.id));
+                const activeId = singleOpts.find((id) => groupIds.has(id));
+                const activeCost = activeId
+                  ? (group.tiers.find((t) => t.id === activeId)?.cost ?? 0)
+                  : 0;
+                return (
+                  <div
+                    key={group.id}
+                    data-single-group={group.id}
+                    className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <span className="font-bold text-xs text-[var(--text-primary)]">
+                        【{group.name}】
+                      </span>
+                      <span className="text-[10px] text-[var(--text-muted)]">
+                        {activeId ? '已选定档位（再点可取消）' : '单选分档 · 可不选'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed mb-2">
+                      {group.desc}
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {group.tiers.map((tier) => {
+                        const selected = activeId === tier.id;
+                        const canSelect = selected || remaining + activeCost >= tier.cost;
+                        return (
+                          <button
+                            key={tier.id}
+                            type="button"
+                            data-single-opt={tier.id}
+                            disabled={!canSelect}
+                            onClick={() => selectSingleTier(group.id, tier.id, tier.cost)}
+                            className={`px-2.5 py-2 rounded-lg border text-left transition flex items-center justify-between gap-2 ${
+                              selected
+                                ? 'border-[var(--accent-jade)] bg-[var(--accent-jade-soft)]'
+                                : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] disabled:opacity-45'
+                            }`}
+                          >
+                            <span className="text-[11px] font-medium text-[var(--text-primary)] leading-snug">
+                              {tier.tierLabel ?? tier.name}
+                            </span>
+                            <span className="text-[11px] font-semibold text-[var(--accent-jade)] shrink-0">
+                              {selected ? `已选 (${tier.cost}点)` : `${tier.cost} 点`}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
 
               {singleOpts.length > 0 && (
                 <div className="mt-2.5">

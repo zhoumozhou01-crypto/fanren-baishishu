@@ -1,4 +1,6 @@
-import { BLOODLINE_TIERS, getRealmBaseMaxAge } from '../data/worldRules';
+import { BLOODLINE_TIERS, getRealmBaseMaxAge,
+  getSingleLifeOptionMeta,
+} from '../data/worldRules';
 import type {
   CharacterState,
   GameStatePayload,
@@ -389,13 +391,38 @@ export function executeReincarnation(
     identity: {
       name: prev.identity.name,
       gender: prev.identity.gender,
-      origin: '轮回转世·新降凡尘',
-      faction: '无门无派',
-      region: plan.singleLifeNotes.trim() || '青州·未知乡野',
+      origin: plan.singleLifeOptions.includes('region_bias_sect')
+        ? '轮回转世·修仙小族/边关将门/大宗山脚出身'
+        : plan.singleLifeOptions.includes('region_bias_family')
+          ? '轮回转世·书香/商贾/武林世家子弟'
+          : plan.singleLifeOptions.includes('region_bias_prefecture')
+            ? '轮回转世·定向州府寒门'
+            : '轮回转世·新降凡尘',
+      faction: plan.singleLifeOptions.includes('region_bias_sect')
+        ? '宗门山脚/将门外围'
+        : plan.singleLifeOptions.includes('region_bias_family')
+          ? '地方世家'
+          : '无门无派',
+      region:
+        plan.singleLifeNotes.trim() ||
+        (plan.singleLifeOptions.includes('region_bias_sect')
+          ? '中州大宗山脚 / 镇妖关外城'
+          : plan.singleLifeOptions.includes('region_bias_family')
+            ? '青州府城·世家宅院'
+            : '青州·未知乡野'),
     },
     skills: carriedSkills,
     karma: [...prev.karma],
-    openingBackground: `第 ${nextLifeNumber} 世转世重生，距前世已历数十年沧桑，宿慧于十六岁之年悄然苏醒。`,
+    openingBackground: (() => {
+      const optNames = plan.singleLifeOptions
+        .map((id) => getSingleLifeOptionMeta(id)?.name ?? id)
+        .filter(Boolean);
+      const optClause =
+        optNames.length > 0
+          ? `本世已启用单世定制项：【${optNames.join('】、【')}】${plan.singleLifeNotes.trim() ? `（补充意向：${plan.singleLifeNotes.trim()}）` : ''}。`
+          : '';
+      return `第 ${nextLifeNumber} 世转世重生，距前世已历数十年沧桑，宿慧于十六岁之年悄然苏醒。${optClause}`;
+    })(),
   };
 
   return {

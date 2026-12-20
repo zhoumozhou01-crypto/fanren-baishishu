@@ -606,12 +606,26 @@ export const GamePlay: React.FC<Props> = ({
                     <button
                       type="button"
                       data-testid="memory-recall-pill"
-                      onClick={() =>
+                      onClick={(e) => {
+                        const willExpand = !expandedRecallIds[msg.id];
+                        const articleEl = e.currentTarget.closest('article');
                         setExpandedRecallIds((prev) => ({
                           ...prev,
-                          [msg.id]: !prev[msg.id],
-                        }))
-                      }
+                          [msg.id]: willExpand,
+                        }));
+                        if (willExpand && articleEl) {
+                          requestAnimationFrame(() => {
+                            requestAnimationFrame(() => {
+                              const target =
+                                articleEl.querySelector('[data-testid="turn-utility-bar"]') ??
+                                articleEl.querySelector('[data-testid="memory-recall-panel"]');
+                              if (target instanceof HTMLElement) {
+                                target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                              }
+                            });
+                          });
+                        }
+                      }}
                       className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/90 text-[11px] text-[var(--text-secondary)] hover:border-[var(--accent-gold-border)] transition"
                     >
                       <Brain className="w-3 h-3 text-[var(--accent-gold)]" />
@@ -662,7 +676,10 @@ export const GamePlay: React.FC<Props> = ({
 
                 {/* Turn utility bar on latest assistant message */}
                 {isLatest && !streaming && !save.isEnded && (
-                  <div className="flex items-center gap-2 pt-0.5 font-sans-ui text-[11px] text-[var(--text-muted)]">
+                  <div
+                    data-testid="turn-utility-bar"
+                    className="flex items-center gap-2 pt-0.5 font-sans-ui text-[11px] text-[var(--text-muted)]"
+                  >
                     <button
                       type="button"
                       onClick={handleUndo}

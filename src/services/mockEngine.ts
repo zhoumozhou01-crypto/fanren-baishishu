@@ -3,6 +3,7 @@ import {
   BLOODLINE_TIERS,
   COMPREHENSION_TIERS,
   DESTINY_TRAITS,
+  getSingleLifeOptionMeta,
 } from '../data/worldRules';
 import type { GameStatePayload, SaveSlot } from '../types/game';
 
@@ -116,13 +117,65 @@ ${JSON.stringify(payload)}
       .map((id) => DESTINY_TRAITS.find((t) => t.id === id)?.name)
       .filter(Boolean)
       .join('、');
+    const opts = s.heritage.activeSingleLifeOptions;
+    const hasSectBias = opts.includes('region_bias_sect');
+    const hasFamilyBias = opts.includes('region_bias_family');
+    const hasPrefectureBias = opts.includes('region_bias_prefecture') || opts.includes('region_bias');
+    const hasRelicSense = opts.includes('relic_sense');
+    const hasHeavenVeil = opts.includes('heaven_veil');
+    const hasSpiritGuard = opts.includes('spirit_guard');
+    const imprintOptId = opts.find((id) => id.startsWith('imprint_art'));
+    const imprintMeta = imprintOptId ? getSingleLifeOptionMeta(imprintOptId) : undefined;
+
+    const birthPlaceText = hasSectBias
+      ? `${s.identity.region}，灵雾缭绕的修仙小族别院（或将门大宗山脚）中，十六岁的你自宿慧阵痛中骤然睁眼。`
+      : hasFamilyBias
+        ? `${s.identity.region}，青瓦高墙的世家偏院里，十六岁的你自一场大病中骤然苏醒。`
+        : hasPrefectureBias
+          ? `${s.identity.region}一处定向投生的州府寒门小院内，十六岁的你自高烧昏迷中骤然睁眼。`
+          : `${s.identity.region}一处简陋农舍中，十六岁的你自高烧昏迷中骤然睁眼。`;
+
+    const customEffects: string[] = [];
+    if (imprintMeta) {
+      customEffects.push(`神魂中【${imprintMeta.name}】灼灼生辉，前世核心功法与百艺感悟历历在目，重修速度远胜常人`);
+    }
+    if (hasRelicSense) {
+      customEffects.push('胸口隐隐浮现【残物感应】的微弱方位牵引，指向前世遗落随身法宝与旧洞府的东南荒山');
+    }
+    if (hasSpiritGuard) {
+      customEffects.push('【随书渡灵】金光流转，前世认主的残魂器灵安然随书苏醒，未曾流落红尘');
+    }
+    if (hasHeavenVeil) {
+      customEffects.push('一层灰蒙雾气悄然笼罩命格，【天机遮蔽】已令高阶大能与前世宿敌难以借因果卜算寻踪');
+    }
+
     const karmaEcho = s.karma.length > 0 ? `隐约间，你记起前世留下的因果「${s.karma[0].title}」，不知历经数十载春秋后，故地是否已成荒冢。` : '';
+    const customClause = customEffects.length > 0 ? `\n\n${customEffects.join('；')}。` : '';
 
     const narrative = `光阴如刃，距第${prevLife ? prevLife.lifeNumber : s.lifeNumber - 1}世身陨，世间已悄悄流过六十余载寒暑。
 
-${s.identity.region}一处简陋农舍中，十六岁的你自高烧昏迷中骤然睁眼。识海深处，《凡人百世书》翻开第${s.lifeNumber}页，前世记忆如潮水倒灌。你细细内视己身：今世根骨已蜕变为【${apt}】、悟性【${comp}】、血脉【${blood}】${traitNames ? `，更有永久命格【${traitNames}】隐隐护持` : ''}，寿元上限达${s.maxAge}载。
+${birthPlaceText}识海深处，《凡人百世书》翻开第${s.lifeNumber}页，前世记忆如潮水倒灌。你细细内视己身：今世根骨已蜕变为【${apt}】、悟性【${comp}】、血脉【${blood}】${traitNames ? `，更有永久命格【${traitNames}】隐隐护持` : ''}，寿元上限达${s.maxAge}载。${customClause}
 
 旧日习得的功法虽沦为脑海残影、须从凡躯重新打熬，但见识与心境早已非昔日吴下阿蒙。${karmaEcho}屋外鸡鸣初起，第${s.lifeNumber}世的漫漫仙途，自此再启。`;
+
+    const openingMemories: GameStatePayload['memory_updates'] = [
+      {
+        action: 'add',
+        category: hasRelicSense ? 'location' : 'event',
+        title: hasRelicSense
+          ? `第${s.lifeNumber}世·残物感应方位牵引`
+          : `第${s.lifeNumber}世·宿慧苏醒与新起点`,
+        content: hasRelicSense
+          ? `第${s.lifeNumber}世于${s.identity.region}苏醒，凭【残物感应】隐约察觉前世核心遗物与旧藏宝处位于东南荒山一带，待修为稍稳即可暗中探寻。`
+          : `第${s.lifeNumber}世于${s.identity.region}以「${s.identity.origin}」身份重启仙途，资质【${apt}】、悟性【${comp}】、血脉【${blood}】。`,
+        tags: [
+          s.identity.region,
+          ...(hasRelicSense ? ['残物感应', '前世遗物'] : ['转世苏醒']),
+          ...(imprintMeta ? [imprintMeta.tierLabel ?? '功法刻印'] : []),
+        ],
+        importance: 4,
+      },
+    ];
 
     const payload: GameStatePayload = {
       ageDelta: 0,
@@ -130,16 +183,21 @@ ${s.identity.region}一处简陋农舍中，十六岁的你自高烧昏迷中骤
       maxHp: s.maxHp,
       realm: '凡人',
       region: s.identity.region,
-      faction: '无门无派',
+      faction: s.identity.faction,
       wealth: s.wealth,
+      memory_updates: openingMemories,
       highlightEvent: {
         type: 'echo',
         title: `第 ${s.lifeNumber} 世·宿慧重醒`,
         detail: `资质【${apt}】·血脉【${blood}】，沧海桑田再入红尘。`,
       },
       choices: [
-        '趁少年筋骨未定，依前世记忆重修吐纳打熬气血',
-        '离乡北上青云集坊市，探听数十载后的势力变迁',
+        imprintMeta
+          ? `趁少年筋骨未定，借【${imprintMeta.tierLabel ?? '深度刻印'}】迅速重修前世绝学`
+          : '趁少年筋骨未定，依前世记忆重修吐纳打熬气血',
+        hasRelicSense
+          ? '循着【残物感应】的微弱方位牵引，暗中打探前世遗物下落'
+          : '离乡北上青云集坊市，探听数十载后的势力变迁',
         '寻访前世留下的藏物旧址与故人遗脉',
       ],
       triggerReincarnation: false,

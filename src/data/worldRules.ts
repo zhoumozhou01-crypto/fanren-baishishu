@@ -65,14 +65,134 @@ export interface SingleLifeOption {
   name: string;
   cost: number;
   desc: string;
+  groupId?: 'region_bias' | 'imprint_art';
+  tierLabel?: string;
 }
 
-export const SINGLE_LIFE_OPTIONS: SingleLifeOption[] = [
-  { id: 'imprint_art', name: '功法/技艺深度刻印', cost: 50, desc: '令前世一门核心功法或百艺记忆无比清晰，重修一日千里。' },
-  { id: 'region_bias', name: '转生定向微调', cost: 30, desc: '微调来世降生地域倾向（青州/北疆镇妖关/中州/坊市等）。' },
-  { id: 'spirit_guard', name: '随书渡灵护持器灵', cost: 50, desc: '以百世书护持器灵或残魂随你跨世苏醒，不致失散。' },
-  { id: 'heaven_veil', name: '天机遮蔽防卜算', cost: 40, desc: '遮掩来世因果气机，防备前世强敌或大能隔空推演寻仇。' },
+export interface SingleLifeTierGroup {
+  id: 'region_bias' | 'imprint_art';
+  name: string;
+  desc: string;
+  tiers: SingleLifeOption[];
+}
+
+export const SINGLE_LIFE_TOGGLES: SingleLifeOption[] = [
+  {
+    id: 'relic_sense',
+    name: '残物感应',
+    cost: 25,
+    desc: '对前世遗落在某处的随身核心法宝或藏宝洞府保留模糊的方位牵引。',
+  },
+  {
+    id: 'heaven_veil',
+    name: '天机遮蔽',
+    cost: 40,
+    desc: '令新一世命格蒙尘，极大降低高阶大能或宿敌通过因果卜算追查到主角转世身的概率。',
+  },
+  {
+    id: 'spirit_guard',
+    name: '随书渡灵',
+    cost: 50,
+    desc: '动用百世书伟力护持一名已深度认主的器灵或微弱残魂随己转生，免其流落外界。',
+  },
 ];
+
+export const SINGLE_LIFE_TIER_GROUPS: SingleLifeTierGroup[] = [
+  {
+    id: 'region_bias',
+    name: '转生定向微调',
+    desc: '指定下一世的大致投生方向（三档单选，可再次点击取消；仅决定起点环境，家族内斗等自然波折仍按现实逻辑发生）。',
+    tiers: [
+      {
+        id: 'region_bias_prefecture',
+        groupId: 'region_bias',
+        tierLabel: '特定州府地域',
+        name: '转生定向微调·特定州府地域',
+        cost: 20,
+        desc: '投生于指定州府地域（如青州、北疆、中州边陲或坊市附近）。',
+      },
+      {
+        id: 'region_bias_family',
+        groupId: 'region_bias',
+        tierLabel: '书香/商贾/武林世家',
+        name: '转生定向微调·书香/商贾/武林世家',
+        cost: 35,
+        desc: '降生于凡俗书香门第、富商大贾或地方武林世家。',
+      },
+      {
+        id: 'region_bias_sect',
+        groupId: 'region_bias',
+        tierLabel: '修仙小族/边关将门/大宗山脚',
+        name: '转生定向微调·修仙小族/边关将门/大宗山脚',
+        cost: 60,
+        desc: '起点直抵修仙小族、北疆边关将门或中州大宗山脚。',
+      },
+    ],
+  },
+  {
+    id: 'imprint_art',
+    name: '功法/技艺深度刻印',
+    desc: '将前世精研的一门核心功法或百艺感悟深度烙印神魂，新一世重修速度倍增（按品阶四档单选，可取消）。',
+    tiers: [
+      {
+        id: 'imprint_art_mortal',
+        groupId: 'imprint_art',
+        tierLabel: '凡阶 / 一至三品',
+        name: '功法/技艺深度刻印·凡阶/一至三品',
+        cost: 30,
+        desc: '刻印凡阶武学或一至三品修仙百艺感悟。',
+      },
+      {
+        id: 'imprint_art_xuan',
+        groupId: 'imprint_art',
+        tierLabel: '黄玄阶 / 四至六品',
+        name: '功法/技艺深度刻印·黄玄阶/四至六品',
+        cost: 50,
+        desc: '刻印黄阶、玄阶功法或四至六品修仙百艺感悟。',
+      },
+      {
+        id: 'imprint_art_earth',
+        groupId: 'imprint_art',
+        tierLabel: '地阶 / 七品',
+        name: '功法/技艺深度刻印·地阶/七品',
+        cost: 80,
+        desc: '刻印地阶功法或七品宗师百艺感悟。',
+      },
+      {
+        id: 'imprint_art_heaven',
+        groupId: 'imprint_art',
+        tierLabel: '天阶及以上',
+        name: '功法/技艺深度刻印·天阶及以上',
+        cost: 100,
+        desc: '刻印天阶及以上无上功法或绝世百艺真意。',
+      },
+    ],
+  },
+];
+
+export const SINGLE_LIFE_OPTIONS: SingleLifeOption[] = [
+  ...SINGLE_LIFE_TOGGLES,
+  ...SINGLE_LIFE_TIER_GROUPS.flatMap((g) => g.tiers),
+];
+
+const LEGACY_SINGLE_LIFE_LABELS: Record<string, SingleLifeOption> = {
+  imprint_art: {
+    id: 'imprint_art',
+    name: '功法/技艺深度刻印（旧档）',
+    cost: 50,
+    desc: '令前世一门核心功法或百艺记忆无比清晰，重修一日千里。',
+  },
+  region_bias: {
+    id: 'region_bias',
+    name: '转生定向微调（旧档）',
+    cost: 30,
+    desc: '微调来世降生地域倾向。',
+  },
+};
+
+export function getSingleLifeOptionMeta(id: string): SingleLifeOption | undefined {
+  return SINGLE_LIFE_OPTIONS.find((o) => o.id === id) ?? LEGACY_SINGLE_LIFE_LABELS[id];
+}
 
 export interface RealmGroup {
   stage: string;
