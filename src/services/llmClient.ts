@@ -61,6 +61,72 @@ export const API_PRESETS: ApiPreset[] = [
   },
 ];
 
+
+const HTTP_STATUS_HINTS: Record<number, string> = {
+  400: '请求参数或模型名无效，请检查模型 ID 与接口地址是否匹配',
+  401: 'API Key 无效或已过期，请核对后重新填写',
+  402: '账户余额不足或未开通计费',
+  403: '无权限访问该模型，或账号 / 地区受限',
+  404: '接口地址或模型 ID 不存在，请检查 Base URL 与模型名',
+  405: '请求方式不被接口支持，请检查 Base URL 是否缺少 /v1 等路径',
+  408: '请求超时，请稍后重试',
+  413: '请求内容过大，超出接口限制',
+  422: '请求参数无法处理，请检查模型名与参数',
+  429: '请求频率超限或余额 / 额度不足，请稍后再试或检查账户余额',
+};
+
+function extractApiErrorMessage(text: string): string {
+  const raw = (text || '').trim();
+  if (!raw) return '';
+  try {
+    const parsed = JSON.parse(raw);
+    const candidates: string[] = [];
+    const push = (v: unknown) => {
+      if (typeof v === 'string' && v.trim()) candidates.push(v.trim());
+    };
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (item && typeof item === 'object') {
+          const o = item as Record<string, unknown>;
+          push((o.error as Record<string, unknown> | undefined)?.message);
+          push(o.message);
+        }
+      }
+    } else if (parsed && typeof parsed === 'object') {
+      const o = parsed as Record<string, unknown>;
+      const err = o.error;
+      if (typeof err === 'string') push(err);
+      else if (err && typeof err === 'object') {
+        const e = err as Record<string, unknown>;
+        push(e.message);
+        push(e.status);
+        push(e.code);
+      }
+      push(o.message);
+      push(o.detail);
+      if (o.detail && typeof o.detail === 'object') push((o.detail as Record<string, unknown>).message);
+      push(o.msg);
+      push(o.error_description);
+    }
+    return candidates.length > 0 ? candidates[0].slice(0, 180) : '';
+  } catch {
+    if (/^\s*</.test(raw)) return '服务器返回了非 JSON 的网页内容，请检查 Base URL 是否正确';
+    return raw.replace(/\s+/g, ' ').slice(0, 120);
+  }
+}
+
+export function formatHttpError(status: number, text: string, statusText = ''): string {
+  const hint =
+    HTTP_STATUS_HINTS[status] ??
+    (status >= 500
+      ? '服务端暂时异常，请稍后重试或更换接口'
+      : status >= 400
+        ? '请求被接口拒绝'
+        : statusText || '请求失败');
+  const detail = extractApiErrorMessage(text);
+  return 'HTTP ' + status + ' · ' + hint + (detail ? '。接口说明：' + detail : '');
+}
+
 function trimSlash(url: string): string {
   return url.trim().replace(/\/+$/, '');
 }
@@ -110,7 +176,7 @@ async function streamOpenAI(
 
   if (!resp.ok) {
     const errText = await resp.text().catch(() => '');
-    throw new Error(`接口返回 HTTP ${resp.status}：${errText.slice(0, 200) || resp.statusText}`);
+    throw new Error(`接口请求失败：${formatHttpError(resp.status, errText, resp.statusText)}`);
   }
 
   const reader = resp.body?.getReader();
@@ -188,7 +254,7 @@ async function streamGemini(
 
   if (!resp.ok) {
     const errText = await resp.text().catch(() => '');
-    throw new Error(`Gemini 接口返回 HTTP ${resp.status}：${errText.slice(0, 200) || resp.statusText}`);
+    throw new Error(`Gemini 接口请求失败：${formatHttpError(resp.status, errText, resp.statusText)}`);
   }
 
   const reader = resp.body?.getReader();
@@ -263,7 +329,7 @@ export async function testApiConnection(
         const latencyMs = Math.round(performance.now() - start);
         if (!resp.ok) {
           const text = await resp.text().catch(() => '');
-          return { ok: false, latencyMs, message: `HTTP ${resp.status}：${text.slice(0, 140) || resp.statusText}` };
+          return { ok: false, latencyMs, message: formatHttpError(resp.status, text, resp.statusText) };
         }
         return { ok: true, latencyMs, message: `Gemini 原生接口连通成功（${latencyMs} ms）` };
       } else {
@@ -284,7 +350,7 @@ export async function testApiConnection(
         const latencyMs = Math.round(performance.now() - start);
         if (!resp.ok) {
           const text = await resp.text().catch(() => '');
-          return { ok: false, latencyMs, message: `HTTP ${resp.status}：${text.slice(0, 140) || resp.statusText}` };
+          return { ok: false, latencyMs, message: formatHttpError(resp.status, text, resp.statusText) };
         }
         return { ok: true, latencyMs, message: `接口连通成功（${latencyMs} ms）` };
       }

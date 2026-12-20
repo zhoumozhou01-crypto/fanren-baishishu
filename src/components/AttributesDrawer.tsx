@@ -56,7 +56,12 @@ export const AttributesDrawer: React.FC<Props> = ({
   };
 
   const saveEdit = () => {
-    onUpdateState(draft);
+    // 规整数值，避免空输入导致 NaN
+    const safeAge = Number.isFinite(draft.age) ? Math.max(0, Math.round(draft.age)) : state.age;
+    const safeMaxAge = Number.isFinite(draft.maxAge) ? Math.max(1, Math.round(draft.maxAge)) : state.maxAge;
+    const safeMaxHp = Number.isFinite(draft.maxHp) ? Math.max(1, Math.round(draft.maxHp)) : state.maxHp;
+    const safeHp = Number.isFinite(draft.hp) ? Math.min(safeMaxHp, Math.round(draft.hp)) : state.hp;
+    onUpdateState({ ...draft, age: safeAge, maxAge: safeMaxAge, maxHp: safeMaxHp, hp: safeHp });
     setEditing(false);
   };
 
@@ -115,6 +120,49 @@ export const AttributesDrawer: React.FC<Props> = ({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 font-sans-ui text-xs">
+          {editing && (
+            <div
+              className="rounded-xl px-3 py-2.5 bg-[var(--accent-gold-soft)] border border-[var(--accent-gold-border)] space-y-2"
+              aria-live="polite"
+            >
+              <div className="text-[11px] text-[var(--accent-gold)] font-medium">
+                修改后需点击顶部「保存微调」才会生效；下方进度条为实时预览。若保存后气血 ≤ 0 或年龄 ≥ 寿元上限，将自动进入轮回结算。
+              </div>
+              <div>
+                <div className="flex justify-between text-[10px] text-[var(--text-secondary)] mb-0.5">
+                  <span>寿元预览</span>
+                  <span>
+                    {Number.isFinite(draft.age) ? draft.age : '—'}/{Number.isFinite(draft.maxAge) ? draft.maxAge : '—'}岁
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full bg-[var(--bg-surface-2)] overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-[var(--accent-gold)] transition-all"
+                    style={{ width: `${agePct}%` }}
+                  />
+                </div>
+              </div>
+              <div>
+                <div className="flex justify-between text-[10px] text-[var(--text-secondary)] mb-0.5">
+                  <span>气血预览</span>
+                  <span>
+                    {Number.isFinite(draft.hp) ? draft.hp : '—'}/{Number.isFinite(draft.maxHp) ? draft.maxHp : '—'}
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full bg-[var(--bg-surface-2)] overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-[var(--accent-seal)] transition-all"
+                    style={{ width: `${hpPct}%` }}
+                  />
+                </div>
+              </div>
+              {(draft.hp <= 0 || draft.age >= draft.maxAge) && (
+                <div className="text-[11px] font-semibold text-[var(--accent-seal)]">
+                  ⚠ 当前预览已满足身死 / 寿尽条件，保存后将进入【百世书 · 轮回结算阁】
+                </div>
+              )}
+            </div>
+          )}
           {/* 1. 当前世数 & 4. 修为境界 */}
           <div className="gold-frame rounded-2xl p-3.5">
             <div className="flex items-center justify-between mb-2">

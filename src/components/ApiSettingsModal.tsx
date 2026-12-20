@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Eye,
@@ -25,11 +25,27 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, config, onClose, onSav
   const [draft, setDraft] = useState<ApiConfig>(config);
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
+  const resultRef = useRef<HTMLDivElement | null>(null);
   const [testResult, setTestResult] = useState<{
     ok: boolean;
     latencyMs: number;
     message: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setDraft(config);
+    setTestResult(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  useEffect(() => {
+    if (!testResult) return;
+    const id = window.setTimeout(() => {
+      resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 30);
+    return () => window.clearTimeout(id);
+  }, [testResult]);
 
   if (!open) return null;
 
@@ -293,6 +309,10 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, config, onClose, onSav
 
             {testResult && (
               <div
+                ref={resultRef}
+                role="status"
+                aria-live="polite"
+                data-testid="api-test-result"
                 className={`mt-2.5 flex items-start gap-2 rounded-xl px-3 py-2 text-xs border ${
                   testResult.ok
                     ? 'bg-[var(--accent-jade-soft)] border-[var(--accent-jade)]/40 text-[var(--accent-jade)]'

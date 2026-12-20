@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Download,
@@ -42,6 +42,17 @@ export const HomeLobby: React.FC<Props> = ({
   const [importMsg, setImportMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+  const deleteTarget = saves.find((x) => x.id === deleteTargetId) ?? null;
+
+  useEffect(() => {
+    if (!deleteTargetId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDeleteTargetId(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [deleteTargetId]);
 
   const isRealApi = Boolean(apiConfig.apiKey.trim());
 
@@ -206,6 +217,16 @@ export const HomeLobby: React.FC<Props> = ({
                               type="text"
                               value={renameText}
                               onChange={(e) => setRenameText(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  if (renameText.trim()) onRenameSave(slot.id, renameText.trim());
+                                  setRenamingId(null);
+                                } else if (e.key === 'Escape') {
+                                  e.preventDefault();
+                                  setRenamingId(null);
+                                }
+                              }}
                               className="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--accent-gold)] text-xs text-[var(--text-primary)]"
                               autoFocus
                             />
@@ -276,7 +297,7 @@ export const HomeLobby: React.FC<Props> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => onDeleteSave(slot.id)}
+                        onClick={() => setDeleteTargetId(slot.id)}
                         className="p-2 rounded-xl border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-seal)]"
                         title="删除存档"
                         aria-label="删除存档"
@@ -291,6 +312,59 @@ export const HomeLobby: React.FC<Props> = ({
           )}
         </section>
       </main>
+
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-5"
+          role="dialog"
+          aria-modal="true"
+          aria-label="删除存档确认"
+          onClick={() => setDeleteTargetId(null)}
+        >
+          <div
+            className="scroll-card gold-frame w-full max-w-sm rounded-2xl p-5 text-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto mb-3 seal-stamp w-11 h-11 rounded-md flex items-center justify-center text-lg font-bold">
+              焚
+            </div>
+            <h3 className="text-lg font-bold tracking-wider text-[var(--text-primary)] mb-2">
+              焚去此卷旧存档？
+            </h3>
+            <div className="rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] px-3 py-2.5 mb-3 font-sans-ui text-xs text-[var(--text-secondary)] space-y-1">
+              <div className="text-sm font-bold text-[var(--text-primary)] break-words">
+                {deleteTarget.title}
+              </div>
+              <div>
+                第 {deleteTarget.state.lifeNumber} 世 ·{' '}
+                <span className="text-[var(--accent-gold)]">{deleteTarget.state.realm}</span>
+              </div>
+            </div>
+            <p className="text-xs font-sans-ui text-[var(--text-muted)] mb-4">
+              删除后无法恢复，如需保留可先导出 JSON 存档。
+            </p>
+            <div className="grid grid-cols-2 gap-2.5 font-sans-ui">
+              <button
+                type="button"
+                onClick={() => setDeleteTargetId(null)}
+                className="py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] text-sm font-medium"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteSave(deleteTarget.id);
+                  setDeleteTargetId(null);
+                }}
+                className="py-2.5 rounded-xl bg-[var(--accent-seal)] text-white text-sm font-bold"
+              >
+                确认删除
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

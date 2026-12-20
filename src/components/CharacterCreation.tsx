@@ -10,7 +10,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { drawRandomBackgrounds } from '../data/backgrounds';
-import { ALL_REALMS } from '../data/worldRules';
+import { ALL_REALMS, getRealmBaseMaxAge } from '../data/worldRules';
 import { generateBackgroundsWithAI } from '../services/llmClient';
 import type { ApiConfig, BackgroundCard, BackgroundQuality, CharacterState, SaveSlot } from '../types/game';
 
@@ -66,6 +66,7 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
   const [cards, setCards] = useState<BackgroundCard[]>(() => drawRandomBackgrounds(6));
   const [drawing, setDrawing] = useState(false);
   const [drawNotice, setDrawNotice] = useState<string | null>(null);
+  const [maxAgeLocked, setMaxAgeLocked] = useState(false);
   const [draft, setDraft] = useState<DraftCharacter>(() => cardToDraft(cards[0]));
 
   const handleRedraw = async () => {
@@ -88,6 +89,7 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
 
   const handleSelectCard = (card: BackgroundCard) => {
     setDraft(cardToDraft(card));
+    setMaxAgeLocked(false);
     setStep(2);
   };
 
@@ -98,15 +100,16 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
       gender: '男',
       realm: '武者·一流',
       age: 19,
-      maxAge: 90,
-      origin: '自定义出身（如青州落魄世家子、散修弟子等）',
+      maxAge: getRealmBaseMaxAge('武者·一流', 0),
+      origin: '',
       faction: '无门无派',
       region: '青州·青云集坊市',
       wealth: '下品灵石×5、白银十两',
       itemsText: '祖传铁剑、旧皮囊',
       skillsText: '基础吐纳诀',
-      openingBackground: '在此自由填写你的第一世开局设定，系统与 AI 将严格尊重你设定的初始境界与身份，绝不强行重置为凡人。',
+      openingBackground: '',
     });
+    setMaxAgeLocked(false);
     setStep(2);
   };
 
@@ -140,7 +143,7 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
       identity: {
         name: draft.name.trim() || '无名氏',
         gender: draft.gender || '男',
-        origin: draft.origin.trim() || '凡尘游子',
+        origin: draft.origin.trim() || '青州山野间出身微末的凡尘游子',
         faction: draft.faction.trim() || '无门无派',
         region: draft.region.trim() || '青州',
       },
@@ -149,7 +152,9 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
         ...items.map((name) => ({ name, category: '随身物' as const })),
       ],
       karma: [],
-      openingBackground: draft.openingBackground.trim() || '初入凡尘，偶得《凡人百世书》。',
+      openingBackground:
+        draft.openingBackground.trim() ||
+        '出身青州乡野，身世微末，于凡尘俗世中艰难求存。某夜风雨骤至，你于避雨的破庙神像之后，拾得一卷触手冰凉的无字黑书。',
     };
 
     const now = Date.now();
@@ -366,7 +371,10 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
                   min={50}
                   max={10000}
                   value={draft.maxAge}
-                  onChange={(e) => setDraft({ ...draft, maxAge: Number(e.target.value) })}
+                  onChange={(e) => {
+                    setMaxAgeLocked(true);
+                    setDraft({ ...draft, maxAge: Number(e.target.value) });
+                  }}
                   className="w-full rounded-xl px-3 py-2 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
                 />
               </div>
@@ -375,7 +383,13 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
                 <select
                   value={ALL_REALMS.includes(draft.realm) ? draft.realm : ''}
                   onChange={(e) => {
-                    if (e.target.value) setDraft({ ...draft, realm: e.target.value });
+                    const realm = e.target.value;
+                    if (!realm) return;
+                    setDraft({
+                      ...draft,
+                      realm,
+                      maxAge: maxAgeLocked ? draft.maxAge : getRealmBaseMaxAge(realm, 0),
+                    });
                   }}
                   className="w-full rounded-xl px-2 py-2 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--accent-gold)]"
                 >
@@ -388,12 +402,33 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
               </div>
             </div>
 
+            <div className="flex items-center justify-between gap-2 text-[11px] -mt-1.5">
+              <span className="text-[var(--text-muted)]">
+                {maxAgeLocked
+                  ? '寿元上限已手动设定，切换境界不再自动同步'
+                  : `寿元上限随初始境界自动同步（当前推荐 ${getRealmBaseMaxAge(draft.realm, 0)} 岁）`}
+              </span>
+              {maxAgeLocked && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMaxAgeLocked(false);
+                    setDraft({ ...draft, maxAge: getRealmBaseMaxAge(draft.realm, 0) });
+                  }}
+                  className="shrink-0 text-[var(--accent-gold)] underline"
+                >
+                  恢复随境界同步
+                </button>
+              )}
+            </div>
+
             <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-[var(--text-secondary)] mb-1">当世出身</label>
                 <input
                   type="text"
                   value={draft.origin}
+                  placeholder="留空默认：青州山野间出身微末的凡尘游子"
                   onChange={(e) => setDraft({ ...draft, origin: e.target.value })}
                   className="w-full rounded-xl px-3 py-2 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
                 />
@@ -459,6 +494,7 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
               <textarea
                 rows={4}
                 value={draft.openingBackground}
+                placeholder="自由填写第一世开局设定（留空将使用默认开局背景；开局严格尊重你设定的境界与身份）"
                 onChange={(e) => setDraft({ ...draft, openingBackground: e.target.value })}
                 className="w-full rounded-xl px-3 py-2 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-primary)] leading-relaxed focus:outline-none focus:border-[var(--accent-gold)]"
               />

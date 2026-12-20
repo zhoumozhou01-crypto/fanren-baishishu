@@ -270,6 +270,11 @@ export const ReincarnationModal: React.FC<Props> = ({
                   永久命格词条（最多激活 {MAX_DESTINY_TRAITS} 个，当前 {traits.length}/{MAX_DESTINY_TRAITS}）
                 </h4>
               </div>
+              {traits.length >= MAX_DESTINY_TRAITS && (
+                <div className="mb-2 px-2.5 py-1.5 rounded-lg bg-[var(--accent-seal-soft)] border border-[var(--accent-seal)]/40 text-[11px] text-[var(--accent-seal)]">
+                  已达 {MAX_DESTINY_TRAITS} 个永久命格上限，其余未解锁词条暂不可选；取消已选词条后可重新选择。
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {DESTINY_TRAITS.map((t) => {
                   const ownedBefore = state.heritage.traits.includes(t.id);

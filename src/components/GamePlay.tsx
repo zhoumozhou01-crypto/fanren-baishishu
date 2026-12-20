@@ -20,6 +20,7 @@ import { streamMockCompletion } from '../services/mockEngine';
 import {
   applyGameStatePayload,
   compressOldMessages,
+  buildFallbackSettlement,
   executeReincarnation,
   type ReincarnationPurchasePlan,
 } from '../services/stateEngine';
@@ -270,6 +271,21 @@ export const GamePlay: React.FC<Props> = ({
   };
 
   const handleManualStateUpdate = (nextState: CharacterState) => {
+    const dead = nextState.hp <= 0 || nextState.age >= nextState.maxAge;
+    if (dead && !save.isEnded && !nextState.realm.includes('仙人')) {
+      // 手动微调导致身死 / 寿尽：按正常死亡流程进入轮回结算阁
+      abortRef.current?.abort();
+      const cause =
+        nextState.hp <= 0 ? '气血枯竭，道消身陨（面板微调）' : '寿元耗尽，大限已至（面板微调）';
+      setDrawerOpen(false);
+      onUpdateSave({
+        ...save,
+        state: nextState,
+        pendingSettlement: buildFallbackSettlement(nextState, cause),
+        updatedAt: Date.now(),
+      });
+      return;
+    }
     onUpdateSave({
       ...save,
       state: nextState,

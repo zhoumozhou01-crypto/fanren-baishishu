@@ -106,9 +106,41 @@ export function parseImportedSaveJson(
     if (!candidate || !candidate.state || !candidate.state.identity || !candidate.state.heritage) {
       return { ok: false, error: '文件格式不匹配，缺少《凡人百世书》核心角色数据。' };
     }
+    const st = candidate.state as Partial<SaveSlot['state']>;
+    const numericOk = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+    if (
+      !numericOk(st.lifeNumber) ||
+      !numericOk(st.age) ||
+      !numericOk(st.maxAge) ||
+      !numericOk(st.hp) ||
+      !numericOk(st.maxHp) ||
+      typeof st.realm !== 'string' ||
+      typeof st.identity?.name !== 'string'
+    ) {
+      return { ok: false, error: '存档数据不完整或已损坏（缺少世数、寿元、气血、境界等关键字段）。' };
+    }
+    const heritage = { ...(st.heritage as SaveSlot['state']['heritage']) };
+    heritage.traits = Array.isArray(heritage.traits) ? heritage.traits : [];
+    heritage.activeSingleLifeOptions = Array.isArray(heritage.activeSingleLifeOptions)
+      ? heritage.activeSingleLifeOptions
+      : [];
+    heritage.points = numericOk(heritage.points) ? heritage.points : 0;
+    heritage.aptitudeIndex = numericOk(heritage.aptitudeIndex) ? heritage.aptitudeIndex : 0;
+    heritage.comprehensionIndex = numericOk(heritage.comprehensionIndex) ? heritage.comprehensionIndex : 0;
+    heritage.bloodlineIndex = numericOk(heritage.bloodlineIndex) ? heritage.bloodlineIndex : 0;
 
     const sanitized: SaveSlot = {
       ...candidate,
+      title: typeof candidate.title === 'string' && candidate.title.trim() ? candidate.title : '导入的旧卷',
+      state: {
+        ...candidate.state,
+        heritage,
+        skills: Array.isArray(candidate.state.skills) ? candidate.state.skills : [],
+        karma: Array.isArray(candidate.state.karma) ? candidate.state.karma : [],
+        wealth: typeof candidate.state.wealth === 'string' ? candidate.state.wealth : '不名一文',
+        pillToxicity: numericOk(candidate.state.pillToxicity) ? candidate.state.pillToxicity : 0,
+        openingBackground: typeof candidate.state.openingBackground === 'string' ? candidate.state.openingBackground : '',
+      },
       id: 'save-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
       updatedAt: Date.now(),
       createdAt: candidate.createdAt || Date.now(),
