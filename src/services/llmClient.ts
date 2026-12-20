@@ -1,3 +1,6 @@
+/** 主对话单次输出上限：避免长剧情把末尾 <game_state> 截断 */
+export const MAIN_CHAT_MAX_OUTPUT_TOKENS = 4096;
+
 import type { ApiConfig, ApiProtocol, BackgroundCard } from '../types/game';
 import type { ChatMessage } from '../data/systemPrompt';
 
@@ -165,6 +168,7 @@ async function streamOpenAI(
     body: JSON.stringify({
       model: config.model.trim(),
       temperature: config.temperature,
+      max_tokens: MAIN_CHAT_MAX_OUTPUT_TOKENS,
       stream: true,
       messages: [
         { role: 'system', content: systemPrompt },
@@ -247,6 +251,7 @@ async function streamGemini(
       contents,
       generationConfig: {
         temperature: config.temperature,
+        maxOutputTokens: MAIN_CHAT_MAX_OUTPUT_TOKENS,
       },
     }),
     signal,

@@ -216,6 +216,8 @@ export interface StoryMessage {
   highlightEvent?: HighlightEvent | null;
   choices?: string[];
   parseWarning?: boolean;
+  /** 仅解析异常时保存的模型原始末尾片段（截断至约 1500 字） */
+  rawTail?: string;
   rawAction?: string;
   memoryRecall?: MemoryRecallSnapshot;
 }

@@ -150,3 +150,19 @@ export function buildChatMessages(save: SaveSlot, maxTurns = 6): ChatMessage[] {
     content: m.content,
   }));
 }
+
+/** 末尾轻量格式提醒：附加在发给模型的最后一条用户消息尾部（不改动静态世界书前缀，不影响 Prompt Caching） */
+export const GAME_STATE_FORMAT_REMINDER =
+  '（文末必须严格输出合法 JSON 格式的 <game_state>...</game_state>，字符串内双引号需转义，不要用 Markdown 代码块包裹。）';
+
+/** 给请求消息列表的最后一条用户消息追加格式提醒；若末尾不是用户消息则补一条用户提醒。仅作用于请求，不写入存档。 */
+export function appendFormatReminder(messages: ChatMessage[]): ChatMessage[] {
+  const out = messages.map((m) => ({ ...m }));
+  const last = out[out.length - 1];
+  if (last && last.role === 'user') {
+    last.content = `${last.content}\n\n${GAME_STATE_FORMAT_REMINDER}`;
+    return out;
+  }
+  out.push({ role: 'user', content: GAME_STATE_FORMAT_REMINDER });
+  return out;
+}

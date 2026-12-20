@@ -16,7 +16,7 @@ import {
   Square,
   Undo2,
 } from 'lucide-react';
-import { buildChatMessages, buildSystemPrompt } from '../data/systemPrompt';
+import { appendFormatReminder, buildChatMessages, buildSystemPrompt } from '../data/systemPrompt';
 import { streamCompletion } from '../services/llmClient';
 import { streamMockCompletion } from '../services/mockEngine';
 import {
@@ -77,6 +77,7 @@ export const GamePlay: React.FC<Props> = ({
   const [memoryNotice, setMemoryNotice] = useState<string | null>(null);
   const [expandedRecallIds, setExpandedRecallIds] = useState<Record<string, boolean>>({});
   const [choicesExpanded, setChoicesExpanded] = useState(true);
+  const [expandedRawTailIds, setExpandedRawTailIds] = useState<Record<string, boolean>>({});
   // 待结算状态（save.pendingSettlement）与结算阁是否展开相互独立：死亡时不自动弹窗遮挡临终剧情
   const [settlementModalOpen, setSettlementModalOpen] = useState(false);
 
@@ -190,9 +191,11 @@ export const GamePlay: React.FC<Props> = ({
           pinned: retrieval.pinned,
           recalled: retrieval.recalled,
         });
-        const chatMsgs = isOpening
-          ? [{ role: 'user' as const, content: actionText }]
-          : buildChatMessages(workingSave, recentTurns);
+        const chatMsgs = appendFormatReminder(
+          isOpening
+            ? [{ role: 'user' as const, content: actionText }]
+            : buildChatMessages(workingSave, recentTurns)
+        );
         fullRaw = await streamCompletion(
           apiConfig,
           sysPrompt,
@@ -226,6 +229,7 @@ export const GamePlay: React.FC<Props> = ({
             ? parsed.payload.choices.slice(0, 4)
             : [],
         parseWarning: parsed.parseWarning,
+        rawTail: parsed.parseWarning ? parsed.rawTail : undefined,
         rawAction: actionText,
         memoryRecall: retrieval.snapshot,
       };
@@ -593,19 +597,43 @@ export const GamePlay: React.FC<Props> = ({
 
                 {/* Parse warning fallback */}
                 {msg.parseWarning && (
-                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--accent-seal-soft)] border border-[var(--accent-seal)]/40 text-xs font-sans-ui text-[var(--accent-seal)]">
-                    <span className="flex items-center gap-1.5">
-                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                      本回合状态标签解析异常，正文已完整保留。
-                    </span>
-                    {isLatest && !streaming && (
+                  <div className="px-3 py-2 rounded-xl bg-[var(--accent-seal-soft)] border border-[var(--accent-seal)]/40 text-xs font-sans-ui text-[var(--accent-seal)] space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>本回合状态标签解析异常，正文已完整保留。</span>
+                      </span>
+                      {isLatest && !streaming && (
+                        <button
+                          type="button"
+                          onClick={handleRegenerate}
+                          className="shrink-0 px-2 py-1 rounded-lg bg-[var(--accent-seal)] text-white text-[11px] font-bold"
+                        >
+                          重生成
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={handleRegenerate}
-                        className="shrink-0 px-2 py-1 rounded-lg bg-[var(--accent-seal)] text-white text-[11px] font-bold"
+                        data-testid="raw-tail-toggle"
+                        onClick={() =>
+                          setExpandedRawTailIds((prev) => ({ ...prev, [msg.id]: !prev[msg.id] }))
+                        }
+                        className="px-2 py-1 rounded-lg border border-[var(--accent-seal)]/50 text-[11px] text-[var(--accent-seal)] hover:bg-[var(--accent-seal-soft)] transition"
                       >
-                        重生成
+                        {expandedRawTailIds[msg.id] ? '收起原始末尾文本' : '查看原始末尾文本'}
                       </button>
+                    </div>
+                    {expandedRawTailIds[msg.id] && (
+                      <pre
+                        data-testid="raw-tail-panel"
+                        className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-2.5 py-2 text-[11px] leading-relaxed text-[var(--text-secondary)] font-mono"
+                      >
+                        {msg.rawTail && msg.rawTail.trim()
+                          ? msg.rawTail
+                          : '（此回合为旧存档记录，未保存原始末尾文本。可点击「重新生成」后再次排查。）'}
+                      </pre>
                     )}
                   </div>
                 )}
