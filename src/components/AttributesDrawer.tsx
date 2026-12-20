@@ -1,0 +1,550 @@
+import React, { useState } from 'react';
+import {
+  BookMarked,
+  Check,
+  Edit3,
+  Flame,
+  Heart,
+  History,
+  MapPin,
+  Plus,
+  Shield,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  ALL_REALMS,
+  APTITUDE_TIERS,
+  BLOODLINE_TIERS,
+  COMPREHENSION_TIERS,
+  DESTINY_TRAITS,
+  SINGLE_LIFE_OPTIONS,
+} from '../data/worldRules';
+import type { CharacterState, PastLifeRecord } from '../types/game';
+
+interface Props {
+  open: boolean;
+  state: CharacterState;
+  pastLives: PastLifeRecord[];
+  onClose: () => void;
+  onUpdateState: (next: CharacterState) => void;
+}
+
+export const AttributesDrawer: React.FC<Props> = ({
+  open,
+  state,
+  pastLives,
+  onClose,
+  onUpdateState,
+}) => {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<CharacterState>(state);
+  const [newSkillName, setNewSkillName] = useState('');
+  const [newKarmaTitle, setNewKarmaTitle] = useState('');
+
+  if (!open) return null;
+
+  const s = editing ? draft : state;
+  const apt = APTITUDE_TIERS[s.heritage.aptitudeIndex]?.name ?? '凡品下';
+  const comp = COMPREHENSION_TIERS[s.heritage.comprehensionIndex]?.name ?? '平庸';
+  const blood = BLOODLINE_TIERS[s.heritage.bloodlineIndex]?.name ?? '凡胎';
+
+  const startEdit = () => {
+    setDraft(structuredClone(state));
+    setEditing(true);
+  };
+
+  const saveEdit = () => {
+    onUpdateState(draft);
+    setEditing(false);
+  };
+
+  const agePct = Math.min(100, Math.max(0, (s.age / Math.max(1, s.maxAge)) * 100));
+  const hpPct = Math.min(100, Math.max(0, (s.hp / Math.max(1, s.maxHp)) * 100));
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-label="八大核心属性面板"
+    >
+      <div className="scroll-card w-full max-w-md h-full flex flex-col border-l border-[var(--accent-gold-border)]">
+        {/* Header */}
+        <div className="safe-top px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)] flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <BookMarked className="w-4 h-4 text-[var(--accent-gold)]" />
+            <h2 className="text-base font-bold text-[var(--text-primary)]">
+              八大核心属性面板
+            </h2>
+          </div>
+          <div className="flex items-center gap-1.5 font-sans-ui">
+            {editing ? (
+              <button
+                type="button"
+                onClick={saveEdit}
+                className="px-2.5 py-1 rounded-lg bg-[var(--accent-gold)] text-[#14100b] text-xs font-bold flex items-center gap-1"
+              >
+                <Check className="w-3.5 h-3.5" />
+                保存微调
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={startEdit}
+                className="px-2.5 py-1 rounded-lg border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] text-xs font-medium flex items-center gap-1"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                手动微调
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setEditing(false);
+                onClose();
+              }}
+              className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              aria-label="关闭属性面板"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 font-sans-ui text-xs">
+          {/* 1. 当前世数 & 4. 修为境界 */}
+          <div className="gold-frame rounded-2xl p-3.5">
+            <div className="flex items-center justify-between mb-2">
+              <span className="seal-stamp px-2 py-0.5 rounded text-[11px] font-bold">
+                第 {s.lifeNumber} 世 / 100 世
+              </span>
+              <span className="text-[11px] text-[var(--text-muted)]">一、当前世数 · 四、修为境界</span>
+            </div>
+
+            {editing ? (
+              <div className="grid grid-cols-2 gap-2 mt-2">
+                <div>
+                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">修为境界</label>
+                  <select
+                    value={ALL_REALMS.includes(draft.realm) ? draft.realm : ''}
+                    onChange={(e) => setDraft({ ...draft, realm: e.target.value })}
+                    className="w-full px-2 py-1.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--accent-gold)]"
+                  >
+                    {ALL_REALMS.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">轮回点数</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={draft.heritage.points}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        heritage: { ...draft.heritage, points: Math.max(0, Number(e.target.value) || 0) },
+                      })
+                    }
+                    className="w-full px-2 py-1.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-baseline justify-between mt-1">
+                <div className="text-lg font-bold font-serif text-[var(--accent-gold)]">
+                  {s.realm}
+                </div>
+                <div className="text-[11px] text-[var(--text-secondary)]">
+                  轮回点数：<strong className="text-[var(--accent-gold)]">{s.heritage.points}</strong>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 2. 寿元 & 3. 气血灵力 */}
+          <div className="scroll-card rounded-2xl p-3.5 space-y-3">
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <span className="font-semibold text-[var(--text-primary)] flex items-center gap-1">
+                  <Flame className="w-3.5 h-3.5 text-[var(--accent-gold)]" />
+                  二、寿元
+                </span>
+                <span className="text-[var(--text-secondary)]">
+                  {s.age} / {s.maxAge} 岁（丹毒 {s.pillToxicity}/100）
+                </span>
+              </div>
+              <div className="h-2 rounded-full bg-[var(--bg-surface-2)] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[var(--accent-gold)] transition-all"
+                  style={{ width: `${agePct}%` }}
+                />
+              </div>
+              {editing && (
+                <div className="grid grid-cols-3 gap-2 mt-2">
+                  <div>
+                    <label className="text-[10px] text-[var(--text-muted)]">当前年龄</label>
+                    <input
+                      type="number"
+                      value={draft.age}
+                      onChange={(e) => setDraft({ ...draft, age: Number(e.target.value) || 0 })}
+                      className="w-full px-2 py-1 rounded bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-[var(--text-muted)]">寿元上限</label>
+                    <input
+                      type="number"
+                      value={draft.maxAge}
+                      onChange={(e) => setDraft({ ...draft, maxAge: Number(e.target.value) || 1 })}
+                      className="w-full px-2 py-1 rounded bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-[var(--text-muted)]">丹毒</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={draft.pillToxicity}
+                      onChange={(e) =>
+                        setDraft({ ...draft, pillToxicity: Math.min(100, Math.max(0, Number(e.target.value) || 0)) })
+                      }
+                      className="w-full px-2 py-1 rounded bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <span className="font-semibold text-[var(--text-primary)] flex items-center gap-1">
+                  <Heart className="w-3.5 h-3.5 text-[var(--accent-seal)]" />
+                  三、气血灵力
+                </span>
+                <span className="text-[var(--text-secondary)]">
+                  {s.hp} / {s.maxHp}
+                </span>
+              </div>
+              <div className="h-2 rounded-full bg-[var(--bg-surface-2)] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[var(--accent-seal)] transition-all"
+                  style={{ width: `${hpPct}%` }}
+                />
+              </div>
+              {editing && (
+                <div className="grid grid-cols-2 gap-2 mt-2">
+                  <div>
+                    <label className="text-[10px] text-[var(--text-muted)]">当前气血</label>
+                    <input
+                      type="number"
+                      value={draft.hp}
+                      onChange={(e) => setDraft({ ...draft, hp: Number(e.target.value) || 0 })}
+                      className="w-full px-2 py-1 rounded bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-[var(--text-muted)]">气血上限</label>
+                    <input
+                      type="number"
+                      value={draft.maxHp}
+                      onChange={(e) => setDraft({ ...draft, maxHp: Number(e.target.value) || 1 })}
+                      className="w-full px-2 py-1 rounded bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 5. 轮回底蕴 */}
+          <div className="scroll-card rounded-2xl p-3.5 space-y-2.5">
+            <div className="font-semibold text-[var(--accent-gold)] flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5" />
+              五、轮回底蕴（跨世永久保留）
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-xl p-2 bg-[var(--bg-surface-2)]">
+                <div className="text-[10px] text-[var(--text-muted)]">资质</div>
+                <div className="font-bold text-[var(--text-primary)] mt-0.5">{apt}</div>
+              </div>
+              <div className="rounded-xl p-2 bg-[var(--bg-surface-2)]">
+                <div className="text-[10px] text-[var(--text-muted)]">悟性</div>
+                <div className="font-bold text-[var(--text-primary)] mt-0.5">{comp}</div>
+              </div>
+              <div className="rounded-xl p-2 bg-[var(--bg-surface-2)]">
+                <div className="text-[10px] text-[var(--text-muted)]">血脉</div>
+                <div className="font-bold text-[var(--text-primary)] mt-0.5">{blood}</div>
+              </div>
+            </div>
+
+            <div>
+              <div className="text-[11px] text-[var(--text-muted)] mb-1">
+                永久命格词条（{s.heritage.traits.length}/5）
+              </div>
+              {s.heritage.traits.length === 0 ? (
+                <div className="text-[var(--text-muted)]">尚未激活（轮回结算阁可解锁）</div>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {s.heritage.traits.map((id) => {
+                    const trait = DESTINY_TRAITS.find((t) => t.id === id);
+                    return (
+                      <span
+                        key={id}
+                        className="px-2 py-0.5 rounded-lg bg-[var(--accent-gold-soft)] border border-[var(--accent-gold-border)] text-[var(--accent-gold)] font-medium"
+                      >
+                        【{trait?.name ?? id}】
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {s.heritage.activeSingleLifeOptions.length > 0 && (
+              <div>
+                <div className="text-[11px] text-[var(--text-muted)] mb-1">本世生效定制项</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {s.heritage.activeSingleLifeOptions.map((id) => {
+                    const opt = SINGLE_LIFE_OPTIONS.find((o) => o.id === id);
+                    return (
+                      <span
+                        key={id}
+                        className="px-2 py-0.5 rounded-lg bg-[var(--accent-jade-soft)] text-[var(--accent-jade)]"
+                      >
+                        {opt?.name ?? id}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 6. 当世身份 */}
+          <div className="scroll-card rounded-2xl p-3.5 space-y-2">
+            <div className="font-semibold text-[var(--accent-gold)] flex items-center gap-1.5">
+              <MapPin className="w-3.5 h-3.5" />
+              六、当世身份与财物
+            </div>
+            {editing ? (
+              <div className="space-y-2">
+                <input
+                  type="text"
+                  value={draft.identity.name}
+                  onChange={(e) =>
+                    setDraft({ ...draft, identity: { ...draft.identity, name: e.target.value } })
+                  }
+                  placeholder="姓名"
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]"
+                />
+                <input
+                  type="text"
+                  value={draft.identity.region}
+                  onChange={(e) =>
+                    setDraft({ ...draft, identity: { ...draft.identity, region: e.target.value } })
+                  }
+                  placeholder="所在地域"
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]"
+                />
+                <input
+                  type="text"
+                  value={draft.identity.faction}
+                  onChange={(e) =>
+                    setDraft({ ...draft, identity: { ...draft.identity, faction: e.target.value } })
+                  }
+                  placeholder="势力职位"
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]"
+                />
+                <input
+                  type="text"
+                  value={draft.wealth}
+                  onChange={(e) => setDraft({ ...draft, wealth: e.target.value })}
+                  placeholder="财物灵石"
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]"
+                />
+              </div>
+            ) : (
+              <div className="space-y-1 text-[var(--text-secondary)]">
+                <div>姓名：{s.identity.name}（{s.identity.gender}）</div>
+                <div>出身：{s.identity.origin}</div>
+                <div>势力：{s.identity.faction}</div>
+                <div>地域：{s.identity.region}</div>
+                <div className="text-[var(--accent-gold)]">财物：{s.wealth}</div>
+              </div>
+            )}
+          </div>
+
+          {/* 7. 功法与百艺 */}
+          <div className="scroll-card rounded-2xl p-3.5 space-y-2">
+            <div className="font-semibold text-[var(--accent-gold)] flex items-center gap-1.5">
+              <Shield className="w-3.5 h-3.5" />
+              七、功法、百艺与随身物
+            </div>
+            {s.skills.length === 0 ? (
+              <div className="text-[var(--text-muted)]">暂无记录</div>
+            ) : (
+              <div className="space-y-1.5">
+                {s.skills.map((sk, idx) => (
+                  <div
+                    key={`${sk.name}-${idx}`}
+                    className="flex items-start justify-between gap-2 px-2.5 py-2 rounded-xl bg-[var(--bg-surface-2)]"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center flex-wrap gap-1.5">
+                        <span className="px-1.5 py-0.5 rounded text-[10px] bg-[var(--bg-page)] text-[var(--text-muted)]">
+                          {sk.category}
+                        </span>
+                        <span className="font-medium text-[var(--text-primary)]">{sk.name}</span>
+                        {sk.rank && <span className="text-[10px] text-[var(--accent-gold)]">{sk.rank}</span>}
+                        {sk.isPastLifeMemory && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] bg-[var(--accent-seal-soft)] text-[var(--accent-seal)]">
+                            前世记忆·待重修
+                          </span>
+                        )}
+                      </div>
+                      {sk.note && !sk.isPastLifeMemory && (
+                        <div className="text-[11px] text-[var(--text-muted)] mt-0.5">{sk.note}</div>
+                      )}
+                    </div>
+                    {editing && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            skills: draft.skills.filter((_, i) => i !== idx),
+                          })
+                        }
+                        className="p-1 text-[var(--accent-seal)]"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+            {editing && (
+              <div className="flex gap-1.5 pt-1">
+                <input
+                  type="text"
+                  value={newSkillName}
+                  onChange={(e) => setNewSkillName(e.target.value)}
+                  placeholder="新增功法/百艺/随身物…"
+                  className="flex-1 px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!newSkillName.trim()) return;
+                    setDraft({
+                      ...draft,
+                      skills: [...draft.skills, { name: newSkillName.trim(), category: '功法' }],
+                    });
+                    setNewSkillName('');
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* 8. 跨世因果与伏笔 */}
+          <div className="scroll-card rounded-2xl p-3.5 space-y-2">
+            <div className="font-semibold text-[var(--accent-gold)] flex items-center gap-1.5">
+              <History className="w-3.5 h-3.5" />
+              八、跨世因果与伏笔
+            </div>
+            {s.karma.length === 0 ? (
+              <div className="text-[var(--text-muted)]">尚无跨世伏笔（藏宝洞府、家族产业、仇敌与器灵羁绊将记录于此）</div>
+            ) : (
+              <div className="space-y-1.5">
+                {s.karma.map((k) => (
+                  <div key={k.id} className="px-2.5 py-2 rounded-xl bg-[var(--bg-surface-2)]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-[var(--text-primary)]">{k.title}</span>
+                      <span className="text-[10px] text-[var(--text-muted)]">第{k.lifeCreated}世</span>
+                    </div>
+                    <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">{k.detail}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+            {editing && (
+              <div className="flex gap-1.5 pt-1">
+                <input
+                  type="text"
+                  value={newKarmaTitle}
+                  onChange={(e) => setNewKarmaTitle(e.target.value)}
+                  placeholder="补充跨世因果伏笔…"
+                  className="flex-1 px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!newKarmaTitle.trim()) return;
+                    setDraft({
+                      ...draft,
+                      karma: [
+                        ...draft.karma,
+                        {
+                          id: 'karma-' + Date.now(),
+                          title: newKarmaTitle.trim(),
+                          detail: newKarmaTitle.trim(),
+                          lifeCreated: draft.lifeNumber,
+                        },
+                      ],
+                    });
+                    setNewKarmaTitle('');
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Past lives digest */}
+          {pastLives.length > 0 && (
+            <div className="scroll-card rounded-2xl p-3.5 space-y-2">
+              <div className="font-semibold text-[var(--text-secondary)]">
+                前世纪要（已历 {pastLives.length} 世）
+              </div>
+              <div className="space-y-2">
+                {pastLives.map((p) => (
+                  <div key={p.lifeNumber} className="p-2.5 rounded-xl bg-[var(--bg-surface-2)]">
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="font-bold text-[var(--text-primary)]">
+                        第 {p.lifeNumber} 世 · {p.name}
+                      </span>
+                      <span className="seal-stamp px-1.5 py-0.5 rounded text-[10px] font-bold">
+                        {p.rating}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[var(--accent-gold)] mb-1">
+                      {p.finalRealm} · 享年 {p.finalAge} 岁 · +{p.pointsEarned} 点
+                    </div>
+                    <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                      {p.summary}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

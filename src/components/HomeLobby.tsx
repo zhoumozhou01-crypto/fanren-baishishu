@@ -1,0 +1,296 @@
+import React, { useRef, useState } from 'react';
+import {
+  BookOpen,
+  Download,
+  Edit3,
+  Moon,
+  Plus,
+  Settings,
+  Sun,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { exportSaveToJson, parseImportedSaveJson } from '../services/storage';
+import type { ApiConfig, SaveSlot, ThemeMode } from '../types/game';
+
+interface Props {
+  saves: SaveSlot[];
+  apiConfig: ApiConfig;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
+  onOpenSettings: () => void;
+  onStartNew: () => void;
+  onContinueSave: (id: string) => void;
+  onDeleteSave: (id: string) => void;
+  onRenameSave: (id: string, title: string) => void;
+  onImportSave: (save: SaveSlot) => void;
+}
+
+export const HomeLobby: React.FC<Props> = ({
+  saves,
+  apiConfig,
+  theme,
+  onToggleTheme,
+  onOpenSettings,
+  onStartNew,
+  onContinueSave,
+  onDeleteSave,
+  onRenameSave,
+  onImportSave,
+}) => {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [importMsg, setImportMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameText, setRenameText] = useState('');
+
+  const isRealApi = Boolean(apiConfig.apiKey.trim());
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseImportedSaveJson(text);
+      if (parsed.ok) {
+        onImportSave(parsed.save);
+        setImportMsg({ ok: true, text: `已导入存档「${parsed.save.title}」（第 ${parsed.save.state.lifeNumber} 世）` });
+      } else {
+        setImportMsg({ ok: false, text: parsed.error });
+      }
+    } catch {
+      setImportMsg({ ok: false, text: '读取文件失败，请重试。' });
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const formatTime = (ts: number) => {
+    try {
+      return new Date(ts).toLocaleString('zh-CN', {
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    } catch {
+      return '';
+    }
+  };
+
+  return (
+    <div className="min-h-dvh ink-bg flex flex-col">
+      {/* Top Bar */}
+      <header className="safe-top sticky top-0 z-20 px-4 py-3 flex items-center justify-between backdrop-blur-md bg-[var(--bg-page)]/80 border-b border-[var(--border-subtle)]">
+        <div className="flex items-center gap-2">
+          <span className="seal-stamp px-1.5 py-0.5 rounded text-[11px] font-bold">百世</span>
+          <span className="text-xs font-sans-ui text-[var(--text-secondary)]">
+            {isRealApi ? `已配置：${apiConfig.model}` : '离线演示模式'}
+          </span>
+        </div>
+        <div className="flex items-center gap-2 font-sans-ui">
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            aria-label="切换主题模式"
+          >
+            {theme === 'ink' ? <Sun className="w-3.5 h-3.5 text-[var(--accent-gold)]" /> : <Moon className="w-3.5 h-3.5 text-[var(--accent-gold)]" />}
+            <span>{theme === 'ink' ? '宣纸' : '玄墨'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-xs font-medium text-[var(--accent-gold)]"
+          >
+            <Settings className="w-3.5 h-3.5" />
+            <span>模型设置</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="flex-1 w-full max-w-xl mx-auto px-4 pt-8 pb-10 flex flex-col">
+        {/* Hero Title */}
+        <section className="text-center mb-8">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[11px] text-[var(--accent-gold)] font-sans-ui mb-4">
+            <span>东方暗黑仙侠 · AI 高自由度沙盒文游</span>
+          </div>
+
+          <h1 className="text-4xl sm:text-5xl font-bold tracking-[0.22em] text-[var(--text-primary)] mb-3">
+            凡人百世书
+          </h1>
+
+          <p className="text-sm text-[var(--text-secondary)] tracking-widest mb-3">
+            以凡躯撼天命 · 以岁月熬长生
+          </p>
+
+          <p className="text-xs leading-relaxed text-[var(--text-muted)] max-w-md mx-auto font-sans-ui">
+            仙凡隔绝，世道森严。你偶得无字黑书，可历百世轮回——身死肉身消，然资质底蕴、功法记忆与跨世因果长存。自由输入任意行动，走出独属你的苍凉仙途。
+          </p>
+        </section>
+
+        {/* Primary Action Buttons */}
+        <section className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-7 font-sans-ui">
+          <button
+            type="button"
+            onClick={onStartNew}
+            className="sm:col-span-2 py-3.5 px-5 rounded-2xl bg-[var(--accent-gold)] text-[#14100b] font-bold text-base flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition"
+          >
+            <Plus className="w-5 h-5" />
+            开启新轮回
+          </button>
+
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="py-3.5 px-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] font-medium text-sm flex items-center justify-center gap-1.5 hover:border-[var(--accent-gold-border)] transition"
+          >
+            <Upload className="w-4 h-4 text-[var(--accent-gold)]" />
+            导入存档
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,application/json"
+            className="hidden"
+            onChange={handleFileChange}
+          />
+        </section>
+
+        {importMsg && (
+          <div
+            className={`mb-5 px-3.5 py-2.5 rounded-xl text-xs font-sans-ui border ${
+              importMsg.ok
+                ? 'bg-[var(--accent-jade-soft)] border-[var(--accent-jade)]/40 text-[var(--accent-jade)]'
+                : 'bg-[var(--accent-seal-soft)] border-[var(--accent-seal)]/40 text-[var(--accent-seal)]'
+            }`}
+          >
+            {importMsg.text}
+          </div>
+        )}
+
+        {/* Save Slots */}
+        <section className="flex-1">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-sm font-bold tracking-wider text-[var(--accent-gold)] flex items-center gap-1.5">
+              <BookOpen className="w-4 h-4" />
+              旧卷续读（本地存档）
+            </h2>
+            <span className="text-xs font-sans-ui text-[var(--text-muted)]">
+              共 {saves.length} 卷
+            </span>
+          </div>
+
+          {saves.length === 0 ? (
+            <div className="scroll-card rounded-2xl p-6 text-center">
+              <p className="text-sm text-[var(--text-secondary)] mb-1">案头尚无旧卷</p>
+              <p className="text-xs text-[var(--text-muted)] font-sans-ui">
+                点击上方「开启新轮回」抽取你的第一世背景，或点击右上角「模型设置」接入大模型。
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {saves.map((slot) => {
+                const s = slot.state;
+                const isRenaming = renamingId === slot.id;
+                return (
+                  <div
+                    key={slot.id}
+                    className="scroll-card rounded-2xl p-4 transition hover:border-[var(--accent-gold-border)]"
+                  >
+                    <div className="flex items-start justify-between gap-2 mb-2">
+                      <div className="min-w-0 flex-1">
+                        {isRenaming ? (
+                          <div className="flex items-center gap-1.5 font-sans-ui">
+                            <input
+                              type="text"
+                              value={renameText}
+                              onChange={(e) => setRenameText(e.target.value)}
+                              className="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--accent-gold)] text-xs text-[var(--text-primary)]"
+                              autoFocus
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (renameText.trim()) onRenameSave(slot.id, renameText.trim());
+                                setRenamingId(null);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-[var(--accent-gold)] text-[#14100b] text-xs font-bold"
+                            >
+                              确定
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2">
+                            <span className="seal-stamp px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0">
+                              第 {s.lifeNumber} 世
+                            </span>
+                            <h3 className="text-base font-bold text-[var(--text-primary)] truncate">
+                              {slot.title}
+                            </h3>
+                          </div>
+                        )}
+                      </div>
+                      <span className="text-[11px] font-sans-ui text-[var(--text-muted)] shrink-0">
+                        {formatTime(slot.updatedAt)}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs font-sans-ui text-[var(--text-secondary)] mb-3">
+                      <span>姓名：{s.identity.name}</span>
+                      <span className="text-[var(--accent-gold)]">{s.realm}</span>
+                      <span>
+                        寿元：{s.age}/{s.maxAge}岁
+                      </span>
+                      <span>底蕴点数：{s.heritage.points}</span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 font-sans-ui">
+                      <button
+                        type="button"
+                        onClick={() => onContinueSave(slot.id)}
+                        className="flex-1 py-2 px-3 rounded-xl bg-[var(--accent-gold-soft)] border border-[var(--accent-gold-border)] text-[var(--accent-gold)] font-semibold text-xs hover:bg-[var(--accent-gold)] hover:text-[#14100b] transition"
+                      >
+                        {slot.pendingSettlement ? '进入轮回结算阁' : '继续游玩'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRenamingId(slot.id);
+                          setRenameText(slot.title);
+                        }}
+                        className="p-2 rounded-xl border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        title="重命名存档"
+                        aria-label="重命名存档"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => exportSaveToJson(slot)}
+                        className="p-2 rounded-xl border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-gold)]"
+                        title="导出 JSON 存档"
+                        aria-label="导出存档"
+                      >
+                        <Download className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteSave(slot.id)}
+                        className="p-2 rounded-xl border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-seal)]"
+                        title="删除存档"
+                        aria-label="删除存档"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </main>
+    </div>
+  );
+};

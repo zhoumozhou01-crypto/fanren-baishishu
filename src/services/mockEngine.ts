@@ -1,0 +1,304 @@
+import {
+  APTITUDE_TIERS,
+  BLOODLINE_TIERS,
+  COMPREHENSION_TIERS,
+  DESTINY_TRAITS,
+} from '../data/worldRules';
+import type { GameStatePayload, SaveSlot } from '../types/game';
+
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const id = window.setTimeout(resolve, ms);
+    signal?.addEventListener(
+      'abort',
+      () => {
+        window.clearTimeout(id);
+        reject(new DOMException('Aborted', 'AbortError'));
+      },
+      { once: true }
+    );
+  });
+}
+
+function nextRealmOf(current: string): string {
+  const ladder = [
+    '凡人',
+    '武者·三流',
+    '武者·二流',
+    '武者·一流',
+    '武者·小后天',
+    '武者·大后天',
+    '武者·小先天',
+    '武者·大先天',
+    '通灵一重·入门',
+    '通灵二重·初窥',
+    '通灵三重·凝神',
+    '通灵四重·神识',
+    '通灵五重·神通',
+    '通灵六重·灵台',
+  ];
+  const idx = ladder.indexOf(current);
+  if (idx === -1) return '通灵一重·入门';
+  return ladder[Math.min(idx + 1, ladder.length - 1)];
+}
+
+function buildMockResponse(save: SaveSlot, userAction: string, isOpening: boolean): string {
+  const s = save.state;
+  const turnCount = save.messages.filter((m) => m.role === 'assistant').length;
+  const apt = APTITUDE_TIERS[s.heritage.aptitudeIndex]?.name ?? '凡品下';
+  const comp = COMPREHENSION_TIERS[s.heritage.comprehensionIndex]?.name ?? '平庸';
+  const blood = BLOODLINE_TIERS[s.heritage.bloodlineIndex]?.name ?? '凡胎';
+
+  // 1. Opening of Life 1
+  if (isOpening && s.lifeNumber === 1) {
+    const narrative = `暮色沉沉，寒风掠过${s.identity.region}的檐角。你名为${s.identity.name}，年方${s.age}载，身负${s.realm}修为，出身于「${s.identity.origin}」。${s.openingBackground}
+
+夜半灯油将尽之际，你于怀中触得一卷触手冰凉的无字黑书。书页无风自动，泛起一缕微不可察的鎏金墨痕——《凡人百世书》。一行小字缓缓浮现于识海深处：“凡躯百世，岁月为舟；身死道不消，因果自长存。”
+
+窗外更鼓三响，远方山影如墨。仙凡隔绝的茫茫世道就在脚下，你是选择按兵不动、暗中蓄力，还是趁夜走入坊市风波？`;
+
+    const payload: GameStatePayload = {
+      ageDelta: 0,
+      hp: s.hp,
+      maxHp: s.maxHp,
+      realm: s.realm,
+      region: s.identity.region,
+      faction: s.identity.faction,
+      wealth: s.wealth,
+      highlightEvent: {
+        type: 'echo',
+        title: '初启《凡人百世书》',
+        detail: '识海生金页，凡躯自此得百世之机。',
+      },
+      choices: [
+        '闭门静修吐纳，先摸清自身根骨与百世书玄机',
+        '前往青云集坊市打听修仙界行情与灵药消息',
+        '整理随身旧物，顺着线索探查附近古庙异动',
+        '趁夜赴险，截杀城外落单的紫衣门外门弟子（极险）',
+      ],
+      triggerReincarnation: false,
+      settlement: null,
+    };
+    return `${narrative}
+<game_state>
+${JSON.stringify(payload)}
+</game_state>`;
+  }
+
+  // 2. Opening of Life 2+ (Reincarnation)
+  if (isOpening && s.lifeNumber > 1) {
+    const prevLife = save.pastLives[save.pastLives.length - 1];
+    const traitNames = s.heritage.traits
+      .map((id) => DESTINY_TRAITS.find((t) => t.id === id)?.name)
+      .filter(Boolean)
+      .join('、');
+    const karmaEcho = s.karma.length > 0 ? `隐约间，你记起前世留下的因果「${s.karma[0].title}」，不知历经数十载春秋后，故地是否已成荒冢。` : '';
+
+    const narrative = `光阴如刃，距第${prevLife ? prevLife.lifeNumber : s.lifeNumber - 1}世身陨，世间已悄悄流过六十余载寒暑。
+
+${s.identity.region}一处简陋农舍中，十六岁的你自高烧昏迷中骤然睁眼。识海深处，《凡人百世书》翻开第${s.lifeNumber}页，前世记忆如潮水倒灌。你细细内视己身：今世根骨已蜕变为【${apt}】、悟性【${comp}】、血脉【${blood}】${traitNames ? `，更有永久命格【${traitNames}】隐隐护持` : ''}，寿元上限达${s.maxAge}载。
+
+旧日习得的功法虽沦为脑海残影、须从凡躯重新打熬，但见识与心境早已非昔日吴下阿蒙。${karmaEcho}屋外鸡鸣初起，第${s.lifeNumber}世的漫漫仙途，自此再启。`;
+
+    const payload: GameStatePayload = {
+      ageDelta: 0,
+      hp: s.maxHp,
+      maxHp: s.maxHp,
+      realm: '凡人',
+      region: s.identity.region,
+      faction: '无门无派',
+      wealth: s.wealth,
+      highlightEvent: {
+        type: 'echo',
+        title: `第 ${s.lifeNumber} 世·宿慧重醒`,
+        detail: `资质【${apt}】·血脉【${blood}】，沧海桑田再入红尘。`,
+      },
+      choices: [
+        '趁少年筋骨未定，依前世记忆重修吐纳打熬气血',
+        '离乡北上青云集坊市，探听数十载后的势力变迁',
+        '寻访前世留下的藏物旧址与故人遗脉',
+      ],
+      triggerReincarnation: false,
+      settlement: null,
+    };
+    return `${narrative}
+<game_state>
+${JSON.stringify(payload)}
+</game_state>`;
+  }
+
+  // 3. Death / Reincarnation trigger (perilous action, explicit death keyword, or low HP/age)
+  const act = userAction.trim();
+  const wantsPeril =
+    act.includes('截杀') ||
+    act.includes('死战') ||
+    act.includes('赴死') ||
+    act.includes('自绝') ||
+    act.includes('极险') ||
+    act.includes('硬闯') ||
+    act.includes('身陨') ||
+    s.hp <= 25 ||
+    s.age + 2 >= s.maxAge;
+
+  if (wantsPeril) {
+    const pts = s.realm.includes('通灵') ? 75 : s.realm.includes('武者') ? 45 : 35;
+    const rating = s.realm.includes('通灵') ? '惊鸿' : '坚韧';
+    const narrative = `寒风卷起血腥气。面对迎面压来的阴冷灵压，你咬牙运转残存气血，不退反进。对方冷哼一声，袖中乌黑飞刃化作一道寒芒洞穿护体劲气，剧痛瞬间撕裂肺腑。
+
+你踉跄跌落青石阶下，鲜血染透衣襟。意识涣散之际，识海深处的《凡人百世书》骤然大放鎏金微光，将你这一世的执念、见闻与未竟之恨尽数铭刻于书页之上。
+
+“这一世……终究差了些火候。”风声渐远，黑暗如潮水合拢，百世书缓缓合上当前一页，等待下一世的重开。`;
+
+    const payload: GameStatePayload = {
+      ageDelta: 1,
+      hp: 0,
+      maxHp: s.maxHp,
+      realm: s.realm,
+      highlightEvent: {
+        type: 'crisis',
+        title: '身死道消 · 书页合卷',
+        detail: '肉身陨落，百世书启动轮回结算。',
+      },
+      choices: [],
+      triggerReincarnation: true,
+      settlement: {
+        summary: `第 ${s.lifeNumber} 世「${s.identity.name}」历尽坎坷，止步${s.realm}，终年 ${s.age + 1} 岁。虽殒于强敌之手，然一腔孤勇与修道见闻皆已化作来世资粮。`,
+        rating,
+        pointsEarned: pts,
+        causeOfDeath: '力战强敌，气血耗尽身陨',
+        highlightEvents: [
+          `觉醒《凡人百世书》并历练于${s.identity.region}`,
+          `最终修为：${s.realm}`,
+        ],
+      },
+    };
+    return `${narrative}
+<game_state>
+${JSON.stringify(payload)}
+</game_state>`;
+  }
+
+  // 4. Cultivation / Meditation action -> time skip + realm breakthrough
+  if (act.includes('修') || act.includes('吐纳') || act.includes('闭关') || act.includes('重修')) {
+    const promoted = nextRealmOf(s.realm);
+    const years = 2;
+    const narrative = `你摒弃杂念，择一处僻静之所日夜打熬筋骨、吐纳气息。春去秋来，两载寒暑倏忽而过。
+
+${s.skills.some((k) => k.isPastLifeMemory) ? '前世记忆中的行气关窍在脑海逐一印证，原本晦涩的经脉竟如老马识途般贯通。' : '枯坐寒窗虽苦，但在《凡人百世书》微弱灵韵潜移默化之下，你终究摸到了一丝气血凝练的门槛。'}
+
+某日黎明，丹田内一声闷响，浊气尽吐，你的修为水到渠成踏入【${promoted}】！只是市井流言渐起，坊市近来灵石愈发紧俏，光靠苦坐已难以为继。`;
+
+    const payload: GameStatePayload = {
+      ageDelta: years,
+      hp: Math.min(s.maxHp + 15, s.hp + 20),
+      maxHp: s.maxHp + 15,
+      realm: promoted,
+      addSkills:
+        turnCount % 2 === 0
+          ? [{ name: '敛息藏气诀', category: '功法', rank: '入门' }]
+          : [],
+      highlightEvent: {
+        type: 'breakthrough',
+        title: `破境成功 · ${promoted}`,
+        detail: `寒暑两载水磨工夫，修为更进一层。`,
+      },
+      choices: [
+        '前往坊市采买灵材，顺便接一桩稳妥差事赚取灵石',
+        '在深山隐秘岩缝布下标记，埋藏一处跨世备用藏物洞府',
+        '服下一枚来路不明的廉价增气丹药强行冲关',
+        '趁夜硬闯紫衣门外门据点夺取灵石（极险，可能身陨）',
+      ],
+      triggerReincarnation: false,
+      settlement: null,
+    };
+    return `${narrative}
+<game_state>
+${JSON.stringify(payload)}
+</game_state>`;
+  }
+
+  // 5. Pill / Alchemy action -> pill toxicity demonstration
+  if (act.includes('丹') || act.includes('药')) {
+    const narrative = `你自袖中取出那枚色泽略显浑浊的丹药吞入腹中。药力轰然化开，经脉瞬间滚烫如灼，灵气虽暴涨一截，却也在经脉壁垒上留下一层挥之不去的沉滞丹毒。
+
+你强忍脏腑刺痛盘膝炼化三日，气血略损，却也借此看清了修仙界丹道“是药三分毒”的铁律。看来日后若非万不得已，万不可滥服劣丹。`;
+
+    const payload: GameStatePayload = {
+      ageDelta: 1,
+      hp: Math.max(15, s.hp - 12),
+      maxHp: s.maxHp,
+      pillToxicityDelta: 14,
+      wealth: '下品灵石×6、碎银五两',
+      choices: [
+        '静心调息排毒，放缓进境步调',
+        '前往青云集丹坊打听清毒灵茶与炼丹百艺',
+        '孤注一掷，硬闯紫衣门矿场劫掠灵石（极险，可能身陨）',
+      ],
+      triggerReincarnation: false,
+      settlement: null,
+    };
+    return `${narrative}
+<game_state>
+${JSON.stringify(payload)}
+</game_state>`;
+  }
+
+  // 6. Exploration / Market / Karma stash
+  const narrative = `你按心中所想付诸行动：「${act.slice(0, 40)}」。
+
+青石长街雾气未散，往来修士与江湖客皆神色匆匆。你谨慎避开几名身着紫衣的狠辣宗门弟子，在角落摊位以微薄代价换得几块成色尚可的下品灵石与一卷残破阵图，并顺手在城外寒山北坡一处隐蔽枯松下记下了地形坐标，以备不时之需。
+
+临近黄昏，茶楼里有人压低声音提起三十年一开的“刀祖古墓”将近，青州暗流已然涌动。`;
+
+  const payload: GameStatePayload = {
+    ageDelta: 1,
+    hp: Math.max(20, s.hp - 8),
+    maxHp: s.maxHp,
+    wealth: '下品灵石×15、纹银十两',
+    addSkills: [{ name: '残破小隐阵图', category: '百艺', rank: '一品' }],
+    addKarma: [
+      {
+        title: '寒山北坡枯松坐标',
+        detail: `第${s.lifeNumber}世于寒山北坡暗记的隐秘岩穴，可供后世藏宝避祸。`,
+      },
+    ],
+    highlightEvent: {
+      type: 'treasure',
+      title: '坊市拾遗 · 得残阵图',
+      detail: '获下品灵石与一品残阵，并埋下跨世因果坐标。',
+    },
+    choices: [
+      '回居所闭门苦修，借灵石冲击下一重境界',
+      '前往百草镇打听丹道与解毒偏方',
+      '暗中跟踪紫衣门执事，趁夜硬闯其据点（极险，可能身陨）',
+    ],
+    triggerReincarnation: false,
+    settlement: null,
+  };
+  return `${narrative}
+<game_state>
+${JSON.stringify(payload)}
+</game_state>`;
+}
+
+export async function streamMockCompletion(
+  save: SaveSlot,
+  userAction: string,
+  isOpening: boolean,
+  onChunk: (fullTextSoFar: string) => void,
+  signal?: AbortSignal
+): Promise<string> {
+  const full = buildMockResponse(save, userAction, isOpening);
+  let cursor = 0;
+  const step = 12;
+  while (cursor < full.length) {
+    cursor = Math.min(full.length, cursor + step);
+    onChunk(full.slice(0, cursor));
+    await delay(14, signal);
+  }
+  return full;
+}

@@ -1,0 +1,403 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  BookOpenCheck,
+  Check,
+  RotateCcw,
+  Sparkles,
+} from 'lucide-react';
+import {
+  APTITUDE_TIERS,
+  BLOODLINE_TIERS,
+  COMPREHENSION_TIERS,
+  DESTINY_TRAITS,
+  MAX_DESTINY_TRAITS,
+  RATING_META,
+  SINGLE_LIFE_OPTIONS,
+} from '../data/worldRules';
+import type { ReincarnationPurchasePlan } from '../services/stateEngine';
+import type { CharacterState, SettlementData } from '../types/game';
+
+interface Props {
+  open: boolean;
+  state: CharacterState;
+  settlement: SettlementData;
+  onConfirmNextLife: (plan: ReincarnationPurchasePlan) => void;
+}
+
+export const ReincarnationModal: React.FC<Props> = ({
+  open,
+  state,
+  settlement,
+  onConfirmNextLife,
+}) => {
+  const basePoints = state.heritage.points + settlement.pointsEarned;
+
+  const [aptIdx, setAptIdx] = useState(state.heritage.aptitudeIndex);
+  const [compIdx, setCompIdx] = useState(state.heritage.comprehensionIndex);
+  const [bloodIdx, setBloodIdx] = useState(state.heritage.bloodlineIndex);
+  const [traits, setTraits] = useState<string[]>([...state.heritage.traits]);
+  const [singleOpts, setSingleOpts] = useState<string[]>([]);
+  const [singleNotes, setSingleNotes] = useState('');
+
+  const spent = useMemo(() => {
+    let total = 0;
+    for (let i = state.heritage.aptitudeIndex + 1; i <= aptIdx; i++) {
+      total += APTITUDE_TIERS[i].cost;
+    }
+    for (let i = state.heritage.comprehensionIndex + 1; i <= compIdx; i++) {
+      total += COMPREHENSION_TIERS[i].cost;
+    }
+    for (let i = state.heritage.bloodlineIndex + 1; i <= bloodIdx; i++) {
+      total += BLOODLINE_TIERS[i].cost;
+    }
+    for (const id of traits) {
+      if (!state.heritage.traits.includes(id)) {
+        total += DESTINY_TRAITS.find((t) => t.id === id)?.cost ?? 0;
+      }
+    }
+    for (const id of singleOpts) {
+      total += SINGLE_LIFE_OPTIONS.find((o) => o.id === id)?.cost ?? 0;
+    }
+    return total;
+  }, [aptIdx, compIdx, bloodIdx, traits, singleOpts, state.heritage]);
+
+  if (!open) return null;
+
+  const remaining = basePoints - spent;
+  const ratingInfo = RATING_META[settlement.rating] ?? RATING_META['坚韧'];
+
+  const nextApt = APTITUDE_TIERS[aptIdx + 1];
+  const nextComp = COMPREHENSION_TIERS[compIdx + 1];
+  const nextBlood = BLOODLINE_TIERS[bloodIdx + 1];
+
+  const handleReset = () => {
+    setAptIdx(state.heritage.aptitudeIndex);
+    setCompIdx(state.heritage.comprehensionIndex);
+    setBloodIdx(state.heritage.bloodlineIndex);
+    setTraits([...state.heritage.traits]);
+    setSingleOpts([]);
+    setSingleNotes('');
+  };
+
+  const toggleTrait = (id: string, cost: number) => {
+    if (state.heritage.traits.includes(id)) return; // already permanently owned
+    if (traits.includes(id)) {
+      setTraits(traits.filter((x) => x !== id));
+    } else {
+      if (traits.length >= MAX_DESTINY_TRAITS) return;
+      if (remaining < cost) return;
+      setTraits([...traits, id]);
+    }
+  };
+
+  const toggleSingleOpt = (id: string, cost: number) => {
+    if (singleOpts.includes(id)) {
+      setSingleOpts(singleOpts.filter((x) => x !== id));
+    } else {
+      if (remaining < cost) return;
+      setSingleOpts([...singleOpts, id]);
+    }
+  };
+
+  const isHundredth = state.lifeNumber >= 100;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex flex-col"
+      role="dialog"
+      aria-modal="true"
+      aria-label="百世书轮回结算阁"
+    >
+      {/* Header */}
+      <div className="safe-top px-4 py-3.5 border-b border-[var(--accent-gold-border)] bg-[var(--bg-surface)] flex items-center justify-between">
+        <div>
+          <h2 className="text-lg font-bold tracking-widest text-[var(--accent-gold)]">
+            【百世书 · 轮回结算阁】
+          </h2>
+          <p className="text-[11px] font-sans-ui text-[var(--text-secondary)]">
+            第 {state.lifeNumber} 世「{state.identity.name}」尘埃落定
+          </p>
+        </div>
+        <div className="text-right font-sans-ui">
+          <div className="text-[10px] text-[var(--text-muted)]">可用轮回点数</div>
+          <div className="text-xl font-bold text-[var(--accent-gold)]">{remaining}</div>
+        </div>
+      </div>
+
+      {/* Scrollable Content */}
+      <div className="flex-1 overflow-y-auto px-4 py-4 max-w-2xl w-full mx-auto space-y-5 pb-28">
+        {/* Summary & Seal */}
+        <section className="gold-frame rounded-2xl p-4">
+          <div className="flex items-start justify-between gap-3 mb-3">
+            <div className="space-y-1 font-sans-ui text-xs">
+              <div className="text-[var(--text-secondary)]">
+                终局修为：<strong className="text-[var(--accent-gold)]">{state.realm}</strong> · 享年{' '}
+                <strong>{state.age}</strong> 岁
+              </div>
+              {settlement.causeOfDeath && (
+                <div className="text-[var(--text-muted)]">死因：{settlement.causeOfDeath}</div>
+              )}
+              <div className="text-[var(--accent-jade)] font-semibold">
+                本世结算获得：+{settlement.pointsEarned} 轮回点数（总计 {basePoints} 点）
+              </div>
+            </div>
+            <div className="seal-stamp px-3 py-2 rounded-lg text-center shrink-0">
+              <div className="text-xl font-bold leading-none">{settlement.rating}</div>
+              <div className="text-[9px] mt-1 tracking-normal opacity-90">{ratingInfo.subtitle}</div>
+            </div>
+          </div>
+
+          <p className="text-sm leading-relaxed text-[var(--text-primary)]">{settlement.summary}</p>
+        </section>
+
+        {!isHundredth && (
+          <>
+            {/* Shop Header */}
+            <div className="flex items-center justify-between font-sans-ui">
+              <h3 className="text-sm font-bold text-[var(--accent-gold)] flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4" />
+                轮回加点商店（永久底蕴跨世保留）
+              </h3>
+              {spent > 0 && (
+                <button
+                  type="button"
+                  onClick={handleReset}
+                  className="text-xs text-[var(--text-secondary)] hover:text-[var(--accent-gold)] flex items-center gap-1"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  重置本次加点
+                </button>
+              )}
+            </div>
+
+            {/* 3 Core Permanent Upgrades */}
+            <section className="grid grid-cols-1 sm:grid-cols-3 gap-3 font-sans-ui">
+              {/* Aptitude */}
+              <div className="scroll-card rounded-2xl p-3.5 flex flex-col justify-between">
+                <div>
+                  <div className="text-[11px] text-[var(--text-muted)]">灵根资质</div>
+                  <div className="text-base font-bold text-[var(--text-primary)] mt-0.5">
+                    {APTITUDE_TIERS[aptIdx].name}
+                  </div>
+                  <p className="text-[11px] text-[var(--text-secondary)] mt-1">
+                    {APTITUDE_TIERS[aptIdx].desc}
+                  </p>
+                </div>
+                <div className="mt-3 pt-2.5 border-t border-[var(--border-subtle)]">
+                  {nextApt ? (
+                    <button
+                      type="button"
+                      disabled={remaining < nextApt.cost}
+                      onClick={() => setAptIdx(aptIdx + 1)}
+                      className="w-full py-2 px-2.5 rounded-xl bg-[var(--accent-gold-soft)] border border-[var(--accent-gold-border)] text-[var(--accent-gold)] text-xs font-semibold disabled:opacity-40"
+                    >
+                      升至【{nextApt.name}】({nextApt.cost}点)
+                    </button>
+                  ) : (
+                    <div className="text-center text-xs text-[var(--accent-jade)] font-semibold py-1">
+                      已达绝巅
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Comprehension */}
+              <div className="scroll-card rounded-2xl p-3.5 flex flex-col justify-between">
+                <div>
+                  <div className="text-[11px] text-[var(--text-muted)]">大道悟性</div>
+                  <div className="text-base font-bold text-[var(--text-primary)] mt-0.5">
+                    {COMPREHENSION_TIERS[compIdx].name}
+                  </div>
+                  <p className="text-[11px] text-[var(--text-secondary)] mt-1">
+                    {COMPREHENSION_TIERS[compIdx].desc}
+                  </p>
+                </div>
+                <div className="mt-3 pt-2.5 border-t border-[var(--border-subtle)]">
+                  {nextComp ? (
+                    <button
+                      type="button"
+                      disabled={remaining < nextComp.cost}
+                      onClick={() => setCompIdx(compIdx + 1)}
+                      className="w-full py-2 px-2.5 rounded-xl bg-[var(--accent-gold-soft)] border border-[var(--accent-gold-border)] text-[var(--accent-gold)] text-xs font-semibold disabled:opacity-40"
+                    >
+                      升至【{nextComp.name}】({nextComp.cost}点)
+                    </button>
+                  ) : (
+                    <div className="text-center text-xs text-[var(--accent-jade)] font-semibold py-1">
+                      已达绝巅
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Bloodline */}
+              <div className="scroll-card rounded-2xl p-3.5 flex flex-col justify-between">
+                <div>
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    肉身血脉（凡境寿 {BLOODLINE_TIERS[bloodIdx].baseMaxAge} 载）
+                  </div>
+                  <div className="text-base font-bold text-[var(--text-primary)] mt-0.5">
+                    {BLOODLINE_TIERS[bloodIdx].name}
+                  </div>
+                  <p className="text-[11px] text-[var(--text-secondary)] mt-1">
+                    {BLOODLINE_TIERS[bloodIdx].desc}
+                  </p>
+                </div>
+                <div className="mt-3 pt-2.5 border-t border-[var(--border-subtle)]">
+                  {nextBlood ? (
+                    <button
+                      type="button"
+                      disabled={remaining < nextBlood.cost}
+                      onClick={() => setBloodIdx(bloodIdx + 1)}
+                      className="w-full py-2 px-2.5 rounded-xl bg-[var(--accent-gold-soft)] border border-[var(--accent-gold-border)] text-[var(--accent-gold)] text-xs font-semibold disabled:opacity-40"
+                    >
+                      升至【{nextBlood.name}】({nextBlood.cost}点)
+                    </button>
+                  ) : (
+                    <div className="text-center text-xs text-[var(--accent-jade)] font-semibold py-1">
+                      已达绝巅
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
+
+            {/* Destiny Traits */}
+            <section className="font-sans-ui">
+              <div className="flex items-center justify-between mb-2">
+                <h4 className="text-xs font-bold text-[var(--text-primary)]">
+                  永久命格词条（最多激活 {MAX_DESTINY_TRAITS} 个，当前 {traits.length}/{MAX_DESTINY_TRAITS}）
+                </h4>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {DESTINY_TRAITS.map((t) => {
+                  const ownedBefore = state.heritage.traits.includes(t.id);
+                  const active = traits.includes(t.id);
+                  const canAfford = active || (remaining >= t.cost && traits.length < MAX_DESTINY_TRAITS);
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      disabled={ownedBefore || !canAfford}
+                      onClick={() => toggleTrait(t.id, t.cost)}
+                      className={`p-3 rounded-xl border text-left transition ${
+                        active
+                          ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] disabled:opacity-45'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="font-bold text-xs text-[var(--text-primary)]">
+                          【{t.name}】
+                        </span>
+                        <span className="text-[11px] font-semibold text-[var(--accent-gold)] flex items-center gap-0.5">
+                          {ownedBefore ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              已永久持有
+                            </>
+                          ) : active ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              已选 ({t.cost}点)
+                            </>
+                          ) : (
+                            `${t.cost} 点`
+                          )}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                        {t.desc}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Single Life Options */}
+            <section className="font-sans-ui">
+              <h4 className="text-xs font-bold text-[var(--text-primary)] mb-2">
+                单世定制项（仅对第 {state.lifeNumber + 1} 世生效）
+              </h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {SINGLE_LIFE_OPTIONS.map((opt) => {
+                  const selected = singleOpts.includes(opt.id);
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={!selected && remaining < opt.cost}
+                      onClick={() => toggleSingleOpt(opt.id, opt.cost)}
+                      className={`p-3 rounded-xl border text-left transition ${
+                        selected
+                          ? 'border-[var(--accent-jade)] bg-[var(--accent-jade-soft)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] disabled:opacity-45'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="font-bold text-xs text-[var(--text-primary)]">
+                          {opt.name}
+                        </span>
+                        <span className="text-[11px] font-semibold text-[var(--accent-jade)]">
+                          {selected ? '已勾选' : `${opt.cost} 点`}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                        {opt.desc}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {singleOpts.length > 0 && (
+                <div className="mt-2.5">
+                  <input
+                    type="text"
+                    value={singleNotes}
+                    onChange={(e) => setSingleNotes(e.target.value)}
+                    placeholder="选填：如期望转生地域（如北疆镇妖关/青云集）或重点刻印功法名…"
+                    className="w-full rounded-xl px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                  />
+                </div>
+              )}
+            </section>
+          </>
+        )}
+      </div>
+
+      {/* Bottom Confirm CTA */}
+      <div className="fixed bottom-0 inset-x-0 safe-bottom px-4 pt-3 pb-3 bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--accent-gold-border)] font-sans-ui">
+        <div className="max-w-2xl mx-auto flex items-center justify-between gap-3">
+          <div className="text-xs text-[var(--text-secondary)]">
+            已耗 <strong className="text-[var(--accent-gold)]">{spent}</strong> 点 · 结余{' '}
+            <strong>{remaining}</strong> 点
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              onConfirmNextLife({
+                aptitudeIndex: aptIdx,
+                comprehensionIndex: compIdx,
+                bloodlineIndex: bloodIdx,
+                traits,
+                singleLifeOptions: singleOpts,
+                singleLifeNotes: singleNotes,
+                remainingPoints: remaining,
+              })
+            }
+            className="py-3 px-5 rounded-2xl bg-[var(--accent-gold)] text-[#14100b] font-bold text-sm flex items-center gap-2 shadow-md"
+          >
+            <BookOpenCheck className="w-4 h-4" />
+            {isHundredth
+              ? '合上终页 · 见证百世终局'
+              : `翻开下一页，开启第 ${state.lifeNumber + 1} 世`}
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

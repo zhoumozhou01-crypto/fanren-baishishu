@@ -1,0 +1,671 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  BookMarked,
+  ChevronDown,
+  ChevronUp,
+  Home,
+  Loader2,
+  RefreshCw,
+  Send,
+  Settings,
+  Sliders,
+  Sparkles,
+  Square,
+  Undo2,
+} from 'lucide-react';
+import { buildChatMessages, buildSystemPrompt } from '../data/systemPrompt';
+import { streamCompletion } from '../services/llmClient';
+import { streamMockCompletion } from '../services/mockEngine';
+import {
+  applyGameStatePayload,
+  compressOldMessages,
+  executeReincarnation,
+  type ReincarnationPurchasePlan,
+} from '../services/stateEngine';
+import { parseGameResponse, stripGameStateForDisplay } from '../services/streamParser';
+import type { ApiConfig, CharacterState, SaveSlot, StoryMessage } from '../types/game';
+import { AttributesDrawer } from './AttributesDrawer';
+import { ReincarnationModal } from './ReincarnationModal';
+
+interface Props {
+  save: SaveSlot;
+  apiConfig: ApiConfig;
+  onUpdateSave: (next: SaveSlot) => void;
+  onBackHome: () => void;
+  onOpenSettings: () => void;
+}
+
+const HIGHLIGHT_LABELS: Record<string, string> = {
+  breakthrough: '破境留痕',
+  treasure: '奇遇获宝',
+  echo: '跨世回响',
+  crisis: '生死大劫',
+};
+
+export const GamePlay: React.FC<Props> = ({
+  save,
+  apiConfig,
+  onUpdateSave,
+  onBackHome,
+  onOpenSettings,
+}) => {
+  const [input, setInput] = useState('');
+  const [streaming, setStreaming] = useState(false);
+  const [streamDisplay, setStreamDisplay] = useState('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [choicesExpanded, setChoicesExpanded] = useState(true);
+
+  const abortRef = useRef<AbortController | null>(null);
+  const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const openingTriggeredForLife = useRef<string>('');
+
+  const isRealApi = Boolean(apiConfig.apiKey.trim());
+  const s = save.state;
+
+  const lastAssistantMsg = [...save.messages].reverse().find((m) => m.role === 'assistant');
+  const activeChoices = lastAssistantMsg?.choices ?? [];
+
+  useEffect(() => {
+    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [save.messages.length, streamDisplay]);
+
+  // Auto-generate opening narrative when a new life starts with empty messages
+  useEffect(() => {
+    const key = `${save.id}-${save.state.lifeNumber}`;
+    if (
+      save.messages.length === 0 &&
+      !save.pendingSettlement &&
+      !save.isEnded &&
+      !streaming &&
+      openingTriggeredForLife.current !== key
+    ) {
+      openingTriggeredForLife.current = key;
+      void runTurn(
+        save,
+        save.state.lifeNumber === 1
+          ? '【启卷入世】请严格依据我的第一世初始背景、境界与随身物，生成第一世开篇剧情，并让我在日常中自然觉醒《凡人百世书》。'
+          : `【第 ${save.state.lifeNumber} 世重开】前世已逝数十年，请结合我本世新的资质、悟性、血脉、命格与跨世因果，生成全新一世的开篇剧情。`,
+        true
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [save.id, save.state.lifeNumber, save.messages.length]);
+
+  const runTurn = async (
+    baseSave: SaveSlot,
+    actionText: string,
+    isOpening: boolean
+  ) => {
+    if (streaming) return;
+    setErrorMsg(null);
+    setStreaming(true);
+    setStreamDisplay('');
+
+    const snapshotBefore = structuredClone(baseSave.state);
+    const workingSave: SaveSlot = isOpening
+      ? baseSave
+      : {
+          ...baseSave,
+          messages: [
+            ...baseSave.messages,
+            {
+              id: 'msg-u-' + Date.now(),
+              role: 'user',
+              content: actionText,
+              timestamp: Date.now(),
+            },
+          ],
+          updatedAt: Date.now(),
+        };
+
+    if (!isOpening) {
+      onUpdateSave(workingSave);
+    }
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    try {
+      let fullRaw = '';
+      const onChunk = (soFar: string) => {
+        fullRaw = soFar;
+        setStreamDisplay(stripGameStateForDisplay(soFar));
+      };
+
+      if (apiConfig.apiKey.trim()) {
+        const sysPrompt = buildSystemPrompt(workingSave);
+        const chatMsgs = isOpening
+          ? [{ role: 'user' as const, content: actionText }]
+          : buildChatMessages(workingSave, 14);
+        fullRaw = await streamCompletion(
+          apiConfig,
+          sysPrompt,
+          chatMsgs,
+          onChunk,
+          controller.signal
+        );
+      } else {
+        fullRaw = await streamMockCompletion(
+          workingSave,
+          actionText,
+          isOpening,
+          onChunk,
+          controller.signal
+        );
+      }
+
+      const parsed = parseGameResponse(fullRaw);
+      const applied = applyGameStatePayload(snapshotBefore, parsed.payload);
+
+      const aiMessage: StoryMessage = {
+        id: 'msg-a-' + Date.now(),
+        role: 'assistant',
+        content: parsed.narrative,
+        timestamp: Date.now(),
+        stateSnapshotBefore: snapshotBefore,
+        deltas: applied.deltas,
+        highlightEvent: parsed.payload?.highlightEvent ?? null,
+        choices:
+          Array.isArray(parsed.payload?.choices) && parsed.payload.choices.length > 0
+            ? parsed.payload.choices.slice(0, 4)
+            : [],
+        parseWarning: parsed.parseWarning,
+        rawAction: actionText,
+      };
+
+      const updatedSave: SaveSlot = {
+        ...workingSave,
+        state: applied.nextState,
+        messages: [...workingSave.messages, aiMessage],
+        pendingSettlement: applied.triggeredReincarnation ? applied.settlement : null,
+        isEnded: applied.ascended ? true : workingSave.isEnded,
+        endReason: applied.ascended ? 'ascended' : workingSave.endReason,
+        updatedAt: Date.now(),
+      };
+      updatedSave.compressedMemory = compressOldMessages(updatedSave, 14);
+      onUpdateSave(updatedSave);
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') {
+        setErrorMsg('已中断本回合推演。');
+      } else {
+        const msg = err instanceof Error ? err.message : String(err);
+        setErrorMsg(`推演失败：${msg}`);
+      }
+    } finally {
+      setStreaming(false);
+      setStreamDisplay('');
+      abortRef.current = null;
+    }
+  };
+
+  const handleSend = (text?: string) => {
+    const content = (text ?? input).trim();
+    if (!content || streaming || save.pendingSettlement || save.isEnded) return;
+    setInput('');
+    void runTurn(save, content, false);
+  };
+
+  const handleStop = () => {
+    abortRef.current?.abort();
+  };
+
+  const handleUndo = () => {
+    if (streaming || save.messages.length === 0) return;
+    const msgs = [...save.messages];
+    const last = msgs[msgs.length - 1];
+    let restoredState = save.state;
+    if (last.role === 'assistant') {
+      if (last.stateSnapshotBefore) restoredState = last.stateSnapshotBefore;
+      msgs.pop();
+      if (msgs.length > 0 && msgs[msgs.length - 1].role === 'user') {
+        msgs.pop();
+      }
+    } else if (last.role === 'user') {
+      msgs.pop();
+    }
+    onUpdateSave({
+      ...save,
+      state: restoredState,
+      messages: msgs,
+      pendingSettlement: null,
+      updatedAt: Date.now(),
+    });
+  };
+
+  const handleRegenerate = () => {
+    if (streaming || save.messages.length === 0) return;
+    const msgs = [...save.messages];
+    const last = msgs[msgs.length - 1];
+    let restoredState = save.state;
+    let actionToReplay = '';
+    let wasOpening = false;
+
+    if (last.role === 'assistant') {
+      if (last.stateSnapshotBefore) restoredState = last.stateSnapshotBefore;
+      actionToReplay = last.rawAction || '';
+      msgs.pop();
+      if (msgs.length > 0 && msgs[msgs.length - 1].role === 'user') {
+        actionToReplay = msgs[msgs.length - 1].content;
+        msgs.pop();
+      } else {
+        wasOpening = true;
+      }
+    } else if (last.role === 'user') {
+      actionToReplay = last.content;
+      msgs.pop();
+    }
+
+    if (!actionToReplay) return;
+    const rolledBack: SaveSlot = {
+      ...save,
+      state: restoredState,
+      messages: msgs,
+      pendingSettlement: null,
+      updatedAt: Date.now(),
+    };
+    onUpdateSave(rolledBack);
+    void runTurn(rolledBack, actionToReplay, wasOpening);
+  };
+
+  const handleManualStateUpdate = (nextState: CharacterState) => {
+    onUpdateSave({
+      ...save,
+      state: nextState,
+      updatedAt: Date.now(),
+    });
+  };
+
+  const handleConfirmNextLife = (plan: ReincarnationPurchasePlan) => {
+    const nextSave = executeReincarnation(save, plan);
+    openingTriggeredForLife.current = '';
+    onUpdateSave(nextSave);
+  };
+
+  const agePct = Math.min(100, Math.max(0, (s.age / Math.max(1, s.maxAge)) * 100));
+  const hpPct = Math.min(100, Math.max(0, (s.hp / Math.max(1, s.maxHp)) * 100));
+
+  return (
+    <div className="h-dvh ink-bg flex flex-col overflow-hidden">
+      {/* Top Sticky Status Bar */}
+      <header className="safe-top shrink-0 z-20 bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-subtle)] px-3 py-2">
+        <div className="max-w-2xl mx-auto">
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <button
+                type="button"
+                onClick={onBackHome}
+                className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-white/5"
+                aria-label="返回大厅"
+              >
+                <Home className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(true)}
+                className="flex items-center gap-1.5 min-w-0 text-left group"
+              >
+                <span className="seal-stamp px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0">
+                  第 {s.lifeNumber} 世
+                </span>
+                <span className="text-xs font-bold text-[var(--accent-gold)] truncate">
+                  {s.realm}
+                </span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5 font-sans-ui shrink-0">
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(true)}
+                className="px-2 py-1 rounded-lg border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] text-[11px] font-medium flex items-center gap-1"
+              >
+                <BookMarked className="w-3.5 h-3.5" />
+                <span>八大面板</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="p-1.5 rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-gold)]"
+                aria-label="模型设置"
+              >
+                <Settings className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Lifespan & HP compact bars (tappable to open drawer) */}
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            className="w-full grid grid-cols-2 gap-2.5 text-left font-sans-ui"
+          >
+            <div>
+              <div className="flex justify-between text-[10px] text-[var(--text-secondary)] mb-0.5">
+                <span>寿元</span>
+                <span>
+                  {s.age}/{s.maxAge}岁
+                </span>
+              </div>
+              <div className="h-1.5 rounded-full bg-[var(--bg-surface-2)] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[var(--accent-gold)] transition-all"
+                  style={{ width: `${agePct}%` }}
+                />
+              </div>
+            </div>
+            <div>
+              <div className="flex justify-between text-[10px] text-[var(--text-secondary)] mb-0.5">
+                <span>气血灵力</span>
+                <span>
+                  {s.hp}/{s.maxHp}
+                </span>
+              </div>
+              <div className="h-1.5 rounded-full bg-[var(--bg-surface-2)] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[var(--accent-seal)] transition-all"
+                  style={{ width: `${hpPct}%` }}
+                />
+              </div>
+            </div>
+          </button>
+        </div>
+      </header>
+
+      {/* Offline Mock Mode Banner */}
+      {!isRealApi && (
+        <div className="shrink-0 bg-[var(--accent-gold-soft)] border-b border-[var(--accent-gold-border)] px-3 py-1.5 font-sans-ui">
+          <div className="max-w-2xl mx-auto flex items-center justify-between gap-2 text-[11px]">
+            <span className="text-[var(--text-secondary)] truncate">
+              当前为<strong>离线演示试玩模式</strong>，填入 API Key 可无缝切换真实大模型推演
+            </span>
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="shrink-0 px-2 py-0.5 rounded bg-[var(--accent-gold)] text-[#14100b] font-bold"
+            >
+              配置 Key
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Narrative Stream */}
+      <main className="flex-1 overflow-y-auto px-3.5 py-4">
+        <div className="max-w-2xl mx-auto space-y-4 pb-4">
+          {save.messages.map((msg, idx) => {
+            const isLatest = idx === save.messages.length - 1;
+            if (msg.role === 'user') {
+              return (
+                <div key={msg.id} className="flex justify-end">
+                  <div className="max-w-[85%] rounded-2xl rounded-tr-sm px-3.5 py-2.5 bg-[var(--accent-gold-soft)] border border-[var(--accent-gold-border)] text-sm text-[var(--text-primary)] leading-relaxed">
+                    <div className="text-[10px] font-sans-ui text-[var(--accent-gold)] mb-0.5">
+                      {s.identity.name} · 行动
+                    </div>
+                    {msg.content}
+                  </div>
+                </div>
+              );
+            }
+
+            const paragraphs = msg.content.split(/\n+/).filter((p) => p.trim());
+            return (
+              <article key={msg.id} className="space-y-2.5">
+                {msg.highlightEvent && (
+                  <div className="gold-frame rounded-xl px-3.5 py-2.5 flex items-start gap-2.5">
+                    <Sparkles className="w-4 h-4 text-[var(--accent-gold)] shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-sans-ui px-1.5 py-0.5 rounded bg-[var(--accent-gold)] text-[#14100b] font-bold">
+                          {HIGHLIGHT_LABELS[msg.highlightEvent.type] || '天地异象'}
+                        </span>
+                        <span className="text-sm font-bold text-[var(--accent-gold)]">
+                          {msg.highlightEvent.title}
+                        </span>
+                      </div>
+                      {msg.highlightEvent.detail && (
+                        <p className="text-xs font-sans-ui text-[var(--text-secondary)] mt-1">
+                          {msg.highlightEvent.detail}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="scroll-card rounded-2xl px-4 py-4 text-[15px] text-[var(--text-primary)] narrative-prose">
+                  {paragraphs.map((p, i) => (
+                    <p key={i}>{p}</p>
+                  ))}
+                </div>
+
+                {/* Delta pills */}
+                {msg.deltas && msg.deltas.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 font-sans-ui">
+                    {msg.deltas.map((d, i) => (
+                      <span
+                        key={i}
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                          d.tone === 'positive'
+                            ? 'bg-[var(--accent-jade-soft)] border-[var(--accent-jade)]/40 text-[var(--accent-jade)]'
+                            : d.tone === 'negative'
+                              ? 'bg-[var(--accent-seal-soft)] border-[var(--accent-seal)]/40 text-[var(--accent-seal)]'
+                              : d.tone === 'gold'
+                                ? 'bg-[var(--accent-gold-soft)] border-[var(--accent-gold-border)] text-[var(--accent-gold)]'
+                                : 'bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {d.label}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {/* Parse warning fallback */}
+                {msg.parseWarning && (
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--accent-seal-soft)] border border-[var(--accent-seal)]/40 text-xs font-sans-ui text-[var(--accent-seal)]">
+                    <span className="flex items-center gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      本回合状态标签解析异常，正文已完整保留。
+                    </span>
+                    {isLatest && !streaming && (
+                      <button
+                        type="button"
+                        onClick={handleRegenerate}
+                        className="shrink-0 px-2 py-1 rounded-lg bg-[var(--accent-seal)] text-white text-[11px] font-bold"
+                      >
+                        重生成
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Turn utility bar on latest assistant message */}
+                {isLatest && !streaming && !save.isEnded && (
+                  <div className="flex items-center gap-2 pt-0.5 font-sans-ui text-[11px] text-[var(--text-muted)]">
+                    <button
+                      type="button"
+                      onClick={handleUndo}
+                      className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-primary)] transition"
+                    >
+                      <Undo2 className="w-3.5 h-3.5" />
+                      撤回本回合
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRegenerate}
+                      className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-primary)] transition"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      重新生成
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDrawerOpen(true)}
+                      className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--bg-surface-2)] hover:text-[var(--accent-gold)] transition"
+                    >
+                      <Sliders className="w-3.5 h-3.5" />
+                      微调数值
+                    </button>
+                  </div>
+                )}
+              </article>
+            );
+          })}
+
+          {/* Streaming Live Bubble */}
+          {streaming && (
+            <article className="scroll-card rounded-2xl px-4 py-4 text-[15px] text-[var(--text-primary)] narrative-prose border-[var(--accent-gold-border)]">
+              {streamDisplay ? (
+                streamDisplay
+                  .split(/\n+/)
+                  .filter((p) => p.trim())
+                  .map((p, i) => <p key={i}>{p}</p>)
+              ) : (
+                <div className="flex items-center gap-2 text-xs font-sans-ui text-[var(--accent-gold)]">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>百世书墨痕游走，正在推演天机…</span>
+                </div>
+              )}
+            </article>
+          )}
+
+          {/* Error Banner */}
+          {errorMsg && (
+            <div className="px-3.5 py-2.5 rounded-xl bg-[var(--accent-seal-soft)] border border-[var(--accent-seal)]/40 text-xs font-sans-ui text-[var(--accent-seal)] flex items-center justify-between gap-2">
+              <span className="break-all">{errorMsg}</span>
+              <button
+                type="button"
+                onClick={handleRegenerate}
+                className="shrink-0 px-2.5 py-1 rounded-lg bg-[var(--accent-seal)] text-white font-bold"
+              >
+                重试
+              </button>
+            </div>
+          )}
+
+          {/* End Screen Banner (Ascended or 100th life exhausted) */}
+          {save.isEnded && (
+            <div className="gold-frame rounded-2xl p-5 text-center space-y-2">
+              <div className="seal-stamp inline-block px-3 py-1 rounded text-sm font-bold">
+                {save.endReason === 'ascended' ? '大道功成 · 飞升成仙' : '书页燃尽 · 百世终局'}
+              </div>
+              <p className="text-sm text-[var(--text-primary)] leading-relaxed">
+                {save.endReason === 'ascended'
+                  ? `历经 ${s.lifeNumber} 世沧桑，${s.identity.name}终以凡躯证得长生大道，超脱轮回！`
+                  : `百世光阴尽数燃尽，黑书化作飞灰散于长风之中。虽未成仙，这百世峥嵘已永刻天地。` }
+              </p>
+              <button
+                type="button"
+                onClick={onBackHome}
+                className="mt-2 px-4 py-2 rounded-xl bg-[var(--accent-gold)] text-[#14100b] font-sans-ui text-xs font-bold"
+              >
+                返回首页大厅
+              </button>
+            </div>
+          )}
+
+          <div ref={scrollEndRef} />
+        </div>
+      </main>
+
+      {/* Bottom Interactive Area */}
+      {!save.isEnded && (
+        <footer className="shrink-0 safe-bottom bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-subtle)] px-3 pt-2 pb-2 font-sans-ui">
+          <div className="max-w-2xl mx-auto space-y-2">
+            {/* Collapsible Choices */}
+            {!streaming && activeChoices.length > 0 && !save.pendingSettlement && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setChoicesExpanded((v) => !v)}
+                  className="w-full flex items-center justify-between text-[11px] text-[var(--text-muted)] px-1 mb-1"
+                >
+                  <span>可选行动（点击直接发送，或在下方自由输入任意文字）</span>
+                  {choicesExpanded ? (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                {choicesExpanded && (
+                  <div className="grid grid-cols-1 gap-1.5 max-h-40 overflow-y-auto">
+                    {activeChoices.map((choice, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => handleSend(choice)}
+                        className="w-full text-left px-3 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] hover:border-[var(--accent-gold)] text-xs text-[var(--text-primary)] leading-snug active:scale-[0.99] transition"
+                      >
+                        <span className="text-[var(--accent-gold)] font-bold mr-1.5">
+                          {idx + 1}.
+                        </span>
+                        {choice}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Free Text Input */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSend();
+              }}
+              className="flex items-end gap-2"
+            >
+              <input
+                type="text"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                disabled={streaming || Boolean(save.pendingSettlement)}
+                placeholder="自由输入你的行动、言语或谋划…"
+                className="flex-1 min-w-0 rounded-xl px-3.5 py-2.5 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-gold)] disabled:opacity-50"
+              />
+              {streaming ? (
+                <button
+                  type="button"
+                  onClick={handleStop}
+                  className="shrink-0 h-10 px-3.5 rounded-xl bg-[var(--accent-seal)] text-white font-bold text-xs flex items-center gap-1"
+                >
+                  <Square className="w-3.5 h-3.5 fill-current" />
+                  停止
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!input.trim() || Boolean(save.pendingSettlement)}
+                  className="shrink-0 h-10 px-4 rounded-xl bg-[var(--accent-gold)] text-[#14100b] font-bold text-xs flex items-center gap-1 disabled:opacity-40"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  发送
+                </button>
+              )}
+            </form>
+          </div>
+        </footer>
+      )}
+
+      {/* 8 Attributes Drawer */}
+      <AttributesDrawer
+        open={drawerOpen}
+        state={save.state}
+        pastLives={save.pastLives}
+        onClose={() => setDrawerOpen(false)}
+        onUpdateState={handleManualStateUpdate}
+      />
+
+      {/* Reincarnation Settlement Modal */}
+      {save.pendingSettlement && (
+        <ReincarnationModal
+          open={Boolean(save.pendingSettlement)}
+          state={save.state}
+          settlement={save.pendingSettlement}
+          onConfirmNextLife={handleConfirmNextLife}
+        />
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,123 @@
+@import "tailwindcss";
+
+:root,
+[data-theme="ink"] {
+  --bg-page: #0c0a09;
+  --bg-surface: #161311;
+  --bg-surface-2: #1f1a17;
+  --bg-elevated: #26201c;
+  --text-primary: #ece2d0;
+  --text-secondary: #b5a792;
+  --text-muted: #7f7363;
+  --accent-gold: #cfa85f;
+  --accent-gold-soft: rgba(207, 168, 95, 0.16);
+  --accent-gold-border: rgba(207, 168, 95, 0.34);
+  --accent-seal: #b6362d;
+  --accent-seal-soft: rgba(182, 54, 45, 0.18);
+  --accent-jade: #5a9b7c;
+  --accent-jade-soft: rgba(90, 155, 124, 0.16);
+  --border-subtle: rgba(236, 226, 208, 0.11);
+  --shadow-card: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+[data-theme="paper"] {
+  --bg-page: #f2eadb;
+  --bg-surface: #faf5e9;
+  --bg-surface-2: #ede2ce;
+  --bg-elevated: #fffdf7;
+  --text-primary: #251e18;
+  --text-secondary: #5c4f41;
+  --text-muted: #8a7b69;
+  --accent-gold: #9a6e22;
+  --accent-gold-soft: rgba(154, 110, 34, 0.13);
+  --accent-gold-border: rgba(154, 110, 34, 0.35);
+  --accent-seal: #a82b23;
+  --accent-seal-soft: rgba(168, 43, 35, 0.12);
+  --accent-jade: #2f7556;
+  --accent-jade-soft: rgba(47, 117, 86, 0.13);
+  --border-subtle: rgba(37, 30, 24, 0.12);
+  --shadow-card: 0 6px 20px rgba(62, 46, 26, 0.09);
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  min-height: 100%;
+  max-width: 100vw;
+  overflow-x: hidden;
+  background-color: var(--bg-page);
+  color: var(--text-primary);
+  font-family: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-sans-ui {
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+}
+
+.ink-bg {
+  background-color: var(--bg-page);
+  background-image:
+    radial-gradient(ellipse at top, var(--accent-gold-soft), transparent 55%),
+    radial-gradient(ellipse at bottom right, var(--accent-seal-soft), transparent 50%);
+}
+
+.scroll-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+}
+
+.gold-frame {
+  border: 1px solid var(--accent-gold-border);
+  background: linear-gradient(180deg, var(--accent-gold-soft), var(--bg-surface));
+}
+
+.seal-stamp {
+  border: 2px solid var(--accent-seal);
+  color: var(--accent-seal);
+  background-color: var(--accent-seal-soft);
+  box-shadow: inset 0 0 0 1px rgba(182, 54, 45, 0.25);
+  letter-spacing: 0.15em;
+}
+
+.safe-bottom {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.safe-top {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+}
+
+.narrative-prose p {
+  margin: 0 0 0.85em 0;
+  line-height: 1.9;
+  text-indent: 2em;
+  word-break: break-word;
+}
+
+.narrative-prose p:last-child {
+  margin-bottom: 0;
+}
+
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--accent-gold-border);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
