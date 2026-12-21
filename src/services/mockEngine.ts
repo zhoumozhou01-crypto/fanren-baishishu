@@ -410,35 +410,46 @@ function withMockEvents(save: SaveSlot, userAction: string, isOpening: boolean, 
   const region = save.state.identity.region || '青石镇';
   const life = save.state.lifeNumber;
   const active = (save.worldEvents ?? []).filter((e) => e.status === 'active' && e.lifeNumber === life);
-  const turn = save.messages.filter((m) => m.role === 'assistant').length;
   const add: Array<Record<string, string>> = [];
   const resolve: string[] = [];
-  const pool = [
-    { title: '西山荒庙昨夜冒青光', summary: '有樵夫说西山荒庙半夜冒出青光，可能藏着前人留下的东西，但也可能有野兽或歹人蹲守。', location: '西山荒庙', category: 'opportunity', risk: '中险' },
-    { title: '黑市地摊现残缺阵盘', summary: '城西黑市有个散修在低价甩卖一块残缺聚灵阵盘，可能是捡漏好机会，但也可能是赃物引来追杀。', location: region, category: 'opportunity', risk: '中险' },
-    { title: '药铺掌柜悬赏寻止血草', summary: '镇上药铺掌柜出三两银子收购止血草，去后山采就行，路上有狼，注意安全。', location: region, category: 'commission', risk: '低险' },
-    { title: '码头有帮派夜里火并', summary: '听说两个帮派要在码头夜里火并，凑热闹可能被卷进去，也可能捡到掉落的财物。', location: region + '码头', category: 'danger', risk: '高险' },
-    { title: '传闻北边有仙师收徒', summary: '江湖传闻北边一个小宗门下月开山收徒，去得早机会大，但路途远、盘缠要备足。', location: '北边山门', category: 'rumor', risk: '低险' },
-  ];
-  const exists = (t: string) => (save.worldEvents ?? []).some((e) => e.title === t && e.lifeNumber === life);
-  const pick = () => pool.find((p) => !exists(p.title) && !add.some((a) => a.title === p.title));
+  const danger = {
+    title: '紫衣门暗探盯上了你',
+    summary: '你无意中撞见紫衣门的秘密，对方已派人四处打听你的下落，拖得越久越危险，可能被通缉甚至遭追杀。',
+    location: region,
+    category: 'danger',
+    risk: '高险',
+  };
+  const opportunity = {
+    title: '高阶秘境即将开启',
+    summary: '城外古洞的禁制松动，据说里面有前人留下的功法，但觊觎的修士不少，去晚了可能被抢，还可能遇上埋伏。',
+    location: '城外古洞',
+    category: 'opportunity',
+    risk: '中险',
+  };
   const m = userAction.match(/我决定去处理这件事：【(.+?)】/);
-  if (isOpening || active.length === 0) {
-    for (let i = 0; i < 2; i++) {
-      const p = pick();
-      if (p) add.push(p);
-    }
+  let narrativePrefix = '';
+  if (isOpening) {
+    // 宁缺毋滥：开局只刷 1 条险情事件
+    if (active.length === 0) add.push(danger);
   } else if (m) {
     const target = active.find((e) => e.title === m[1]);
     if (target) resolve.push(target.id);
-    const p = pick();
-    if (p) add.push(p);
-  } else if (turn % 2 === 0) {
-    const p = pick();
-    if (p) add.push(p);
+    const existsOpp = (save.worldEvents ?? []).some((e) => e.title === opportunity.title && e.lifeNumber === life);
+    if (!existsOpp && active.length - resolve.length < 3) add.push(opportunity);
+  } else {
+    // 无关日常回合：未处理的险情主动找上门纠缠
+    const threat = active.find((e) => e.category === 'danger');
+    if (threat) {
+      const elapsed = typeof threat.turnsElapsed === 'number' ? threat.turnsElapsed : 0;
+      narrativePrefix =
+        elapsed >= 1
+          ? '你正忙着自己的事，街口忽然贴出一张新的通缉画像，画上的人竟与你有几分相似。巷口两个戴斗笠的汉子压低声音：「就是他，跟紧点，别让他跑了。」紫衣门的暗探已经盯上你，【' + threat.title + '】这桩麻烦正在步步紧逼。\n\n'
+          : '街角有个陌生面孔朝你这边多看了两眼，又很快低下头去，像是在记你的样子。【' + threat.title + '】的风声似乎已经传开了。\n\n';
+    }
   }
   if (add.length > 0 || resolve.length > 0) payload.event_updates = { add, resolve };
-  return full.slice(0, start) + '<game_state>\n' + JSON.stringify(payload) + '\n</game_state>' + full.slice(end + '</game_state>'.length);
+  const body = narrativePrefix + full.slice(0, start);
+  return body + '<game_state>\n' + JSON.stringify(payload) + '\n</game_state>' + full.slice(end + '</game_state>'.length);
 }
 
 export async function streamMockCompletion(

@@ -38,6 +38,9 @@ export function normalizeEventRisk(v: unknown): WorldEventRisk {
   return '中险';
 }
 
+/** 活跃事件总数硬上限（宁缺毋滥） */
+export const MAX_ACTIVE_WORLD_EVENTS = 3;
+
 const normTitle = (t: string) => t.replace(/[\s【】\[\]「」]/g, '').toLowerCase();
 
 export interface ApplyEventsResult {
@@ -50,12 +53,27 @@ export interface ApplyEventsResult {
 export function applyEventUpdates(
   current: WorldEvent[] | undefined,
   updates: unknown,
-  ctx: { turnId: string; lifeNumber: number; location: string }
+  ctx: { turnId: string; lifeNumber: number; location: string; isOpening?: boolean; skipAging?: boolean }
 ): ApplyEventsResult {
   const events: WorldEvent[] = Array.isArray(current) ? current.map((e) => ({ ...e })) : [];
   const added: WorldEvent[] = [];
   const resolved: WorldEvent[] = [];
-  if (!updates || typeof updates !== 'object') return { events, added, resolved };
+  const isActive = (e: WorldEvent) => e.status === 'active' && e.lifeNumber === ctx.lifeNumber;
+  // 本回合之前就已活跃的事件（用于拖延计数）
+  const preActiveIds = new Set(events.filter(isActive).map((e) => e.id));
+  const ageExisting = () => {
+    if (ctx.isOpening || ctx.skipAging) return;
+    for (const e of events) {
+      if (preActiveIds.has(e.id) && isActive(e)) {
+        e.turnsElapsed = (typeof e.turnsElapsed === 'number' ? e.turnsElapsed : 0) + 1;
+        e.agedTurnIds = [...(e.agedTurnIds ?? []), ctx.turnId].slice(-30);
+      }
+    }
+  };
+  if (!updates || typeof updates !== 'object') {
+    ageExisting();
+    return { events, added, resolved };
+  }
 
   let addList: Array<EventUpdateAddInput | string> = [];
   let resolveList: EventUpdatesInput['resolve'] = [];
@@ -87,6 +105,8 @@ export function applyEventUpdates(
     }
   }
 
+  ageExisting();
+
   let i = 0;
   for (const raw of addList) {
     const item: EventUpdateAddInput = typeof raw === 'string' ? { title: raw } : raw || {};
@@ -94,6 +114,8 @@ export function applyEventUpdates(
     if (!title) continue;
     const dup = events.some((e) => e.status === 'active' && normTitle(e.title) === normTitle(title));
     if (dup) continue;
+    // 硬上限：活跃事件最多 MAX_ACTIVE_WORLD_EVENTS 条，名额已满则忽略新增
+    if (events.filter(isActive).length >= MAX_ACTIVE_WORLD_EVENTS) continue;
     const ev: WorldEvent = {
       id: 'evt-' + now + '-' + (i++) + '-' + Math.random().toString(36).slice(2, 6),
       title,
@@ -105,6 +127,7 @@ export function applyEventUpdates(
       lifeNumber: ctx.lifeNumber,
       createdTurnId: ctx.turnId,
       createdAt: now,
+      turnsElapsed: 0,
     };
     events.push(ev);
     added.push(ev);
@@ -112,19 +135,27 @@ export function applyEventUpdates(
   return { events, added, resolved };
 }
 
-/** 撤回 / 重新生成：删除该回合新增事件，恢复被该回合了结的事件。 */
+/** 撤回 / 重新生成：删除该回合新增事件，恢复被该回合了结的事件，并把该回合自增的拖延回合数 -1。 */
 export function rollbackWorldEventsByTurnId(events: WorldEvent[] | undefined, turnId: string | null): WorldEvent[] {
   const list = Array.isArray(events) ? events : [];
   if (!turnId) return list;
   return list
     .filter((e) => e.createdTurnId !== turnId)
     .map((e) => {
-      if (e.resolvedTurnId === turnId) {
-        const next = { ...e, status: 'active' as const };
+      let next: WorldEvent = { ...e };
+      if (next.resolvedTurnId === turnId) {
+        next = { ...next, status: 'active' as const };
         delete next.resolvedTurnId;
-        return next;
       }
-      return e;
+      const aged = Array.isArray(next.agedTurnIds) ? next.agedTurnIds : [];
+      const hits = aged.filter((t) => t === turnId).length;
+      if (hits > 0) {
+        next.turnsElapsed = Math.max(0, (typeof next.turnsElapsed === 'number' ? next.turnsElapsed : 0) - hits);
+        const kept = aged.filter((t) => t !== turnId);
+        if (kept.length > 0) next.agedTurnIds = kept;
+        else delete next.agedTurnIds;
+      }
+      return next;
     });
 }
 
@@ -141,21 +172,28 @@ export function countActiveEvents(events: WorldEvent[] | undefined, lifeNumber?:
   ).length;
 }
 
-/** 动态上下文中的活跃事件清单 */
+/** 动态上下文中的高优先级活跃事件指令块 */
 export function buildActiveEventsContext(events: WorldEvent[] | undefined, lifeNumber: number): string {
   const active = (Array.isArray(events) ? events : []).filter((e) => e.status === 'active' && e.lifeNumber === lifeNumber);
-  const list =
-    active.length > 0
-      ? active
-          .map(
-            (e) =>
-              '- [ID:' + e.id + '] 【' + WORLD_EVENT_CATEGORY_META[e.category]?.label + '·' + e.risk + '】' + e.title + '（' + e.location + '）：' + e.summary
-          )
-          .join('\n')
-      : '（当前没有待处理事件）';
+  const rules =
+    '\n事件板规则（宁缺毋滥）：活跃事件总数硬上限为 ' + MAX_ACTIVE_WORLD_EVENTS + ' 条，平时保持 1~2 条即可；满 ' + MAX_ACTIVE_WORLD_EVENTS + ' 条时严禁新增，必须先解决旧事件。' +
+    '严禁把背景科普、日常买菜、随手问价等鸡毛蒜皮写进事件板（如「百世书之说」「门口血迹」「后坡采草」这类琐事一律不进事件板）；只有真正会改变命运的大麻烦或重磅机缘才入列，例如被某势力或仇家追杀通缉、身中隐毒隐患、卷入宗门暗算、某高阶秘境即将开启。' +
+    '不要每回合都刷事件，仅在剧情真正惹出大麻烦、结下死仇或撞上大机缘时才新增 1 条；开局可为 0~1 条，不必硬凑。' +
+    '只有当玩家在剧情中真正彻底解决某件事时，才在 <game_state> 的 event_updates.resolve 里填入该事件的标题或 ID。新增事件写入 event_updates.add，标题和说明都用通俗大白话。';
+  if (active.length === 0) {
+    return '\n\n【随机事件板 · 当前待处理事件（0/' + MAX_ACTIVE_WORLD_EVENTS + '）】\n（当前没有待处理事件）' + rules;
+  }
+  const list = active
+    .map(
+      (e) =>
+        '- [ID:' + e.id + '] 【' + (WORLD_EVENT_CATEGORY_META[e.category]?.label ?? '传闻') + '·' + e.risk + '】' + e.title + '（' + e.location + '）：' + e.summary +
+        '｜已拖延 ' + (typeof e.turnsElapsed === 'number' ? e.turnsElapsed : 0) + ' 回合'
+    )
+    .join('\n');
   return (
-    '\n\n【随机事件板 · 当前待处理事件（共 ' + active.length + ' 个）】\n' + list +
-    '\n事件规则：开局请刷出 1~2 个契合当前地域与境界的随机事件；之后大约每 1~2 回合，或切换地点、破境、出现新线索时，结合剧情自然刷出新事件，保持待处理事件在 1~6 个之间，避免刷屏。' +
-    '未处理的待处理事件会一直存在，绝不自动消失；只有当玩家在剧情中真正处理完（或彻底错过、了结）某件事时，才在 <game_state> 的 event_updates.resolve 里填入该事件的标题或 ID。新增事件写入 event_updates.add，标题和说明都用通俗大白话。'
+    '\n\n【高优先级 · 未解决事件清单（当前待处理 ' + active.length + '/' + MAX_ACTIVE_WORLD_EVENTS + ' 条）】\n' + list +
+    '\n纠缠铁律：只要列表中存在未解决的麻烦（如追杀、通缉、毒发、债主上门、宗门暗算等），绝不能让它静静躺着毫无存在感。' +
+    '只要玩家拖着不处理，后续每 1~2 回合（尤其是已拖延 >= 1 回合的险情或高险事件），无论玩家在逛坊市、闭关还是赶路，都要让该麻烦自然、频繁地冒出来干扰和步步紧逼（例如街口贴出通缉画像、暗探尾随盯梢、客栈遇袭、毒气发作扣血、仇家找上门堵截），直到玩家在剧情里真正彻底解决（反杀、化解、远遁脱身等）并由你在 event_updates.resolve 中标记后，才会停止纠缠。' +
+    rules
   );
 }

@@ -326,7 +326,13 @@ export const GamePlay: React.FC<Props> = ({
       const eventResult = applyEventUpdates(
         workingSave.worldEvents,
         parsed.payload?.event_updates ?? parsed.payload?.eventUpdates,
-        { turnId: aiMessageId, lifeNumber: applied.nextState.lifeNumber, location: applied.nextState.identity.region }
+        {
+          turnId: aiMessageId,
+          lifeNumber: applied.nextState.lifeNumber,
+          location: applied.nextState.identity.region,
+          isOpening,
+          skipAging: emptyNarrativeTurn,
+        }
       );
 
       const aiMessage: StoryMessage = {

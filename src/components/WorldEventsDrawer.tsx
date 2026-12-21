@@ -131,16 +131,41 @@ export const WorldEventsDrawer: React.FC<Props> = ({
                   <span className="truncate">{ev.location}</span>
                 </div>
                 <p className="text-xs text-[var(--text-secondary)] leading-relaxed break-words">{ev.summary}</p>
+                {ev.status === 'active' && (() => {
+                  const elapsed = typeof ev.turnsElapsed === 'number' ? ev.turnsElapsed : 0;
+                  const urgent = ev.category === 'danger' || elapsed >= 2;
+                  return (
+                    <div
+                      data-testid="event-aging-badge"
+                      className={
+                        'inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-sans-ui font-bold ' +
+                        (urgent
+                          ? 'bg-[var(--accent-seal-soft)] border-[var(--accent-seal)]/50 text-[var(--accent-seal)]'
+                          : 'bg-[var(--accent-gold-soft)] border-[var(--accent-gold-border)] text-[var(--accent-gold)]')
+                      }
+                    >
+                      {elapsed === 0 ? '新近浮现 · ' : ''}持续发酵中 · 已拖延 {elapsed} 回合
+                    </div>
+                  );
+                })()}
                 {ev.status === 'active' && ev.lifeNumber === currentLifeNumber && (
-                  <div className="flex items-center gap-2 pt-1 font-sans-ui">
+                  <div className={'flex gap-2 pt-1 font-sans-ui ' + (ev.category === 'danger' ? 'flex-col items-stretch' : 'items-center')}>
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() => onGoHandle(ev)}
-                      className="flex-1 py-2 rounded-xl bg-[var(--accent-gold)] text-[#14100b] text-xs font-bold disabled:opacity-40 active:scale-[0.98] transition"
+                      className={(ev.category === 'danger' ? 'w-full' : 'flex-1') + ' py-2 rounded-xl bg-[var(--accent-gold)] text-[#14100b] text-xs font-bold disabled:opacity-40 active:scale-[0.98] transition'}
                     >
                       前往处理
                     </button>
+                    {ev.category === 'danger' ? (
+                      <span
+                        data-testid="danger-entangled-note"
+                        className="text-[10px] leading-snug font-sans-ui text-[var(--accent-seal)] text-center"
+                      >
+                        大患已缠身，须在剧情中正面解决
+                      </span>
+                    ) : (
                     <button
                       type="button"
                       onClick={() => onDismiss(ev)}
@@ -148,6 +173,7 @@ export const WorldEventsDrawer: React.FC<Props> = ({
                     >
                       暂不理会 / 放弃
                     </button>
+                    )}
                   </div>
                 )}
               </article>

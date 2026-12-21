@@ -252,6 +252,10 @@ export interface WorldEvent {
   createdTurnId?: string;
   resolvedTurnId?: string;
   createdAt: number;
+  /** 刷出后拖延未处理的回合数（旧存档缺省按 0） */
+  turnsElapsed?: number;
+  /** 使本事件 turnsElapsed +1 的回合 ID 列表（用于撤回/重新生成精准回滚） */
+  agedTurnIds?: string[];
 }
 
 export interface EventUpdateAddInput {
