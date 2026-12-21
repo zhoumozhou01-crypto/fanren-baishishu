@@ -379,7 +379,7 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, config, onClose, onSav
             />
             <div className="flex justify-between text-[10px] text-[var(--text-muted)]">
               <span>0.0 严谨克制</span>
-              <span>0.85 推荐文风</span>
+              <span>0.70 推荐文风</span>
               <span>1.4 瑰丽奇诡</span>
             </div>
             <p

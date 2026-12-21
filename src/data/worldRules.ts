@@ -286,3 +286,43 @@ export function getRealmBaseMaxAge(realm: string, bloodlineIndex: number): numbe
   if (realm.includes('武者')) return Math.max(bloodBase, 85);
   return bloodBase;
 }
+
+/**
+ * 背景卡寿元兜底：按世界书境界寿元体系返回该境界的寿元上限区间 [下限, 上限]。
+ * 凡人 80；武者（三流~一流）80~85；后天 92；先天 100；通灵一重 150；二重 180；三重 220；
+ * 四重 270；五重 340；灵台 450；金丹 650；金身 850；法相 1050；逆天三境 1200；羽化 3000+。
+ */
+export function getRealmLifespanBounds(realm: string): { min: number; max: number } {
+  const r = realm || '';
+  if (r.includes('仙人')) return { min: 3000, max: 99999 };
+  if (r.includes('羽化')) return { min: 3000, max: 10000 };
+  if (r.includes('十重') || r.includes('逆天') || r.includes('知命') || r.includes('信命') || r.includes('改命')) return { min: 1200, max: 3000 };
+  if (r.includes('九重') || r.includes('法相')) return { min: 1050, max: 1200 };
+  if (r.includes('八重') || r.includes('金身')) return { min: 850, max: 1050 };
+  if (r.includes('七重') || r.includes('金丹')) return { min: 650, max: 850 };
+  if (r.includes('六重') || r.includes('灵台')) return { min: 450, max: 650 };
+  if (r.includes('五重') || r.includes('神通')) return { min: 340, max: 450 };
+  if (r.includes('四重') || r.includes('神识')) return { min: 270, max: 340 };
+  if (r.includes('三重') || r.includes('凝神')) return { min: 220, max: 270 };
+  if (r.includes('二重') || r.includes('初窥')) return { min: 180, max: 220 };
+  if (r.includes('通灵')) return { min: 150, max: 155 };
+  if (r.includes('先天')) return { min: 95, max: 100 };
+  if (r.includes('后天')) return { min: 88, max: 95 };
+  if (r.includes('武者')) return { min: 80, max: 90 };
+  return { min: 80, max: 85 };
+}
+
+/** 钳制 AI 背景卡的寿元上限与初始年龄，避免越界数值。 */
+export function clampCardLifespan(
+  realm: string,
+  initialAge: number,
+  initialMaxAge: number
+): { initialAge: number; initialMaxAge: number } {
+  const { min, max } = getRealmLifespanBounds(realm);
+  let maxAge = Number.isFinite(initialMaxAge) ? Math.round(initialMaxAge) : min;
+  maxAge = Math.min(max, Math.max(min, maxAge));
+  let age = Number.isFinite(initialAge) ? Math.round(initialAge) : 16;
+  age = Math.max(10, age);
+  if (age >= maxAge) age = Math.max(10, maxAge - 1);
+  return { initialAge: age, initialMaxAge: maxAge };
+}

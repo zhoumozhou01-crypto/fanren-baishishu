@@ -32,6 +32,7 @@ import {
   getMemoriesBySaveId,
   putMemory,
   upsertMemoryUpdates,
+  rollbackMemoriesByTurnId,
 } from '../services/memoryDb';
 import {
   createPastLifeArchiveMemory,
@@ -222,8 +223,9 @@ export const GamePlay: React.FC<Props> = ({
       const parsed = parseGameResponse(fullRaw);
       const applied = applyGameStatePayload(snapshotBefore, parsed.payload);
 
+      const aiMessageId = 'msg-a-' + Date.now();
       const aiMessage: StoryMessage = {
-        id: 'msg-a-' + Date.now(),
+        id: aiMessageId,
         role: 'assistant',
         content: parsed.narrative,
         timestamp: Date.now(),
@@ -247,7 +249,8 @@ export const GamePlay: React.FC<Props> = ({
         const persisted = await upsertMemoryUpdates(
           workingSave.id,
           applied.nextState.lifeNumber,
-          rawMemUpdates
+          rawMemUpdates,
+          aiMessageId
         );
         setMemoryRefreshToken((n) => n + 1);
         if (hasUsableEmbeddingConfig(apiConfig) && persisted.length > 0) {
@@ -298,11 +301,23 @@ export const GamePlay: React.FC<Props> = ({
     if (!save.pendingSettlement) setSettlementModalOpen(false);
   }, [save.pendingSettlement]);
 
-  const handleUndo = () => {
+  /** 回滚被撤回/替换的 AI 回合写入的记忆，并刷新记忆阁与后续召回 */
+  const rollbackTurnMemories = async (turnId: string | null) => {
+    if (!turnId) return;
+    try {
+      await rollbackMemoriesByTurnId(save.id, turnId);
+    } catch {
+      // IndexedDB 不可用时不阻塞撤回/重新生成
+    }
+    setMemoryRefreshToken((n) => n + 1);
+  };
+
+  const handleUndo = async () => {
     if (streaming || save.messages.length === 0) return;
     const msgs = [...save.messages];
     const last = msgs[msgs.length - 1];
     let restoredState = save.state;
+    const undoneTurnId: string | null = last.role === 'assistant' ? last.id : null;
     if (last.role === 'assistant') {
       if (last.stateSnapshotBefore) restoredState = last.stateSnapshotBefore;
       msgs.pop();
@@ -319,15 +334,17 @@ export const GamePlay: React.FC<Props> = ({
       pendingSettlement: null,
       updatedAt: Date.now(),
     });
+    await rollbackTurnMemories(undoneTurnId);
   };
 
-  const handleRegenerate = () => {
+  const handleRegenerate = async () => {
     if (streaming || save.messages.length === 0) return;
     const msgs = [...save.messages];
     const last = msgs[msgs.length - 1];
     let restoredState = save.state;
     let actionToReplay = '';
     let wasOpening = false;
+    const replacedTurnId: string | null = last.role === 'assistant' ? last.id : null;
 
     if (last.role === 'assistant') {
       if (last.stateSnapshotBefore) restoredState = last.stateSnapshotBefore;
@@ -353,6 +370,8 @@ export const GamePlay: React.FC<Props> = ({
       updatedAt: Date.now(),
     };
     onUpdateSave(rolledBack);
+    // 先回滚旧回合记忆，再生成新回合写入新记忆
+    await rollbackTurnMemories(replacedTurnId);
     void runTurn(rolledBack, actionToReplay, wasOpening);
   };
 

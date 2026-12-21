@@ -55,6 +55,10 @@ export interface MemoryItem {
   embeddingModel: string | null;
   createdAt: number;
   updatedAt: number;
+  /** 自动抽取该记忆的回合（AI 消息 ID）；手动铭刻与轮回生平纪要不填 */
+  sourceTurnId?: string;
+  /** 将该既有记忆由 active 改为 resolved 的回合（AI 消息 ID） */
+  resolvedByTurnId?: string;
 }
 
 export interface MemoryUpdateInput {

@@ -110,6 +110,8 @@ export function sanitizeMemoryItem(raw: Partial<MemoryItem>, saveIdOverride?: st
     embeddingModel: typeof raw.embeddingModel === 'string' ? raw.embeddingModel : null,
     createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : now,
     updatedAt: typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : now,
+    ...(typeof raw.sourceTurnId === 'string' && raw.sourceTurnId ? { sourceTurnId: raw.sourceTurnId } : {}),
+    ...(typeof raw.resolvedByTurnId === 'string' && raw.resolvedByTurnId ? { resolvedByTurnId: raw.resolvedByTurnId } : {}),
   };
 }
 
@@ -229,7 +231,8 @@ export async function deleteMemoriesBySaveId(saveId: string): Promise<void> {
 export async function upsertMemoryUpdates(
   saveId: string,
   lifeNumber: number,
-  updates: MemoryUpdateInput[]
+  updates: MemoryUpdateInput[],
+  turnId?: string
 ): Promise<MemoryItem[]> {
   if (!saveId || !Array.isArray(updates) || updates.length === 0) return [];
 
@@ -260,6 +263,8 @@ export async function upsertMemoryUpdates(
     if (matched) {
       const contentChanged = Boolean(content && content !== matched.content);
       const mergedTags = Array.from(new Set([...matched.tags, ...incomingTags])).slice(0, 12);
+      const nextStatus = raw.status ? normalizeStatus(raw.status) : matched.status;
+      const becameResolved = matched.status !== 'resolved' && nextStatus === 'resolved';
       const updated: MemoryItem = {
         ...matched,
         category: raw.category ? normalizeCategory(raw.category) : matched.category,
@@ -270,12 +275,14 @@ export async function upsertMemoryUpdates(
           raw.importance !== undefined
             ? normalizeImportance(raw.importance)
             : matched.importance,
-        status: raw.status ? normalizeStatus(raw.status) : matched.status,
+        status: nextStatus,
         pinned: raw.pinned !== undefined ? Boolean(raw.pinned) : matched.pinned,
         embedding: contentChanged ? null : matched.embedding,
         embeddingModel: contentChanged ? null : matched.embeddingModel,
         updatedAt: now,
       };
+      if (becameResolved && turnId) updated.resolvedByTurnId = turnId;
+      else if (nextStatus === 'active') delete updated.resolvedByTurnId;
       byId.set(updated.id, updated);
       byTitle.set(updated.title.trim().toLowerCase(), updated);
       toPersist.push(updated);
@@ -295,6 +302,7 @@ export async function upsertMemoryUpdates(
         embeddingModel: null,
         createdAt: now,
         updatedAt: now,
+        ...(turnId ? { sourceTurnId: turnId } : {}),
       };
       byId.set(created.id, created);
       byTitle.set(created.title.trim().toLowerCase(), created);
@@ -306,4 +314,29 @@ export async function upsertMemoryUpdates(
     await putMemoriesBulk(toPersist);
   }
   return toPersist;
+}
+
+/** 回滚某回合自动写入的记忆：删除该回合新建的记忆，并把被该回合标记为已了结的既有记忆恢复为 active。 */
+export async function rollbackMemoriesByTurnId(
+  saveId: string,
+  turnId: string
+): Promise<{ deleted: number; restored: number }> {
+  if (!saveId || !turnId) return { deleted: 0, restored: 0 };
+  const all = await getMemoriesBySaveId(saveId);
+  let deleted = 0;
+  let restored = 0;
+  for (const m of all) {
+    if (m.sourceTurnId === turnId) {
+      await deleteMemory(m.id);
+      deleted++;
+      continue;
+    }
+    if (m.resolvedByTurnId === turnId) {
+      const next: MemoryItem = { ...m, status: 'active', updatedAt: Date.now() };
+      delete next.resolvedByTurnId;
+      await putMemory(next);
+      restored++;
+    }
+  }
+  return { deleted, restored };
 }
