@@ -194,7 +194,7 @@ export function buildActiveEventsContext(events: WorldEvent[] | undefined, lifeN
     '不要每回合都刷事件，仅在剧情真正惹出大麻烦、结下死仇或撞上大机缘时才新增 1 条；开局可为 0~1 条，不必硬凑。' +
     '只有当玩家在剧情中真正彻底解决某件事时，才在 <game_state> 的 event_updates.resolve 里填入该事件的标题或 ID。新增事件写入 event_updates.add：每条新增事件都必须填写 1 句具体大白话 summary，交代清楚发生了什么、在哪、有什么好处或危险，严禁留空、敷衍或写成「详情还不清楚」这类模板句；标题和说明都用通俗大白话。标题含追杀、悬赏、通缉、追缉、围杀、毒发、仇家等威胁词的事件，category 一律填 danger。';
   if (active.length === 0) {
-    return '\n\n【随机事件板 · 当前待处理事件（0/' + MAX_ACTIVE_WORLD_EVENTS + '）】\n（当前没有待处理事件）' + rules;
+    return '\n\n【随机事件板 · 当前待处理事件（0/' + MAX_ACTIVE_WORLD_EVENTS + '）】\n（当前没有待处理事件）' + rules + THREE_EXITS_RULE;
   }
   const list = active
     .map(
@@ -207,6 +207,26 @@ export function buildActiveEventsContext(events: WorldEvent[] | undefined, lifeN
     '\n\n【高优先级 · 未解决事件清单（当前待处理 ' + active.length + '/' + MAX_ACTIVE_WORLD_EVENTS + ' 条）】\n' + list +
     '\n纠缠铁律：只要列表中存在未解决的麻烦（如追杀、通缉、毒发、债主上门、宗门暗算等），绝不能让它静静躺着毫无存在感。' +
     '只要玩家拖着不处理，后续每 1~2 回合（尤其是已拖延 >= 1 回合的险情或高险事件），无论玩家在逛坊市、闭关还是赶路，都要让该麻烦自然、频繁地冒出来干扰和步步紧逼（例如街口贴出通缉画像、暗探尾随盯梢、客栈遇袭、毒气发作扣血、仇家找上门堵截），直到玩家在剧情里真正彻底解决（反杀、化解、远遁脱身等）并由你在 event_updates.resolve 中标记后，才会停止纠缠。' +
-    rules
+    rules +
+    THREE_EXITS_RULE
+  );
+}
+
+
+/** 高危事件「三出口铁律」 */
+export const THREE_EXITS_RULE =
+  '\n高危事件「三出口铁律」（追杀、围堵、绝境斗法等；杜绝「死也死不掉、跑也跑不掉」的拉扯死循环）：' +
+  '①允许真跑掉（断尾求生必能脱身）：只要玩家采取了合理脱身手段并付出代价（如丢弃赃物、负伤钻暗道、花灵石买通或易容、连夜逃离当前坊市或城池），必须在 1~2 回合内让玩家真正甩掉追兵，并在 event_updates.resolve 中把该事件标记为已脱身，严禁给敌人开「全图雷达」无限瞬移堵脸。' +
+  '②允许真摆平（反杀/借刀/讲和）：玩家用计谋、借势、交出筹码或反杀领头者后，干脆利落结案并 resolve，不要没完没了刷新小兵拖节奏。' +
+  '③允许痛快真死（绝不凌迟磨血）：若玩家以低境界硬刚高阶强者、中了致命杀招或主动拼命失手，不要每次只象征性扣 10~20 点气血反复拖延；该死就干脆利落描写陨落，直接在 <game_state> 中将 hp 归零并设 triggerReincarnation: true，爽快切入《百世书》轮回结算。';
+
+/** 末尾轻提醒用的精炼叮嘱 */
+export const THREE_EXITS_TAIL_REMINDER =
+  '遇追杀围堵须守三出口：合理断尾求生 1~2 回合真脱身并 resolve、计谋摆平干脆 resolve、低境硬刚绝境该死就痛快 hp 归零设 triggerReincarnation: true 进轮回，严禁无限堵脸或象征性磨血。';
+
+/** 是否存在活跃的险情或高险事件 */
+export function hasActiveDangerEvents(events: WorldEvent[] | undefined, lifeNumber: number): boolean {
+  return (Array.isArray(events) ? events : []).some(
+    (e) => e.status === 'active' && e.lifeNumber === lifeNumber && (isDangerWorldEvent(e) || e.risk === '高险')
   );
 }

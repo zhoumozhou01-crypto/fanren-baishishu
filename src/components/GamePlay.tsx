@@ -52,6 +52,8 @@ import {
   rollbackWorldEventsByTurnId,
   archiveEventsForNewLife,
   countActiveEvents,
+  hasActiveDangerEvents,
+  THREE_EXITS_TAIL_REMINDER,
 } from '../services/worldEvents';
 
 interface Props {
@@ -231,7 +233,8 @@ export const GamePlay: React.FC<Props> = ({
             : buildChatMessages(workingSave, recentTurns),
           apiConfig.narrativePerson,
           workingSave.state.identity.gender,
-          apiConfig.writingStyle
+          apiConfig.writingStyle,
+          hasActiveDangerEvents(workingSave.worldEvents, workingSave.state.lifeNumber) ? THREE_EXITS_TAIL_REMINDER : ''
         );
         fullRaw = await streamCompletion(
           apiConfig,

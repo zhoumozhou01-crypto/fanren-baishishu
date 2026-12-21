@@ -203,9 +203,10 @@ export function appendFormatReminder(
   messages: ChatMessage[],
   narrativePerson?: NarrativePerson,
   gender?: string,
-  writingStyle?: WritingStyle
+  writingStyle?: WritingStyle,
+  extraReminder = ''
 ): ChatMessage[] {
-  const reminder = `（${GAME_STATE_FORMAT_REMINDER.slice(1, -1)}${shortPersonRule(narrativePerson, gender)}${styleTailReminder(writingStyle)}）`;
+  const reminder = `（${GAME_STATE_FORMAT_REMINDER.slice(1, -1)}${shortPersonRule(narrativePerson, gender)}${styleTailReminder(writingStyle)}${extraReminder}）`;
   const out = messages.map((m) => ({ ...m }));
   const last = out[out.length - 1];
   if (last && last.role === 'user') {

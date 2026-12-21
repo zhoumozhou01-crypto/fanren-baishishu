@@ -123,5 +123,21 @@ for (const open of ['<game_state>', '[game_state]', '【game_state】', '[GAME_S
   void res;
 }
 
+// 死亡/轮回标记与三出口铁律
+{
+  for (const [k, body] of [['triggerReincarnation', '{"hp": 0, "triggerReincarnation": true}'], ['trigger_reincarnation', '{"hp": 0, "trigger_reincarnation": true}'], ['is_dead', '{"hp": 0, "is_dead": true}']]) {
+    const r = parseGameResponse(narrative + '\n<game_state>\n' + body + '\n</game_state>');
+    check('轮回标记兼容 ' + k + '：hp 0 且 triggerReincarnation 为 true', !r.parseWarning && r.payload?.hp === 0 && r.payload?.triggerReincarnation === true, JSON.stringify(r.payload));
+  }
+  const { buildActiveEventsContext, hasActiveDangerEvents, THREE_EXITS_TAIL_REMINDER } = await import('../src/services/worldEvents.ts');
+  const danger = [{ id: 'e1', title: '青云宗悬赏追杀', summary: 's', location: '镇上', category: 'danger', risk: '高险', status: 'active', lifeNumber: 1, createdAt: 0 }];
+  const opp = [{ ...danger[0], title: '高阶秘境即将开启', category: 'opportunity', risk: '中险' }];
+  const c1 = buildActiveEventsContext(danger, 1), c0 = buildActiveEventsContext([], 1);
+  check('动态提示词含三出口铁律（有活跃事件）', c1.includes('三出口铁律') && c1.includes('允许真跑掉') && c1.includes('允许真摆平') && c1.includes('允许痛快真死') && c1.includes('triggerReincarnation: true'));
+  check('动态提示词含三出口铁律（无活跃事件）', c0.includes('三出口铁律'));
+  check('高危判定：险情为真、普通机缘为假', hasActiveDangerEvents(danger, 1) && !hasActiveDangerEvents(opp, 1) && !hasActiveDangerEvents(danger, 2));
+  check('末尾轻提醒含三出口叮嘱', THREE_EXITS_TAIL_REMINDER.includes('三出口') && THREE_EXITS_TAIL_REMINDER.includes('triggerReincarnation: true'));
+}
+
 console.log('\nSUMMARY: ' + pass + '/' + (pass + fail) + ' passed');
 process.exit(fail ? 1 : 0);

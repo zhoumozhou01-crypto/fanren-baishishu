@@ -313,7 +313,7 @@ const KNOWN_KEYS = [
   'realm', 'cultivation', 'identity', 'region', 'location', 'faction', 'wealth',
   'pillToxicityDelta', 'pillToxicity', 'addSkills', 'removeSkills', 'skills',
   'addKarma', 'resolveKarma', 'karma', 'memory_updates', 'memoryUpdates',
-  'highlightEvent', 'choices', 'triggerReincarnation', 'is_dead', 'isDead',
+  'highlightEvent', 'choices', 'triggerReincarnation', 'trigger_reincarnation', 'is_dead', 'isDead',
   'ascended', 'settlement', 'notes', 'stats', 'attributes', 'event_updates', 'eventUpdates',
 ];
 
@@ -383,7 +383,7 @@ function normalizeAliases(obj: Record<string, unknown>): GameStatePayload {
   if (p.realm === undefined && typeof p.cultivation === 'string') p.realm = p.cultivation;
   if (p.region === undefined && typeof p.location === 'string') p.region = p.location;
   if (p.maxAge === undefined && typeof p.lifespan === 'number') p.maxAge = p.lifespan;
-  const dead = p.is_dead ?? p.isDead;
+  const dead = p.is_dead ?? p.isDead ?? p.trigger_reincarnation;
   if (p.triggerReincarnation === undefined && (dead === true || dead === 'true')) {
     p.triggerReincarnation = true;
   }
