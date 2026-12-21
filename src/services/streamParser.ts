@@ -381,6 +381,8 @@ function readValueText(src: string, start: number): string | null {
 function normalizeAliases(obj: Record<string, unknown>): GameStatePayload {
   const p: Record<string, unknown> = { ...obj };
   if (p.realm === undefined && typeof p.cultivation === 'string') p.realm = p.cultivation;
+  if (p.addKarma === undefined && Array.isArray(p.karma)) p.addKarma = p.karma;
+  if (p.addKarma === undefined && Array.isArray(p.karma_add)) p.addKarma = p.karma_add;
   if (p.region === undefined && typeof p.location === 'string') p.region = p.location;
   if (p.maxAge === undefined && typeof p.lifespan === 'number') p.maxAge = p.lifespan;
   const dead = p.is_dead ?? p.isDead ?? p.trigger_reincarnation;

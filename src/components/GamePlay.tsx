@@ -52,7 +52,8 @@ import {
   rollbackWorldEventsByTurnId,
   archiveEventsForNewLife,
   countActiveEvents,
-  hasActiveDangerEvents,
+  shouldAppendThreeExitsReminder,
+  fallbackDangerFromNewKarma,
   THREE_EXITS_TAIL_REMINDER,
 } from '../services/worldEvents';
 
@@ -234,7 +235,14 @@ export const GamePlay: React.FC<Props> = ({
           apiConfig.narrativePerson,
           workingSave.state.identity.gender,
           apiConfig.writingStyle,
-          hasActiveDangerEvents(workingSave.worldEvents, workingSave.state.lifeNumber) ? THREE_EXITS_TAIL_REMINDER : ''
+          shouldAppendThreeExitsReminder({
+            events: workingSave.worldEvents,
+            lifeNumber: workingSave.state.lifeNumber,
+            karma: workingSave.state.karma,
+            hp: workingSave.state.hp,
+            maxHp: workingSave.state.maxHp,
+            actionText: isOpening ? '' : actionText,
+          }) ? THREE_EXITS_TAIL_REMINDER : ''
         );
         fullRaw = await streamCompletion(
           apiConfig,
@@ -337,6 +345,24 @@ export const GamePlay: React.FC<Props> = ({
           skipAging: emptyNarrativeTurn,
         }
       );
+
+      // 前端轻量兜底：本回合新写入的高危因果若漏进事件板，自动补一条 danger 险情
+      const karmaFallback = fallbackDangerFromNewKarma(
+        eventResult.events,
+        eventResult.added,
+        snapshotBefore.karma,
+        applied.nextState.karma,
+        {
+          turnId: aiMessageId,
+          lifeNumber: applied.nextState.lifeNumber,
+          location: applied.nextState.identity.region,
+          skip: emptyNarrativeTurn || !parsed.payload,
+        }
+      );
+      if (karmaFallback) {
+        eventResult.events = [...eventResult.events, karmaFallback];
+        eventResult.added = [...eventResult.added, karmaFallback];
+      }
 
       const aiMessage: StoryMessage = {
         id: aiMessageId,

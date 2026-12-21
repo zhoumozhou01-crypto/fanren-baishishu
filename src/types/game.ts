@@ -254,6 +254,8 @@ export interface WorldEvent {
   createdAt: number;
   /** 刷出后拖延未处理的回合数（旧存档缺省按 0） */
   turnsElapsed?: number;
+  /** 前端兜底生成该事件的回合 ID（与 createdTurnId 一致，便于撤回/重生成回滚） */
+  sourceTurnId?: string;
   /** 使本事件 turnsElapsed +1 的回合 ID 列表（用于撤回/重新生成精准回滚） */
   agedTurnIds?: string[];
 }

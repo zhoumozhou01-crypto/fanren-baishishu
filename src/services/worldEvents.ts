@@ -153,7 +153,7 @@ export function rollbackWorldEventsByTurnId(events: WorldEvent[] | undefined, tu
   const list = Array.isArray(events) ? events : [];
   if (!turnId) return list;
   return list
-    .filter((e) => e.createdTurnId !== turnId)
+    .filter((e) => e.createdTurnId !== turnId && e.sourceTurnId !== turnId)
     .map((e) => {
       let next: WorldEvent = { ...e };
       if (next.resolvedTurnId === turnId) {
@@ -192,7 +192,7 @@ export function buildActiveEventsContext(events: WorldEvent[] | undefined, lifeN
     '\n事件板规则（宁缺毋滥）：活跃事件总数硬上限为 ' + MAX_ACTIVE_WORLD_EVENTS + ' 条，平时保持 1~2 条即可；满 ' + MAX_ACTIVE_WORLD_EVENTS + ' 条时严禁新增，必须先解决旧事件。' +
     '严禁把背景科普、日常买菜、随手问价等鸡毛蒜皮写进事件板（如「百世书之说」「门口血迹」「后坡采草」这类琐事一律不进事件板）；只有真正会改变命运的大麻烦或重磅机缘才入列，例如被某势力或仇家追杀通缉、身中隐毒隐患、卷入宗门暗算、某高阶秘境即将开启。' +
     '不要每回合都刷事件，仅在剧情真正惹出大麻烦、结下死仇或撞上大机缘时才新增 1 条；开局可为 0~1 条，不必硬凑。' +
-    '只有当玩家在剧情中真正彻底解决某件事时，才在 <game_state> 的 event_updates.resolve 里填入该事件的标题或 ID。新增事件写入 event_updates.add：每条新增事件都必须填写 1 句具体大白话 summary，交代清楚发生了什么、在哪、有什么好处或危险，严禁留空、敷衍或写成「详情还不清楚」这类模板句；标题和说明都用通俗大白话。标题含追杀、悬赏、通缉、追缉、围杀、毒发、仇家等威胁词的事件，category 一律填 danger。';
+    '只有当玩家在剧情中真正彻底解决某件事时，才在 <game_state> 的 event_updates.resolve 里填入该事件的标题或 ID。只要剧情出现追杀、通缉、悬赏、中毒等大麻烦，必须写入 event_updates.add（归为 danger）。新增事件写入 event_updates.add：每条新增事件都必须填写 1 句具体大白话 summary，交代清楚发生了什么、在哪、有什么好处或危险，严禁留空、敷衍或写成「详情还不清楚」这类模板句；标题和说明都用通俗大白话。标题含追杀、悬赏、通缉、追缉、围杀、毒发、仇家等威胁词的事件，category 一律填 danger。';
   if (active.length === 0) {
     return '\n\n【随机事件板 · 当前待处理事件（0/' + MAX_ACTIVE_WORLD_EVENTS + '）】\n（当前没有待处理事件）' + rules + THREE_EXITS_RULE;
   }
@@ -216,17 +216,92 @@ export function buildActiveEventsContext(events: WorldEvent[] | undefined, lifeN
 /** 高危事件「三出口铁律」 */
 export const THREE_EXITS_RULE =
   '\n高危事件「三出口铁律」（追杀、围堵、绝境斗法等；杜绝「死也死不掉、跑也跑不掉」的拉扯死循环）：' +
-  '①允许真跑掉（断尾求生必能脱身）：只要玩家采取了合理脱身手段并付出代价（如丢弃赃物、负伤钻暗道、花灵石买通或易容、连夜逃离当前坊市或城池），必须在 1~2 回合内让玩家真正甩掉追兵，并在 event_updates.resolve 中把该事件标记为已脱身，严禁给敌人开「全图雷达」无限瞬移堵脸。' +
+  '①允许真跑掉（断尾求生必能脱身）：只要玩家采取了合理脱身手段并付出代价（如丢弃赃物、负伤钻暗道、花灵石买通或易容、连夜逃离当前坊市或城池），必须在 1~2 回合内让玩家真正甩掉追兵，并在 event_updates.resolve 中把该事件标记为已脱身，严禁给敌人开「全图雷达」无限瞬移堵脸；若玩家已付出代价远遁、换装或换地躲藏，必须让其真正甩脱追兵，严禁在偏僻异地强行刷出追兵或熟人认出。' +
   '②允许真摆平（反杀/借刀/讲和）：玩家用计谋、借势、交出筹码或反杀领头者后，干脆利落结案并 resolve，不要没完没了刷新小兵拖节奏。' +
-  '③允许痛快真死（绝不凌迟磨血）：若玩家以低境界硬刚高阶强者、中了致命杀招或主动拼命失手，不要每次只象征性扣 10~20 点气血反复拖延；该死就干脆利落描写陨落，直接在 <game_state> 中将 hp 归零并设 triggerReincarnation: true，爽快切入《百世书》轮回结算。';
+  '③允许痛快真死（绝不凌迟磨血）：若玩家以低境界硬刚高阶强者、中了致命杀招或主动拼命失手，不要每次只象征性扣 10~20 点气血反复拖延；该死就干脆利落描写陨落，直接在 <game_state> 中将 hp 归零并设 triggerReincarnation: true，爽快切入《百世书》轮回结算。若本回合角色身死或寿尽，正文只描写临终画面与宿命感收尾，严禁在正文中自行写出「总评：XX」或「获得 XX 轮回点数」，评定与点数统一通过 <game_state> 交由轮回结算阁展示。';
 
 /** 末尾轻提醒用的精炼叮嘱 */
 export const THREE_EXITS_TAIL_REMINDER =
-  '遇追杀围堵须守三出口：合理断尾求生 1~2 回合真脱身并 resolve、计谋摆平干脆 resolve、低境硬刚绝境该死就痛快 hp 归零设 triggerReincarnation: true 进轮回，严禁无限堵脸或象征性磨血。';
+  '遇追杀围堵须守三出口：合理断尾求生 1~2 回合真脱身并 resolve、计谋摆平干脆 resolve、低境硬刚绝境该死就痛快 hp 归零设 triggerReincarnation: true 进轮回，严禁无限堵脸或象征性磨血；若玩家已付出代价远遁、换装或换地躲藏，必须让其真正甩脱追兵，严禁在偏僻异地强行刷出追兵或熟人认出。';
 
 /** 是否存在活跃的险情或高险事件 */
 export function hasActiveDangerEvents(events: WorldEvent[] | undefined, lifeNumber: number): boolean {
   return (Array.isArray(events) ? events : []).some(
     (e) => e.status === 'active' && e.lifeNumber === lifeNumber && (isDangerWorldEvent(e) || e.risk === '高险')
   );
+}
+
+/** 三出口叮嘱触发用：因果中的威胁词 */
+export const KARMA_DANGER_RE = /追杀|通缉|悬赏|失窃|围杀|仇家/;
+/** 前端兜底入事件板用：本回合新因果中的高危威胁词 */
+export const KARMA_EVENT_FALLBACK_RE = /追杀|通缉|悬赏|围杀/;
+/** 本回合行动中的逃跑/脱身意图 */
+export const ESCAPE_ACTION_RE = /逃|跑|溜|撤|遁|甩开|甩脱|脱身|躲|藏|换装|易容|隐姓埋名|离开此地|走为上/;
+
+type KarmaLike = { title?: unknown; detail?: unknown; resolved?: unknown } | string;
+const karmaText = (k: KarmaLike) => (typeof k === 'string' ? k : String(k?.title ?? '') + ' ' + String(k?.detail ?? ''));
+
+/** 三出口叮嘱是否触发：①活跃险情/高险事件 ②未了因果含威胁词 ③气血低于 50% 或本回合行动有逃跑/脱身意图 */
+export function shouldAppendThreeExitsReminder(input: {
+  events?: WorldEvent[];
+  lifeNumber: number;
+  karma?: KarmaLike[];
+  hp?: number;
+  maxHp?: number;
+  actionText?: string;
+}): boolean {
+  if (hasActiveDangerEvents(input.events, input.lifeNumber)) return true;
+  const karma = Array.isArray(input.karma) ? input.karma : [];
+  if (karma.some((k) => !(typeof k !== 'string' && k?.resolved) && KARMA_DANGER_RE.test(karmaText(k)))) return true;
+  const hp = input.hp, maxHp = input.maxHp;
+  if (typeof hp === 'number' && typeof maxHp === 'number' && maxHp > 0 && hp < maxHp * 0.5) return true;
+  if (typeof input.actionText === 'string' && ESCAPE_ACTION_RE.test(input.actionText)) return true;
+  return false;
+}
+
+/**
+ * 前端轻量兜底：本回合新写入的因果含「追杀/通缉/悬赏/围杀」，且活跃事件 < 3、本回合 event_updates.add 没有任何新增、
+ * 活跃事件中也没有同标题/高度重复的事件时，自动生成一条 danger 险情事件（createdTurnId/sourceTurnId 绑定本回合，便于撤回回滚）。
+ */
+export function fallbackDangerFromNewKarma(
+  events: WorldEvent[],
+  addedThisTurn: WorldEvent[],
+  prevKarma: KarmaLike[] | undefined,
+  nextKarma: KarmaLike[] | undefined,
+  ctx: { turnId: string; lifeNumber: number; location: string; skip?: boolean }
+): WorldEvent | null {
+  if (ctx.skip) return null;
+  if (Array.isArray(addedThisTurn) && addedThisTurn.length > 0) return null;
+  const isActive = (e: WorldEvent) => e.status === 'active' && e.lifeNumber === ctx.lifeNumber;
+  const active = events.filter(isActive);
+  if (active.length >= MAX_ACTIVE_WORLD_EVENTS) return null;
+  const prevTitles = new Set((Array.isArray(prevKarma) ? prevKarma : []).map((k) => karmaText(k).trim()));
+  const fresh = (Array.isArray(nextKarma) ? nextKarma : []).filter(
+    (k) => !prevTitles.has(karmaText(k).trim()) && !(typeof k !== 'string' && k?.resolved)
+  );
+  const hit = fresh.find((k) => KARMA_EVENT_FALLBACK_RE.test(karmaText(k)));
+  if (!hit) return null;
+  const rawTitle = (typeof hit === 'string' ? hit : String(hit?.title ?? '')).trim() || karmaText(hit).trim();
+  const title = rawTitle.slice(0, 24);
+  const detail = (typeof hit === 'string' ? hit : String(hit?.detail ?? '')).trim();
+  const nt = normTitle(title);
+  const dup = active.some((e) => {
+    const et = normTitle(e.title);
+    return et === nt || (nt.length >= 2 && et.includes(nt)) || (et.length >= 2 && nt.includes(et));
+  }) || events.some((e) => e.lifeNumber === ctx.lifeNumber && e.createdTurnId === ctx.turnId && normTitle(e.title) === nt);
+  if (dup) return null;
+  return {
+    id: 'evt-' + Date.now() + '-k-' + Math.random().toString(36).slice(2, 6),
+    title,
+    summary: (detail && detail !== title ? detail : '你惹上了「' + title + '」，对方不会轻易罢休，拖得越久越危险。').slice(0, 200),
+    location: ctx.location || '未知地点',
+    category: 'danger',
+    risk: '高险',
+    status: 'active',
+    lifeNumber: ctx.lifeNumber,
+    createdTurnId: ctx.turnId,
+    sourceTurnId: ctx.turnId,
+    createdAt: Date.now(),
+    turnsElapsed: 0,
+  };
 }

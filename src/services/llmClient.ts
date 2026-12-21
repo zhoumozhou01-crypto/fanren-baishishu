@@ -449,9 +449,10 @@ JSON 字段（均可选，只输出有变化或需要给出的字段）：
 - highlightEvent: 重大事件 {"type":"breakthrough"|"treasure"|"echo"|"crisis","title":"标题"} 或 null
 - choices: 3~4 个供玩家下一步选择的简短行动选项字符串数组
 - is_dead: 角色是否在本回合死亡/坐化（布尔）；trigger_reincarnation: 是否触发轮回结算（布尔）
+- 若本回合角色身死或寿尽：正文只描写临终画面与宿命感收尾，严禁在正文中自行写出「总评：XX」或「获得 XX 轮回点数」，评定与点数统一通过 <game_state> 交由轮回结算阁展示。
 - settlement: 死亡时的结算 {"summary":"生平简述","causeOfDeath":"死因"}
 - ascended: 是否飞升成仙（布尔）
-- event_updates: 随机事件板更新，格式 {"add":[{"title":"大白话短标题","summary":"1~2句大白话说明","location":"地点","category":"opportunity"|"danger"|"rumor"|"commission"|"realm","risk":"低险"|"中险"|"高险"}],"resolve":["已了结事件的标题或ID"]}；没有变化可省略。add 中每条新增事件都必须填写 1 句具体大白话 summary，交代清楚发生了什么、在哪、有什么好处或危险，严禁留空、敷衍或写成「详情还不清楚」这类模板句；标题含追杀、悬赏、通缉、追缉、围杀、毒发、仇家等威胁词时 category 填 danger
+- event_updates: 随机事件板更新，格式 {"add":[{"title":"大白话短标题","summary":"1~2句大白话说明","location":"地点","category":"opportunity"|"danger"|"rumor"|"commission"|"realm","risk":"低险"|"中险"|"高险"}],"resolve":["已了结事件的标题或ID"]}；没有变化可省略。add 中每条新增事件都必须填写 1 句具体大白话 summary，交代清楚发生了什么、在哪、有什么好处或危险，严禁留空、敷衍或写成「详情还不清楚」这类模板句；标题含追杀、悬赏、通缉、追缉、围杀、毒发、仇家等威胁词时 category 填 danger。只要剧情出现追杀、通缉、悬赏、中毒等大麻烦，必须写入 event_updates.add（归为 danger）
 
 所有数值必须与剧情正文一致，正文未提及的变化不要凭空添加。`;
 

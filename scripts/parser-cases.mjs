@@ -139,5 +139,50 @@ for (const open of ['<game_state>', '[game_state]', '【game_state】', '[GAME_S
   check('末尾轻提醒含三出口叮嘱', THREE_EXITS_TAIL_REMINDER.includes('三出口') && THREE_EXITS_TAIL_REMINDER.includes('triggerReincarnation: true'));
 }
 
+// 三出口叮嘱触发条件扩大 / 高危因果兜底 / 临终禁写结算点数
+{
+  const W = await import('../src/services/worldEvents.ts');
+  const danger = [{ id: 'e1', title: '青云宗悬赏追杀', summary: 's', location: '镇上', category: 'danger', risk: '高险', status: 'active', lifeNumber: 1, createdAt: 0 }];
+  const opp = [{ ...danger[0], title: '高阶秘境即将开启', category: 'opportunity', risk: '中险' }];
+  const highRisk = [{ ...danger[0], title: '古洞禁制松动', category: 'opportunity', risk: '高险' }];
+  const base = { lifeNumber: 1, hp: 100, maxHp: 100, actionText: '去坊市逛逛', karma: [] };
+  const f = (o) => W.shouldAppendThreeExitsReminder({ ...base, ...o });
+  check('三出口触发①：活跃 danger 事件', f({ events: danger }));
+  check('三出口触发①：活跃高险事件', f({ events: highRisk }));
+  check('三出口触发①：威胁词归类的险情（标题含通缉、分类 rumor）', f({ events: [{ ...danger[0], title: '城门口贴出通缉令', category: 'rumor', risk: '中险' }] }));
+  check('三出口触发②：karma 含威胁词', ['被青云宗追杀', '遭官府通缉', '身上有悬赏', '储物袋失窃', '黑风寨围杀', '仇家上门'].every(t => f({ karma: [{ title: t, detail: '' }] })));
+  check('三出口触发②：已了结的威胁因果不触发', !f({ karma: [{ title: '被青云宗追杀', resolved: true }] }));
+  check('三出口触发③：hp < 50%', f({ hp: 49 }) && !f({ hp: 50 }));
+  check('三出口触发③：maxHp 为 0 不触发', !f({ hp: 0, maxHp: 0 }));
+  check('三出口触发③：本回合逃跑/脱身行动', ['转身就逃', '快跑', '从后门溜走', '撤出坊市', '遁走', '甩开身后的人', '设法脱身', '躲进山洞', '藏起来', '换装', '易容改扮', '隐姓埋名', '离开此地', '走为上策'].every(a => f({ actionText: a })));
+  check('三出口：正常安全状态不触发', !f({ events: opp, karma: [{ title: '与药铺掌柜结缘' }] }) && !f({}));
+  check('三出口叮嘱强调远遁换装后严禁异地刷追兵', W.THREE_EXITS_TAIL_REMINDER.includes('严禁在偏僻异地强行刷出追兵或熟人认出') && W.THREE_EXITS_RULE.includes('严禁在偏僻异地强行刷出追兵或熟人认出'));
+  check('死亡约束：三出口出口3附近禁止正文写总评与轮回点数', W.THREE_EXITS_RULE.includes('严禁在正文中自行写出「总评：XX」或「获得 XX 轮回点数」') && W.THREE_EXITS_RULE.includes('轮回结算阁'));
+  check('提示词：大麻烦必须写入 event_updates.add 归为 danger', W.buildActiveEventsContext([], 1).includes('只要剧情出现追杀、通缉、悬赏、中毒等大麻烦，必须写入 event_updates.add（归为 danger）'));
+
+  const ctx = { turnId: 'tk', lifeNumber: 1, location: '青石镇' };
+  const prevK = [{ title: '与药铺掌柜结缘', detail: '旧因果' }];
+  const newK = [...prevK, { title: '青云宗追杀令', detail: '你杀了青云宗外门弟子，青云宗已下令追杀你。' }];
+  let r0 = W.applyEventUpdates([], undefined, ctx);
+  let fb = W.fallbackDangerFromNewKarma(r0.events, r0.added, prevK, newK, ctx);
+  check('兜底：高危新因果且无新增事件时生成 danger 险情', fb && fb.category === 'danger' && fb.title === '青云宗追杀令' && fb.summary.includes('青云宗已下令追杀你') && fb.sourceTurnId === 'tk' && fb.createdTurnId === 'tk' && W.isDangerWorldEvent(fb), JSON.stringify(fb));
+  const withFb = [...r0.events, fb];
+  const rbk = W.rollbackWorldEventsByTurnId(withFb, 'tk');
+  check('兜底：撤回该回合时干净回滚', rbk.length === 0, JSON.stringify(rbk));
+  const rAdd = W.applyEventUpdates([], { add: [{ title: '高阶秘境即将开启', category: 'opportunity' }] }, ctx);
+  check('兜底：本回合已有 event_updates.add 时不重复生成', W.fallbackDangerFromNewKarma(rAdd.events, rAdd.added, prevK, newK, ctx) === null);
+  const three = ['事件甲', '事件乙', '事件丙'].map((t, i) => ({ id: 'x' + i, title: t, summary: 's', location: '镇上', category: 'opportunity', risk: '中险', status: 'active', lifeNumber: 1, createdAt: 0 }));
+  check('兜底：活跃满 3 条时不突破上限', W.fallbackDangerFromNewKarma(three, [], prevK, newK, ctx) === null);
+  check('兜底：普通无威胁新因果不误触发', W.fallbackDangerFromNewKarma([], [], prevK, [...prevK, { title: '欠王掌柜三两银子', detail: '买药赊账' }], ctx) === null);
+  check('兜底：早已存在的旧威胁因果不重复触发', W.fallbackDangerFromNewKarma([], [], newK, newK, ctx) === null);
+  const existSame = [{ ...three[0], title: '青云宗追杀令', category: 'danger' }];
+  check('兜底：活跃事件已有同标题时不重复', W.fallbackDangerFromNewKarma(existSame, [], prevK, newK, ctx) === null);
+  check('兜底：karma 字段写法（字符串条目）也识别', (() => { const x = W.fallbackDangerFromNewKarma([], [], [], ['遭黑风寨围杀'], ctx); return x && x.category === 'danger'; })());
+
+  const pr = parseGameResponse(narrative + '\n<game_state>\n' + JSON.stringify({ hp: 90, karma: [{ title: '遭官府通缉', detail: 'd' }] }) + '\n</game_state>');
+  const pr2 = parseGameResponse(narrative + '\n<game_state>\n' + JSON.stringify({ hp: 90, karma_add: ['遭黑风寨围杀'] }) + '\n</game_state>');
+  check('karma / karma_add 字段写法归一为 addKarma（新旧差集可用）', pr.payload?.addKarma?.[0]?.title === '遭官府通缉' && pr2.payload?.addKarma?.[0] === '遭黑风寨围杀', JSON.stringify([pr.payload, pr2.payload]));
+}
+
 console.log('\nSUMMARY: ' + pass + '/' + (pass + fail) + ' passed');
 process.exit(fail ? 1 : 0);
