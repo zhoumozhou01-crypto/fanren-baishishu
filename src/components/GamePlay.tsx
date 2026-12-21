@@ -17,6 +17,7 @@ import {
   Square,
   Sun,
   Undo2,
+  Users,
 } from 'lucide-react';
 import { appendFormatReminder, buildChatMessages, buildSystemPrompt } from '../data/systemPrompt';
 import { requestStateRepairDetailed, streamCompletion } from '../services/llmClient';
@@ -29,7 +30,7 @@ import {
   type ReincarnationPurchasePlan,
 } from '../services/stateEngine';
 import { parseGameResponse, parseRepairResponse, stripGameStateForDisplay } from '../services/streamParser';
-import type { ApiConfig, CharacterState, SaveSlot, StoryMessage, ThemeMode } from '../types/game';
+import type { ApiConfig, CharacterState, NpcProfile, SaveSlot, StoryMessage, ThemeMode } from '../types/game';
 import {
   getMemoriesBySaveId,
   putMemory,
@@ -49,6 +50,19 @@ import { MemoryVaultDrawer } from './MemoryVaultDrawer';
 import { ReincarnationModal } from './ReincarnationModal';
 import { StoryRichText } from './StoryRichText';
 import { WorldEventsDrawer } from './WorldEventsDrawer';
+import { NpcBookDrawer } from './NpcBookDrawer';
+import {
+  applyNpcUpdates,
+  evolveNpcsForNewLife,
+  formatNpcChangePill,
+  rollbackNpcsByTurnId,
+} from '../services/npcBook';
+import {
+  getPortraitsBySaveId,
+  protagonistPortraitKey,
+  putPortrait,
+  type PortraitRecord,
+} from '../services/portraitDb';
 import {
   applyEventUpdates,
   rollbackWorldEventsByTurnId,
@@ -66,7 +80,7 @@ interface Props {
   onToggleTheme: () => void;
   onUpdateSave: (next: SaveSlot) => void;
   onBackHome: () => void;
-  onOpenSettings: () => void;
+  onOpenSettings: (section?: 'imageGen') => void;
 }
 
 const EMPTY_NARRATIVE_MARKERS = ['（天机晦暗，未得回应。）', '（天机晦暗，书页无字。）'];
@@ -131,6 +145,10 @@ export const GamePlay: React.FC<Props> = ({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [memoryDrawerOpen, setMemoryDrawerOpen] = useState(false);
   const [eventsDrawerOpen, setEventsDrawerOpen] = useState(false);
+  const [npcDrawerOpen, setNpcDrawerOpen] = useState(false);
+  const [npcDrawerTab, setNpcDrawerTab] = useState<'protagonist' | 'npcs'>('npcs');
+  const [portraits, setPortraits] = useState<Record<string, PortraitRecord>>({});
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const [memoryRefreshToken, setMemoryRefreshToken] = useState(0);
   const [memoryNotice, setMemoryNotice] = useState<string | null>(null);
   const [expandedRecallIds, setExpandedRecallIds] = useState<Record<string, boolean>>({});
@@ -161,6 +179,35 @@ export const GamePlay: React.FC<Props> = ({
   const lastAssistantMsg = [...save.messages].reverse().find((m) => m.role === 'assistant');
   const activeChoices = lastAssistantMsg?.choices ?? [];
   const activeEventCount = countActiveEvents(save.worldEvents, save.state.lifeNumber);
+  const npcCount = (save.npcs ?? []).length;
+
+  useEffect(() => {
+    let cancelled = false;
+    void getPortraitsBySaveId(save.id).then((map) => {
+      if (cancelled) return;
+      setPortraits(map);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [save.id]);
+
+  const handleSavePortrait = async (
+    imageKey: string,
+    data: Omit<PortraitRecord, 'imageKey' | 'saveId'>,
+    npcId?: string
+  ) => {
+    const rec: PortraitRecord = { imageKey, saveId: save.id, ...data };
+    await putPortrait(rec);
+    setPortraits((prev) => ({ ...prev, [imageKey]: rec }));
+    if (npcId) {
+      onUpdateSave({
+        ...save,
+        npcs: (save.npcs ?? []).map((n) => (n.id === npcId ? { ...n, imageKey, updatedAt: Date.now() } : n)),
+        updatedAt: Date.now(),
+      });
+    }
+  };
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -403,6 +450,17 @@ export const GamePlay: React.FC<Props> = ({
         eventResult.added = [...eventResult.added, karmaFallback];
       }
 
+      // 人物志：应用本回合 npc_updates（支持新增、好感增减与撤回回滚）
+      const npcResult = applyNpcUpdates(
+        workingSave.npcs,
+        parsed.payload?.npc_updates ?? parsed.payload?.npcUpdates,
+        {
+          turnId: aiMessageId,
+          lifeNumber: applied.nextState.lifeNumber,
+          skip: emptyNarrativeTurn || !parsed.payload,
+        }
+      );
+
       const aiMessage: StoryMessage = {
         id: aiMessageId,
         role: 'assistant',
@@ -424,6 +482,7 @@ export const GamePlay: React.FC<Props> = ({
           eventResult.added.length > 0
             ? eventResult.added.map((e) => ({ id: e.id, title: e.title, category: e.category, risk: e.risk }))
             : undefined,
+        npcChanges: npcResult.changes.length > 0 ? npcResult.changes : undefined,
       };
 
       // Persist AI-extracted memory_updates to IndexedDB & vectorize asynchronously
@@ -449,6 +508,7 @@ export const GamePlay: React.FC<Props> = ({
         state: applied.nextState,
         messages: [...workingSave.messages, aiMessage],
         worldEvents: eventResult.events,
+        npcs: npcResult.npcs,
         pendingSettlement: applied.triggeredReincarnation ? applied.settlement : null,
         isEnded: applied.ascended ? true : workingSave.isEnded,
         endReason: applied.ascended ? 'ascended' : workingSave.endReason,
@@ -517,6 +577,7 @@ export const GamePlay: React.FC<Props> = ({
       state: restoredState,
       messages: msgs,
       worldEvents: rollbackWorldEventsByTurnId(save.worldEvents, undoneTurnId),
+      npcs: rollbackNpcsByTurnId(save.npcs, undoneTurnId),
       pendingSettlement: null,
       updatedAt: Date.now(),
     });
@@ -553,6 +614,7 @@ export const GamePlay: React.FC<Props> = ({
       state: restoredState,
       messages: msgs,
       worldEvents: rollbackWorldEventsByTurnId(save.worldEvents, replacedTurnId),
+      npcs: rollbackNpcsByTurnId(save.npcs, replacedTurnId),
       pendingSettlement: null,
       updatedAt: Date.now(),
     };
@@ -616,7 +678,7 @@ export const GamePlay: React.FC<Props> = ({
       }
     });
     const reincarnated = executeReincarnation(save, plan);
-    const nextSave: SaveSlot = { ...reincarnated, worldEvents: archiveEventsForNewLife(reincarnated.worldEvents) };
+    const nextSave: SaveSlot = { ...reincarnated, worldEvents: archiveEventsForNewLife(reincarnated.worldEvents), npcs: evolveNpcsForNewLife(reincarnated.npcs, reincarnated.state.lifeNumber) };
     openingTriggeredForLife.current = '';
     setSettlementModalOpen(false);
     if (!nextSave.isEnded) {
@@ -687,12 +749,12 @@ export const GamePlay: React.FC<Props> = ({
           </div>
 
           {/* Row 2: 4 Compact Function Capsules */}
-          <div className="grid grid-cols-4 gap-1.5 font-sans-ui">
+          <div className="grid grid-cols-5 gap-1 font-sans-ui">
             <button
               type="button"
               data-testid="open-events-btn"
               onClick={() => setEventsDrawerOpen(true)}
-              className="relative py-1 px-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] hover:border-[var(--accent-gold-border)] text-[11px] font-medium flex items-center justify-center gap-1 active:scale-[0.98] transition"
+              className="relative py-1 px-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] hover:border-[var(--accent-gold-border)] text-[11px] font-medium flex items-center justify-center gap-0.5 active:scale-[0.98] transition"
             >
               <Compass className="w-3.5 h-3.5 text-[var(--accent-gold)] shrink-0" />
               <span>事件</span>
@@ -707,9 +769,30 @@ export const GamePlay: React.FC<Props> = ({
             </button>
             <button
               type="button"
+              data-testid="open-npcs-btn"
+              onClick={() => {
+                setNpcDrawerTab('npcs');
+                setNpcDrawerOpen(true);
+              }}
+              aria-label="人物志"
+              className="relative py-1 px-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] hover:border-[var(--accent-gold-border)] text-[11px] font-medium flex items-center justify-center gap-0.5 active:scale-[0.98] transition"
+            >
+              <Users className="w-3.5 h-3.5 text-[var(--accent-gold)] shrink-0" />
+              <span>人物</span>
+              {npcCount > 0 && (
+                <span
+                  data-testid="npcs-badge"
+                  className="absolute -top-1.5 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[var(--accent-gold)] text-[#14100b] text-[9px] font-bold leading-4 text-center shadow-sm"
+                >
+                  {npcCount > 99 ? '99+' : npcCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => setMemoryDrawerOpen(true)}
               aria-label="记忆阁"
-              className="py-1 px-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] hover:border-[var(--accent-gold-border)] text-[11px] font-medium flex items-center justify-center gap-1 active:scale-[0.98] transition"
+              className="py-1 px-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] hover:border-[var(--accent-gold-border)] text-[11px] font-medium flex items-center justify-center gap-0.5 active:scale-[0.98] transition"
             >
               <Brain className="w-3.5 h-3.5 text-[var(--accent-gold)] shrink-0" />
               <span>记忆</span>
@@ -718,14 +801,14 @@ export const GamePlay: React.FC<Props> = ({
               type="button"
               onClick={() => setDrawerOpen(true)}
               aria-label="八大面板"
-              className="py-1 px-1.5 rounded-lg border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] text-[11px] font-semibold flex items-center justify-center gap-1 active:scale-[0.98] transition"
+              className="py-1 px-1 rounded-lg border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] text-[11px] font-semibold flex items-center justify-center gap-0.5 active:scale-[0.98] transition"
             >
               <BookMarked className="w-3.5 h-3.5 shrink-0" />
               <span>面板</span>
             </button>
             <button
               type="button"
-              onClick={onOpenSettings}
+              onClick={() => onOpenSettings()}
               aria-label="模型设置"
               className="py-1 px-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)] hover:text-[var(--accent-gold)] hover:border-[var(--accent-gold-border)] text-[11px] font-medium flex items-center justify-center gap-1 active:scale-[0.98] transition"
             >
@@ -787,7 +870,7 @@ export const GamePlay: React.FC<Props> = ({
             </span>
             <button
               type="button"
-              onClick={onOpenSettings}
+              onClick={() => onOpenSettings()}
               className="shrink-0 px-2 py-0.5 rounded bg-[var(--accent-gold)] text-[#14100b] font-bold"
             >
               配置 Key
@@ -984,6 +1067,35 @@ export const GamePlay: React.FC<Props> = ({
                       <RefreshCw className="w-3.5 h-3.5" />
                       重新生成
                     </button>
+                  </div>
+                )}
+
+                {/* Lightweight NPC Affinity / Encounter Pills */}
+                {msg.npcChanges && msg.npcChanges.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 font-sans-ui">
+                    {msg.npcChanges.map((ch, idx) => {
+                      const pillCls =
+                        ch.tone === 'negative'
+                          ? 'border-[var(--accent-seal)]/45 bg-[var(--accent-seal-soft)] text-[var(--accent-seal)]'
+                          : ch.tone === 'positive'
+                            ? 'border-[var(--accent-jade)]/45 bg-[var(--accent-jade-soft)] text-[var(--accent-jade)]'
+                            : 'border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]';
+                      return (
+                        <button
+                          key={`${ch.name}-${idx}`}
+                          type="button"
+                          data-testid="npc-change-pill"
+                          onClick={() => {
+                            setNpcDrawerTab('npcs');
+                            setNpcDrawerOpen(true);
+                          }}
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-medium transition hover:opacity-90 ${pillCls}`}
+                        >
+                          <Users className="w-3 h-3 shrink-0" />
+                          <span>{formatNpcChangePill(ch)}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
 
@@ -1273,6 +1385,7 @@ export const GamePlay: React.FC<Props> = ({
               className="flex items-end gap-2"
             >
               <input
+                ref={inputRef}
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
@@ -1336,13 +1449,50 @@ export const GamePlay: React.FC<Props> = ({
         onMemoriesChanged={() => setMemoryRefreshToken((n) => n + 1)}
       />
 
+      {/* NPC Book & Portrait Drawer */}
+      <NpcBookDrawer
+        open={npcDrawerOpen}
+        initialTab={npcDrawerTab}
+        saveId={save.id}
+        state={save.state}
+        npcs={save.npcs ?? []}
+        portraits={portraits}
+        apiConfig={apiConfig}
+        busy={streaming || Boolean(save.pendingSettlement) || Boolean(save.isEnded)}
+        onClose={() => setNpcDrawerOpen(false)}
+        onVisitNpc={(npc: NpcProfile) => {
+          setNpcDrawerOpen(false);
+          setInput(`前往寻访【${npc.name}】并与之交谈`);
+          requestAnimationFrame(() => inputRef.current?.focus());
+        }}
+        onUpdateNpc={(updatedNpc: NpcProfile) => {
+          onUpdateSave({
+            ...save,
+            npcs: (save.npcs ?? []).map((n) => (n.id === updatedNpc.id ? updatedNpc : n)),
+            updatedAt: Date.now(),
+          });
+        }}
+        onSavePortrait={handleSavePortrait}
+        onOpenImageGenSettings={() => onOpenSettings('imageGen')}
+      />
+
       {/* 8 Attributes Drawer */}
       <AttributesDrawer
         open={drawerOpen}
         state={save.state}
         pastLives={save.pastLives}
+        protagonistPortraitUrl={portraits[protagonistPortraitKey(save.id, save.state.lifeNumber)]?.dataUrl ?? null}
+        npcCount={npcCount}
         onClose={() => setDrawerOpen(false)}
         onUpdateState={handleManualStateUpdate}
+        onOpenNpcBook={() => {
+          setNpcDrawerTab('npcs');
+          setNpcDrawerOpen(true);
+        }}
+        onOpenProtagonistPortrait={() => {
+          setNpcDrawerTab('protagonist');
+          setNpcDrawerOpen(true);
+        }}
       />
 
       {/* Reincarnation Page-Turn Transition Overlay (~1.2s, tap anywhere to skip) */}

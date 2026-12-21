@@ -1,0 +1,410 @@
+import type {
+  CharacterState,
+  NpcChangePill,
+  NpcProfile,
+  NpcSnapshot,
+  NpcStatus,
+  NpcUpdateInput,
+  SaveSlot,
+} from '../types/game';
+
+export interface AffinityTierMeta {
+  label: string;
+  tone: 'positive' | 'negative' | 'gold' | 'neutral';
+  badgeCls: string;
+  barCls: string;
+}
+
+export function clampAffinity(val: number): number {
+  if (!Number.isFinite(val)) return 0;
+  return Math.max(-100, Math.min(100, Math.round(val)));
+}
+
+/** 好感度六阶关系映射（-100 ~ +100） */
+export function getAffinityTier(affinity: number): AffinityTierMeta {
+  const a = clampAffinity(affinity);
+  if (a <= -60) {
+    return {
+      label: '不死不休',
+      tone: 'negative',
+      badgeCls: 'bg-[var(--accent-seal-soft)] border-[var(--accent-seal)] text-[var(--accent-seal)]',
+      barCls: 'bg-[#b6241d]',
+    };
+  }
+  if (a <= -20) {
+    return {
+      label: '敌视戒备',
+      tone: 'negative',
+      badgeCls: 'bg-[var(--accent-seal-soft)]/70 border-[var(--accent-seal)]/55 text-[var(--accent-seal)]',
+      barCls: 'bg-[#993e36]',
+    };
+  }
+  if (a <= 19) {
+    return {
+      label: '萍水相逢',
+      tone: 'neutral',
+      badgeCls: 'bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)]',
+      barCls: 'bg-[var(--text-muted)]',
+    };
+  }
+  if (a <= 59) {
+    return {
+      label: '颇有好感',
+      tone: 'positive',
+      badgeCls: 'bg-[var(--accent-jade-soft)] border-[var(--accent-jade)]/55 text-[var(--accent-jade)]',
+      barCls: 'bg-[var(--accent-jade)]',
+    };
+  }
+  if (a <= 89) {
+    return {
+      label: '生死之交',
+      tone: 'gold',
+      badgeCls: 'bg-[var(--accent-gold-soft)] border-[var(--accent-gold)] text-[var(--accent-gold)]',
+      barCls: 'bg-[var(--accent-gold)]',
+    };
+  }
+  return {
+    label: '倾心托命',
+    tone: 'gold',
+    badgeCls: 'bg-gradient-to-r from-[var(--accent-seal-soft)] to-[var(--accent-gold-soft)] border-[var(--accent-gold)] text-[var(--accent-gold)]',
+    barCls: 'bg-gradient-to-r from-[var(--accent-seal)] to-[var(--accent-gold)]',
+  };
+}
+
+export function normalizeNpcStatus(v: unknown): NpcStatus {
+  const s = String(v ?? '').trim().toLowerCase();
+  if (!s) return 'alive';
+  if (s === 'dead' || /死|亡|故|陨|坐化|身陨|杀/.test(s)) return 'dead';
+  if (s === 'unknown' || /失联|失踪|未知|下落不明/.test(s)) return 'unknown';
+  return 'alive';
+}
+
+const normName = (n: string) => n.replace(/[\s【】\[\]「」《》]/g, '').toLowerCase();
+
+export interface ApplyNpcUpdatesResult {
+  npcs: NpcProfile[];
+  changes: NpcChangePill[];
+}
+
+function extractNpcUpdateList(updates: unknown): NpcUpdateInput[] {
+  if (!updates) return [];
+  if (Array.isArray(updates)) return updates as NpcUpdateInput[];
+  if (typeof updates === 'object') {
+    const u = updates as Record<string, unknown>;
+    const list: NpcUpdateInput[] = [];
+    for (const key of ['upsert', 'add', 'update', 'items', 'list']) {
+      const v = u[key];
+      if (Array.isArray(v)) list.push(...(v as NpcUpdateInput[]));
+      else if (v && typeof v === 'object') list.push(v as NpcUpdateInput);
+    }
+    if (list.length === 0 && typeof u.name === 'string') {
+      list.push(u as NpcUpdateInput);
+    }
+    return list;
+  }
+  return [];
+}
+
+/** 应用 AI 的 npc_updates：建档或就地更新，记录回合快照以支持撤回/重生成精准回滚。 */
+export function applyNpcUpdates(
+  current: NpcProfile[] | undefined,
+  updates: unknown,
+  ctx: { turnId: string; lifeNumber: number; skip?: boolean }
+): ApplyNpcUpdatesResult {
+  const npcs: NpcProfile[] = Array.isArray(current)
+    ? current.map((n) => ({
+        ...n,
+        historySnapshots: Array.isArray(n.historySnapshots) ? [...n.historySnapshots] : undefined,
+      }))
+    : [];
+  const changes: NpcChangePill[] = [];
+  if (ctx.skip) return { npcs, changes };
+
+  const items = extractNpcUpdateList(updates);
+  if (items.length === 0) return { npcs, changes };
+
+  const now = Date.now();
+  let seq = 0;
+
+  for (const raw of items) {
+    if (!raw || typeof raw !== 'object') continue;
+    const name = String(raw.name ?? '').trim().slice(0, 24);
+    if (!name) continue;
+    const nn = normName(name);
+    const existing = npcs.find((x) => (raw.id && x.id === raw.id) || normName(x.name) === nn);
+
+    const rawDelta =
+      typeof raw.affinityDelta === 'number'
+        ? raw.affinityDelta
+        : typeof raw.affinity_delta === 'number'
+          ? raw.affinity_delta
+          : undefined;
+    const rawAbs = typeof raw.affinity === 'number' ? raw.affinity : undefined;
+
+    if (existing) {
+      const snap: NpcSnapshot = {
+        turnId: ctx.turnId,
+        title: existing.title,
+        gender: existing.gender,
+        realm: existing.realm,
+        appearance: existing.appearance,
+        personality: existing.personality,
+        affinity: existing.affinity,
+        status: existing.status,
+        summary: existing.summary,
+        updatedAt: existing.updatedAt,
+      };
+      const prevSnaps = (existing.historySnapshots ?? []).filter((s) => s.turnId !== ctx.turnId);
+      existing.historySnapshots = [...prevSnaps, snap].slice(-5);
+
+      const prevAff = existing.affinity;
+      const prevStatus = existing.status;
+
+      if (raw.title && String(raw.title).trim()) existing.title = String(raw.title).trim().slice(0, 32);
+      if (raw.gender && String(raw.gender).trim()) existing.gender = String(raw.gender).trim().slice(0, 8);
+      if (raw.realm && String(raw.realm).trim()) existing.realm = String(raw.realm).trim().slice(0, 24);
+      if (raw.appearance && String(raw.appearance).trim()) {
+        existing.appearance = String(raw.appearance).trim().slice(0, 140);
+      }
+      if (raw.personality && String(raw.personality).trim()) {
+        existing.personality = String(raw.personality).trim().slice(0, 60);
+      }
+      if (raw.status !== undefined && String(raw.status).trim()) {
+        existing.status = normalizeNpcStatus(raw.status);
+      }
+      if (raw.summary && String(raw.summary).trim()) {
+        existing.summary = String(raw.summary).trim().slice(0, 220);
+      }
+
+      if (rawDelta !== undefined && Number.isFinite(rawDelta)) {
+        existing.affinity = clampAffinity(prevAff + rawDelta);
+      } else if (rawAbs !== undefined && Number.isFinite(rawAbs)) {
+        existing.affinity = clampAffinity(rawAbs);
+      }
+      existing.updatedAt = now;
+
+      const diff = existing.affinity - prevAff;
+      const tier = getAffinityTier(existing.affinity);
+      if (prevStatus !== 'dead' && existing.status === 'dead') {
+        changes.push({
+          id: existing.id,
+          name: existing.name,
+          kind: 'dead',
+          delta: diff !== 0 ? diff : undefined,
+          affinity: existing.affinity,
+          relationLabel: '已故',
+          tone: 'negative',
+        });
+      } else if (diff > 0) {
+        changes.push({
+          id: existing.id,
+          name: existing.name,
+          kind: 'up',
+          delta: diff,
+          affinity: existing.affinity,
+          relationLabel: tier.label,
+          tone: tier.tone === 'neutral' ? 'positive' : tier.tone,
+        });
+      } else if (diff < 0) {
+        changes.push({
+          id: existing.id,
+          name: existing.name,
+          kind: 'down',
+          delta: diff,
+          affinity: existing.affinity,
+          relationLabel: tier.label,
+          tone: 'negative',
+        });
+      }
+    } else {
+      const initAff =
+        rawAbs !== undefined && Number.isFinite(rawAbs)
+          ? clampAffinity(rawAbs)
+          : rawDelta !== undefined && Number.isFinite(rawDelta)
+            ? clampAffinity(rawDelta)
+            : 0;
+      const status = raw.status !== undefined ? normalizeNpcStatus(raw.status) : 'alive';
+      const npc: NpcProfile = {
+        id: 'npc-' + now + '-' + seq++ + '-' + Math.random().toString(36).slice(2, 6),
+        name,
+        title: String(raw.title ?? '').trim().slice(0, 32) || '江湖人士',
+        gender: String(raw.gender ?? '').trim().slice(0, 8) || '未知',
+        realm: String(raw.realm ?? '').trim().slice(0, 24) || '凡人',
+        appearance: String(raw.appearance ?? '').trim().slice(0, 140),
+        personality: String(raw.personality ?? '').trim().slice(0, 60),
+        affinity: initAff,
+        status,
+        metLife: ctx.lifeNumber,
+        summary: String(raw.summary ?? '').trim().slice(0, 220) || '初遇于微末江湖，尚待进一步往来。',
+        sourceTurnId: ctx.turnId,
+        updatedAt: now,
+      };
+      npcs.push(npc);
+      const tier = getAffinityTier(npc.affinity);
+      changes.push({
+        id: npc.id,
+        name: npc.name,
+        kind: status === 'dead' ? 'dead' : initAff < -19 ? 'down' : initAff > 19 ? 'up' : 'new',
+        delta: initAff !== 0 ? initAff : undefined,
+        affinity: npc.affinity,
+        relationLabel: status === 'dead' ? '已故' : tier.label,
+        tone: status === 'dead' ? 'negative' : tier.tone,
+      });
+    }
+  }
+
+  return { npcs, changes };
+}
+
+/** 撤回 / 重新生成：删除该回合新增的 NPC，并将该回合修改过的既有 NPC 还原到修改前快照。 */
+export function rollbackNpcsByTurnId(npcs: NpcProfile[] | undefined, turnId: string | null): NpcProfile[] {
+  const list = Array.isArray(npcs) ? npcs : [];
+  if (!turnId) return list;
+  return list
+    .filter((n) => n.sourceTurnId !== turnId)
+    .map((n) => {
+      const snaps = Array.isArray(n.historySnapshots) ? n.historySnapshots : [];
+      const match = snaps.find((s) => s.turnId === turnId);
+      if (!match) return n;
+      const kept = snaps.filter((s) => s.turnId !== turnId);
+      const restored: NpcProfile = {
+        ...n,
+        title: match.title,
+        gender: match.gender,
+        realm: match.realm,
+        appearance: match.appearance,
+        personality: match.personality,
+        affinity: match.affinity,
+        status: match.status,
+        summary: match.summary,
+        updatedAt: match.updatedAt,
+      };
+      if (kept.length > 0) restored.historySnapshots = kept;
+      else delete restored.historySnapshots;
+      return restored;
+    });
+}
+
+const CULTIVATOR_REALM_RE = /通灵|灵台|筑基|金丹|元婴|化神|炼虚|合体|大乘|渡劫|仙|妖王|大妖|真君|道君/;
+
+/** 跨世演进：转世跨越数十年上百年后，凡人/武者 NPC 自然老死标为已故，高阶修士仍可能在世重逢。 */
+export function evolveNpcsForNewLife(npcs: NpcProfile[] | undefined, nextLifeNumber: number): NpcProfile[] {
+  if (!Array.isArray(npcs) || npcs.length === 0) return [];
+  return npcs.map((n) => {
+    if (n.status !== 'alive') return n;
+    const isHighCultivator = CULTIVATOR_REALM_RE.test(n.realm || '');
+    if (isHighCultivator) return n;
+    const suffix = `（第 ${nextLifeNumber} 世流年已逝，故人寿尽）`;
+    const nextSummary = n.summary.includes('故人寿尽') ? n.summary : (n.summary + suffix).slice(0, 220);
+    return {
+      ...n,
+      status: 'dead',
+      summary: nextSummary,
+      updatedAt: Date.now(),
+    };
+  });
+}
+
+/** 格式化正文底部 NPC 变动胶囊文案 */
+export function formatNpcChangePill(c: NpcChangePill): string {
+  if (c.kind === 'dead') return `身故：${c.name}`;
+  if (c.kind === 'new') {
+    const d = typeof c.delta === 'number' && c.delta !== 0 ? ` ${c.delta > 0 ? '+' : ''}${c.delta}` : '';
+    return `初遇：${c.name}${d}（${c.relationLabel}）`;
+  }
+  if (c.kind === 'down' && c.affinity <= -60) {
+    return `死仇：${c.name} ${c.delta ?? ''}（${c.relationLabel}）`;
+  }
+  if (typeof c.delta === 'number' && c.delta !== 0) {
+    const sign = c.delta > 0 ? '+' : '';
+    return `好感：${c.name} ${sign}${c.delta}（${c.relationLabel}）`;
+  }
+  return `人物：${c.name}（${c.relationLabel}）`;
+}
+
+/** 动态上下文中的「重要人物与好感度清单」 */
+export function buildNpcsContext(npcs: NpcProfile[] | undefined, lifeNumber: number): string {
+  const list = Array.isArray(npcs) ? npcs : [];
+  const rules =
+    '\n人物志规则：重要 NPC 初次登场、好感变化、境界或生死变化时，请在 <game_state> 的 npc_updates 数组中更新（字段：name、title、gender、realm、appearance、personality、affinityDelta、status、summary；龙套路人勿入列）。' +
+    '请严格按好感度演戏：高好感（颇有好感/生死之交/倾心托命）主动照拂、通风报信或赠机缘；负好感（敌视戒备/不死不休）记仇使绊子、暗中告密或追杀；已故故人不可凭空复活。';
+  if (list.length === 0) {
+    return '\n\n【人物志 · 重要人物与好感度（0 人）】\n（尚无已结识的重要人物）' + rules;
+  }
+  const sorted = [...list]
+    .sort((a, b) => {
+      const scoreA = (a.status === 'alive' ? 100 : 0) + Math.abs(a.affinity);
+      const scoreB = (b.status === 'alive' ? 100 : 0) + Math.abs(b.affinity);
+      if (scoreB !== scoreA) return scoreB - scoreA;
+      return (b.updatedAt || 0) - (a.updatedAt || 0);
+    })
+    .slice(0, 12);
+  const lines = sorted.map((n) => {
+    const tier = getAffinityTier(n.affinity);
+    const st = n.status === 'dead' ? '已故' : n.status === 'unknown' ? '失联' : '在世';
+    const sign = n.affinity > 0 ? '+' : '';
+    const lifeTag = n.metLife === lifeNumber ? '当世' : `第${n.metLife}世故人`;
+    return `- ${n.name}（${n.title}｜${n.realm}｜${st}｜${lifeTag}）｜好感 ${sign}${n.affinity}【${tier.label}】：${n.summary}`;
+  });
+  return (
+    `\n\n【人物志 · 重要人物与好感度（共 ${list.length} 人，展示核心 ${sorted.length} 人）】\n` +
+    lines.join('\n') +
+    rules
+  );
+}
+
+/** 自动拼接主角古风立绘中文 Prompt */
+export function buildProtagonistPortraitPrompt(state: CharacterState, stylePrompt: string): string {
+  const gender = state.identity.gender || '男';
+  const ageDesc =
+    state.age < 22 ? '少年/青年容貌' : state.age < 40 ? '青壮年容貌' : state.age < 60 ? '中年沉稳容貌' : '苍老仙风道骨';
+  const items = (state.skills ?? [])
+    .filter((k) => k.category === '随身物')
+    .slice(0, 2)
+    .map((k) => k.name)
+    .join('、');
+  const parts = [
+    stylePrompt.trim() || '东方古典暗黑仙侠水墨厚涂立绘，精致古风服饰，氛围光影，无文字水印',
+    `单人半身或全身肖像，${gender}性修仙者，约${state.age}岁（${ageDesc}）`,
+    `境界气质：${state.realm}`,
+    state.identity.origin ? `出身背景：${state.identity.origin}` : '',
+    state.identity.faction && state.identity.faction !== '无门无派' ? `所属势力：${state.identity.faction}` : '散修粗布或玄色道袍',
+    items ? `随身器物：${items}` : '',
+    state.identity.region ? `背景氛围：${state.identity.region}苍凉仙侠山水` : '',
+  ].filter(Boolean);
+  return parts.join('，');
+}
+
+/** 自动拼接 NPC 古风立绘中文 Prompt */
+export function buildNpcPortraitPrompt(npc: NpcProfile, stylePrompt: string): string {
+  const tier = getAffinityTier(npc.affinity);
+  const parts = [
+    stylePrompt.trim() || '东方古典暗黑仙侠水墨厚涂立绘，精致古风服饰，氛围光影，无文字水印',
+    `单人半身或全身肖像，角色「${npc.name}」`,
+    npc.gender && npc.gender !== '未知' ? `${npc.gender}性` : '',
+    npc.title ? `身份：${npc.title}` : '',
+    npc.realm ? `境界气质：${npc.realm}` : '',
+    npc.appearance ? `外貌与衣着：${npc.appearance}` : '',
+    npc.personality ? `神态性格：${npc.personality}` : `神态契合「${tier.label}」关系气质`,
+  ].filter(Boolean);
+  return parts.join('，');
+}
+
+/** 导出 JSON 存档时剥离任何立绘二进制/Base64 数据，只保留元数据，避免存档膨胀 */
+export function stripPortraitsForExport(slot: SaveSlot): SaveSlot {
+  const cleanNpcs = Array.isArray(slot.npcs)
+    ? slot.npcs.map((n) => {
+        const copy = { ...n } as NpcProfile & Record<string, unknown>;
+        for (const [k, v] of Object.entries(copy)) {
+          if (typeof v === 'string' && v.startsWith('data:image/')) {
+            delete copy[k];
+          }
+        }
+        return copy as NpcProfile;
+      })
+    : [];
+  return {
+    ...slot,
+    npcs: cleanNpcs,
+  };
+}

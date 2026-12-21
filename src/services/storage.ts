@@ -1,4 +1,6 @@
 import { DEFAULT_EMBEDDING_CONFIG } from './memoryRag';
+import { DEFAULT_IMAGE_GEN_CONFIG } from './imageGenClient';
+import { stripPortraitsForExport } from './npcBook';
 import { sanitizeMemoryItem } from './memoryDb';
 import type { ApiConfig, MemoryItem, SaveSlot, ThemeMode } from '../types/game';
 
@@ -16,6 +18,7 @@ export const DEFAULT_API_CONFIG: ApiConfig = {
   narrativePerson: 'second',
   writingStyle: 'plain',
   embedding: { ...DEFAULT_EMBEDDING_CONFIG },
+  imageGen: { ...DEFAULT_IMAGE_GEN_CONFIG },
 };
 
 export function loadTheme(): ThemeMode {
@@ -52,6 +55,10 @@ export function loadApiConfig(): ApiConfig {
         ...DEFAULT_EMBEDDING_CONFIG,
         ...(parsed?.embedding ?? {}),
       },
+      imageGen: {
+        ...DEFAULT_IMAGE_GEN_CONFIG,
+        ...(parsed?.imageGen ?? {}),
+      },
     };
   } catch {
     return structuredClone(DEFAULT_API_CONFIG);
@@ -73,7 +80,7 @@ export function loadSaveSlots(): SaveSlot[] {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed
-      .map((slot) => ({ ...slot, worldEvents: Array.isArray(slot?.worldEvents) ? slot.worldEvents : [] }))
+      .map((slot) => ({ ...slot, worldEvents: Array.isArray(slot?.worldEvents) ? slot.worldEvents : [], npcs: Array.isArray(slot?.npcs) ? slot.npcs : [] }))
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   } catch {
     return [];
@@ -99,7 +106,7 @@ export function exportSaveToJson(slot: SaveSlot, memories: MemoryItem[] = []): v
   const payload = {
     schema: 'fanren-baishishu-save-v1',
     exportedAt: new Date().toISOString(),
-    save: slot,
+    save: stripPortraitsForExport(slot),
     memories: portableMemories,
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], {
@@ -176,6 +183,7 @@ export function parseImportedSaveJson(
       compressedMemory: typeof candidate.compressedMemory === 'string' ? candidate.compressedMemory : '',
       pendingSettlement: candidate.pendingSettlement ?? null,
       worldEvents: Array.isArray(candidate.worldEvents) ? candidate.worldEvents : [],
+      npcs: Array.isArray(candidate.npcs) ? candidate.npcs : [],
       isEnded: Boolean(candidate.isEnded),
     };
 

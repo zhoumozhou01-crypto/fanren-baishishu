@@ -199,5 +199,92 @@ for (const open of ['<game_state>', '[game_state]', '【game_state】', '[GAME_S
   check('高危末尾叮嘱触发条件不变：安全状态不触发', !W.shouldAppendThreeExitsReminder({ events: [], lifeNumber: 1, karma: [], hp: 100, maxHp: 100, actionText: '去坊市逛逛' }));
 }
 
+
+// ── 人物志（NPC 羁绊、好感度、撤回回滚、跨世演进、立绘拼词与导出剥离） ──
+{
+  const N = await import('../src/services/npcBook.ts');
+
+  // 1. <game_state> 解析保留 npc_updates（数组写法 & 对象 upsert 写法）
+  const pArr = parseGameResponse(
+    '你在回春堂遇见了李老倌。\n<game_state>{"age":19,"npc_updates":[{"name":"李老倌","title":"回春堂掌柜","affinityDelta":15}]}</game_state>'
+  );
+  check('npc_updates 数组随 <game_state> 解析保留', Array.isArray(pArr.payload?.npc_updates) && pArr.payload.npc_updates[0].name === '李老倌');
+
+  const pObj = parseGameResponse(
+    '你与周执事结仇。\n[game_state]{"age":19,"npc_updates":{"upsert":[{"name":"周执事","affinity_delta":-40}]}}[/game_state]'
+  );
+  check('npc_updates 对象 upsert 写法解析保留', Boolean(pObj.payload?.npc_updates?.upsert?.[0]?.name === '周执事'));
+
+  // 2. 六阶好感度关系映射与钳制
+  check('好感钳制 -100..+100', N.clampAffinity(-999) === -100 && N.clampAffinity(999) === 100 && N.clampAffinity(12.6) === 13);
+  check('六阶关系：-100~-60 不死不休', N.getAffinityTier(-100).label === '不死不休' && N.getAffinityTier(-60).label === '不死不休');
+  check('六阶关系：-59~-20 敌视戒备', N.getAffinityTier(-59).label === '敌视戒备' && N.getAffinityTier(-20).label === '敌视戒备');
+  check('六阶关系：-19~+19 萍水相逢', N.getAffinityTier(-19).label === '萍水相逢' && N.getAffinityTier(0).label === '萍水相逢' && N.getAffinityTier(19).label === '萍水相逢');
+  check('六阶关系：+20~+59 颇有好感', N.getAffinityTier(20).label === '颇有好感' && N.getAffinityTier(59).label === '颇有好感');
+  check('六阶关系：+60~+89 生死之交', N.getAffinityTier(60).label === '生死之交' && N.getAffinityTier(89).label === '生死之交');
+  check('六阶关系：+90~+100 倾心托命', N.getAffinityTier(90).label === '倾心托命' && N.getAffinityTier(100).label === '倾心托命');
+
+  // 3. 建档、好感增减、撤回精准回滚
+  const t1 = N.applyNpcUpdates(
+    [],
+    [
+      { name: '李老倌', title: '回春堂掌柜', gender: '男', realm: '凡人', appearance: '灰布长衫', affinityDelta: 15, summary: '初遇赠药' },
+      { name: '周执事', title: '紫衣门执事', gender: '男', realm: '通灵二重', appearance: '紫纹黑袍', affinityDelta: -35, summary: '暗中盯梢' },
+    ],
+    { turnId: 'turn-1', lifeNumber: 1 }
+  );
+  check('NPC 建档：新增 2 人且生成变动胶囊', t1.npcs.length === 2 && t1.changes.length === 2 && t1.npcs[0].affinity === 15 && t1.npcs[1].affinity === -35);
+
+  const t2 = N.applyNpcUpdates(
+    t1.npcs,
+    [
+      { name: '李老倌', affinityDelta: 15, summary: '再访得赠金疮药' },
+      { name: '林青婉', title: '青云宗弟子', gender: '女', realm: '聚气三层', affinityDelta: 25, summary: '同路除妖' },
+    ],
+    { turnId: 'turn-2', lifeNumber: 1 }
+  );
+  const liAfterT2 = t2.npcs.find((x) => x.name === '李老倌');
+  check('NPC 更新：李老倌好感累加至 +30（颇有好感）且新增林青婉', t2.npcs.length === 3 && liAfterT2?.affinity === 30 && N.getAffinityTier(liAfterT2.affinity).label === '颇有好感');
+  check('变动胶囊文案含姓名与关系阶梯', t2.changes.some((c) => N.formatNpcChangePill(c).includes('李老倌') && N.formatNpcChangePill(c).includes('+15')));
+
+  const rolledBack = N.rollbackNpcsByTurnId(t2.npcs, 'turn-2');
+  const liAfterRollback = rolledBack.find((x) => x.name === '李老倌');
+  check('撤回回滚：删除 turn-2 新增林青婉，并将李老倌精准回滚至 +15', rolledBack.length === 2 && !rolledBack.some((x) => x.name === '林青婉') && liAfterRollback?.affinity === 15 && liAfterRollback?.summary === '初遇赠药');
+
+  // 4. 跨世演进：凡人自然老死，高阶修士在世留存
+  const evolved = N.evolveNpcsForNewLife(t1.npcs, 2);
+  const liNext = evolved.find((x) => x.name === '李老倌');
+  const zhouNext = evolved.find((x) => x.name === '周执事');
+  check('跨世演进：凡人 NPC 随岁月自然故去', liNext?.status === 'dead');
+  check('跨世演进：通灵以上修士仍在世可跨世重逢', zhouNext?.status === 'alive');
+
+  // 5. 动态上下文包含人物志与演戏指令
+  const npcCtx = N.buildNpcsContext(t1.npcs, 1);
+  check('动态上下文含人物志清单与按好感演戏指令', npcCtx.includes('李老倌') && npcCtx.includes('周执事') && npcCtx.includes('npc_updates'));
+
+  // 6. 主角与 NPC 立绘自动拼词
+  const heroPrompt = N.buildProtagonistPortraitPrompt(
+    {
+      lifeNumber: 1,
+      age: 18,
+      realm: '凡人',
+      identity: { name: '周尘', gender: '男', origin: '落魄药童', faction: '散修', region: '青阳镇' },
+      skills: [{ id: 's1', category: '随身物', name: '残缺青铜镜', level: '凡品' }],
+    },
+    '东方古典暗黑仙侠水墨厚涂立绘'
+  );
+  check('主角立绘自动拼词包含画风、性别、年龄、境界、出身与随身物', heroPrompt.includes('东方古典暗黑仙侠水墨厚涂立绘') && heroPrompt.includes('18岁') && heroPrompt.includes('落魄药童') && heroPrompt.includes('残缺青铜镜'));
+
+  const npcPrompt = N.buildNpcPortraitPrompt(t1.npcs[0], '水墨厚涂');
+  check('NPC 立绘自动拼词包含姓名身份与外貌衣着', npcPrompt.includes('水墨厚涂') && npcPrompt.includes('回春堂掌柜') && npcPrompt.includes('灰布长衫'));
+
+  // 7. 导出存档剥离大图与 imageKey
+  const stripped = N.stripPortraitsForExport({
+    id: 'save-1',
+    npcs: [{ ...t1.npcs[0], imageKey: 'save-1:npc:1', portraitDataUrl: 'data:image/webp;base64,AAA' }],
+  });
+  check('导出存档默认剥离立绘二进制 dataURL，保留人物元数据与轻量 imageKey', stripped.npcs[0].name === '李老倌' && stripped.npcs[0].imageKey === 'save-1:npc:1' && stripped.npcs[0].portraitDataUrl === undefined);
+}
+
 console.log('\nSUMMARY: ' + pass + '/' + (pass + fail) + ' passed');
 process.exit(fail ? 1 : 0);

@@ -454,6 +454,8 @@ JSON 字段（均可选，只输出有变化或需要给出的字段）：
 - ascended: 是否飞升成仙（布尔）
 - event_updates: 随机事件板更新，格式 {"add":[{"title":"大白话短标题","summary":"1~2句大白话说明","location":"地点","category":"opportunity"|"danger"|"rumor"|"commission"|"realm","risk":"低险"|"中险"|"高险"}],"resolve":["已了结事件的标题或ID"]}；没有变化可省略。add 中每条新增事件都必须填写 1 句具体大白话 summary，交代清楚发生了什么、在哪、有什么好处或危险，严禁留空、敷衍或写成「详情还不清楚」这类模板句；标题含追杀、悬赏、通缉、追缉、围杀、毒发、仇家等威胁词时 category 填 danger。只要剧情出现追杀、通缉、悬赏、中毒等大麻烦，必须写入 event_updates.add（归为 danger）
 
+- npc_updates: 重要人物志更新数组，元素为 {"name":"姓名","title":"身份/势力","gender":"男"|"女","realm":"境界","appearance":"外貌衣着特征","personality":"性格关键词","affinityDelta":好感增减整数,"status":"alive"|"dead"|"unknown","summary":"与主角的恩怨简述"}；无重要 NPC 变化可省略
+
 所有数值必须与剧情正文一致，正文未提及的变化不要凭空添加。`;
 
 export function buildStateRepairUserPrompt(summary: string, actionText: string, narrative: string): string {

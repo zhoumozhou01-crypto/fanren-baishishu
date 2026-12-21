@@ -314,7 +314,7 @@ const KNOWN_KEYS = [
   'pillToxicityDelta', 'pillToxicity', 'addSkills', 'removeSkills', 'skills',
   'addKarma', 'resolveKarma', 'karma', 'memory_updates', 'memoryUpdates',
   'highlightEvent', 'choices', 'triggerReincarnation', 'trigger_reincarnation', 'is_dead', 'isDead',
-  'ascended', 'settlement', 'notes', 'stats', 'attributes', 'event_updates', 'eventUpdates',
+  'ascended', 'settlement', 'notes', 'stats', 'attributes', 'event_updates', 'eventUpdates', 'npc_updates', 'npcUpdates',
 ];
 
 /** Last-resort: scan top-level known fields individually. */

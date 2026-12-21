@@ -6,7 +6,9 @@ import {
   Database,
   Eye,
   EyeOff,
+  Image as ImageIcon,
   Loader2,
+  Palette,
   ShieldCheck,
   Sliders,
   Sparkles,
@@ -20,10 +22,25 @@ import {
   EMBEDDING_PRESETS,
   testEmbeddingConnection,
 } from '../services/memoryRag';
-import type { ApiConfig, ApiProtocol, EmbeddingConfig, EmbeddingProtocol } from '../types/game';
+import {
+  DEFAULT_IMAGE_GEN_CONFIG,
+  IMAGE_GEN_MODEL_PRESETS,
+  testImageGenConnection,
+} from '../services/imageGenClient';
+import type {
+  ApiConfig,
+  ApiProtocol,
+  EmbeddingConfig,
+  EmbeddingProtocol,
+  ImageGenConfig,
+  ImageGenKeySource,
+  ImageGenProtocol,
+  ImageGenSize,
+} from '../types/game';
 
 interface Props {
   open: boolean;
+  initialSection?: 'imageGen' | null;
   config: ApiConfig;
   onClose: () => void;
   onSave: (next: ApiConfig) => void;
@@ -41,20 +58,36 @@ function hydrateConfig(config: ApiConfig): ApiConfig {
       ...DEFAULT_EMBEDDING_CONFIG,
       ...(config.embedding ?? {}),
     },
+    imageGen: {
+      ...DEFAULT_IMAGE_GEN_CONFIG,
+      ...(config.imageGen ?? {}),
+    },
   };
 }
 
-export const ApiSettingsModal: React.FC<Props> = ({ open, config, onClose, onSave }) => {
+export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null, config, onClose, onSave }) => {
   const [draft, setDraft] = useState<ApiConfig>(() => hydrateConfig(config));
   const [showKey, setShowKey] = useState(false);
   const [showEmbKey, setShowEmbKey] = useState(false);
+  const [showImgKey, setShowImgKey] = useState(false);
   const [embExpanded, setEmbExpanded] = useState(false);
+  const [imgExpanded, setImgExpanded] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testingEmb, setTestingEmb] = useState(false);
+  const [testingImg, setTestingImg] = useState(false);
 
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
   const resultRef = useRef<HTMLDivElement | null>(null);
   const embResultRef = useRef<HTMLDivElement | null>(null);
+  const imgSectionRef = useRef<HTMLDivElement | null>(null);
+  const imgResultRef = useRef<HTMLDivElement | null>(null);
+
+  const [imgTestResult, setImgTestResult] = useState<{
+    ok: boolean;
+    durationMs?: number;
+    message: string;
+    previewUrl?: string;
+  } | null>(null);
 
   const [testResult, setTestResult] = useState<{
     ok: boolean;
@@ -75,7 +108,17 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, config, onClose, onSav
     setDraft(hydrated);
     setTestResult(null);
     setEmbTestResult(null);
+    setImgTestResult(null);
     setEmbExpanded(Boolean(hydrated.embedding.enabled));
+    const shouldExpandImg = initialSection === 'imageGen' || Boolean(hydrated.imageGen?.apiKey?.trim());
+    setImgExpanded(shouldExpandImg);
+    if (initialSection === 'imageGen') {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          imgSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -166,6 +209,38 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, config, onClose, onSav
     const res = await testEmbeddingConnection(draft);
     setEmbTestResult(res);
     setTestingEmb(false);
+  };
+
+  const imgCfg: ImageGenConfig = {
+    ...DEFAULT_IMAGE_GEN_CONFIG,
+    ...(draft.imageGen ?? {}),
+  };
+
+  const updateImageGen = (patch: Partial<ImageGenConfig>) => {
+    setDraft((prev) => ({
+      ...prev,
+      imageGen: {
+        ...DEFAULT_IMAGE_GEN_CONFIG,
+        ...(prev.imageGen ?? {}),
+        ...patch,
+      },
+    }));
+  };
+
+  const handleTestImageGen = async () => {
+    setTestingImg(true);
+    setImgTestResult(null);
+    const res = await testImageGenConnection(draft);
+    setImgTestResult(res);
+    setTestingImg(false);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (scrollBodyRef.current) {
+          scrollBodyRef.current.scrollTop = scrollBodyRef.current.scrollHeight;
+        }
+        imgResultRef.current?.scrollIntoView({ behavior: 'instant', block: 'end' });
+      });
+    });
   };
 
   const handleSave = () => {
@@ -775,6 +850,282 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, config, onClose, onSav
                         <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
                       )}
                       <span className="break-all">{embTestResult.message}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+          {/* Collapsible Portrait Image Generation API Section */}
+          <div
+            ref={imgSectionRef}
+            data-testid="image-gen-settings-section"
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/70 overflow-hidden"
+          >
+            <button
+              type="button"
+              data-testid="toggle-image-gen-section"
+              onClick={() => setImgExpanded((v) => !v)}
+              className="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-surface-2)] transition"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Palette className="w-4 h-4 text-[var(--accent-gold)] shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-[var(--text-primary)] truncate">
+                    立绘生图 API 配置（可选）
+                  </div>
+                  <div className="text-[10px] text-[var(--text-muted)] truncate">
+                    按需绘制主角与 NPC 古风立绘，绝不自动扣费
+                  </div>
+                </div>
+              </div>
+              {imgExpanded ? (
+                <ChevronUp className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+              )}
+            </button>
+
+            {imgExpanded && (
+              <div className="px-3 pb-3 pt-2 border-t border-[var(--border-subtle)] space-y-3">
+                {/* Protocol */}
+                <div>
+                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                    生图接口协议
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: 'openai-images', label: 'OpenAI 兼容生图 (/images)' },
+                        { id: 'chat-image', label: '自定义中转 / 对话生图' },
+                      ] as { id: ImageGenProtocol; label: string }[]
+                    ).map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => updateImageGen({ protocol: p.id })}
+                        className={
+                          'py-1.5 px-2 rounded-lg text-[11px] font-medium border transition ' +
+                          (imgCfg.protocol === p.id
+                            ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]')
+                        }
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Key source */}
+                <div>
+                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                    密钥来源（支持复用硅基流动等现成 Key）
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'custom', label: '自定义填写' },
+                        { id: 'chat', label: '复用主对话' },
+                        { id: 'embedding', label: '复用向量接口' },
+                      ] as { id: ImageGenKeySource; label: string }[]
+                    ).map((k) => (
+                      <button
+                        key={k.id}
+                        type="button"
+                        data-testid={`image-gen-keysource-${k.id}`}
+                        onClick={() => updateImageGen({ keySource: k.id })}
+                        className={
+                          'py-1.5 px-1.5 rounded-lg text-[11px] font-medium border transition ' +
+                          (imgCfg.keySource === k.id
+                            ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]')
+                        }
+                      >
+                        {k.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {imgCfg.keySource === 'custom' ? (
+                  <>
+                    <div>
+                      <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                        生图 Base URL
+                      </label>
+                      <input
+                        type="text"
+                        data-testid="image-gen-baseurl-input"
+                        value={imgCfg.baseUrl}
+                        onChange={(e) => updateImageGen({ baseUrl: e.target.value })}
+                        placeholder="https://api.siliconflow.cn/v1"
+                        className="w-full rounded-xl px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-gold)]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                        生图 API Key（仅存本地浏览器）
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showImgKey ? 'text' : 'password'}
+                          data-testid="image-gen-apikey-input"
+                          value={imgCfg.apiKey}
+                          onChange={(e) => updateImageGen({ apiKey: e.target.value })}
+                          placeholder="sk-..."
+                          className="w-full rounded-xl pl-3 pr-9 py-2 bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-gold)]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowImgKey((v) => !v)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
+                          aria-label="显示或隐藏生图密钥"
+                        >
+                          {showImgKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="rounded-lg px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)]">
+                    当前将自动复用「{imgCfg.keySource === 'chat' ? '主对话接口' : '记忆阁向量接口'}」的 Base URL 与 API Key。
+                  </div>
+                )}
+
+                {/* Model ID + presets */}
+                <div>
+                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                    生图模型 ID
+                  </label>
+                  <div className="flex flex-wrap gap-1.5 mb-1.5">
+                    {IMAGE_GEN_MODEL_PRESETS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => updateImageGen({ model: preset })}
+                        className={
+                          'px-2 py-0.5 rounded-full text-[10px] border transition ' +
+                          (imgCfg.model === preset
+                            ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] font-bold'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]')
+                        }
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="text"
+                    data-testid="image-gen-model-input"
+                    value={imgCfg.model}
+                    onChange={(e) => updateImageGen({ model: e.target.value })}
+                    placeholder="Kwai-Kolors/Kolors"
+                    className="w-full rounded-xl px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-gold)]"
+                  />
+                </div>
+
+                {/* Size */}
+                <div>
+                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                    图片尺寸
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: '768x1024', label: '768×1024 竖版' },
+                        { id: '1024x1024', label: '1024×1024 方版' },
+                        { id: '1024x768', label: '1024×768 横版' },
+                      ] as { id: ImageGenSize; label: string }[]
+                    ).map((sz) => (
+                      <button
+                        key={sz.id}
+                        type="button"
+                        onClick={() => updateImageGen({ size: sz.id })}
+                        className={
+                          'py-1.5 px-1 rounded-lg text-[10px] font-medium border transition ' +
+                          (imgCfg.size === sz.id
+                            ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]')
+                        }
+                      >
+                        {sz.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Default Style Prompt */}
+                <div>
+                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                    默认画风前缀
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={imgCfg.stylePrompt}
+                    onChange={(e) => updateImageGen({ stylePrompt: e.target.value })}
+                    className="w-full rounded-xl px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-gold)]"
+                  />
+                </div>
+
+                {/* Test Image Gen Button */}
+                <div>
+                  <button
+                    type="button"
+                    data-testid="test-image-gen-btn"
+                    disabled={testingImg}
+                    onClick={handleTestImageGen}
+                    className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl border border-[var(--accent-gold-border)] bg-[var(--bg-surface)] text-[var(--accent-gold)] font-medium text-xs hover:bg-[var(--accent-gold-soft)] disabled:opacity-50 transition"
+                  >
+                    {testingImg ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        正在测试生图接口…
+                      </>
+                    ) : (
+                      <>
+                        <ImageIcon className="w-3.5 h-3.5" />
+                        测试生图接口
+                      </>
+                    )}
+                  </button>
+
+                  {imgTestResult && (
+                    <div
+                      ref={imgResultRef}
+                      role="status"
+                      aria-live="polite"
+                      data-testid="image-gen-test-result"
+                      className={`mt-2 rounded-xl px-3 py-2 text-xs border space-y-2 ${
+                        imgTestResult.ok
+                          ? 'bg-[var(--accent-jade-soft)] border-[var(--accent-jade)]/40 text-[var(--accent-jade)]'
+                          : 'bg-[var(--accent-seal-soft)] border-[var(--accent-seal)]/40 text-[var(--accent-seal)]'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2">
+                        {imgTestResult.ok ? (
+                          <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                        ) : (
+                          <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                        )}
+                        <span className="break-words">{imgTestResult.message}</span>
+                      </div>
+                      {imgTestResult.ok && imgTestResult.previewUrl && (
+                        <div className="flex items-center gap-2.5 pt-1">
+                          <img
+                            data-testid="image-gen-test-preview"
+                            src={imgTestResult.previewUrl}
+                            alt="生图接口测试缩略图"
+                            className="w-16 h-20 object-cover rounded-lg border border-[var(--accent-gold-border)] bg-black/20 shrink-0"
+                          />
+                          <div className="text-[11px] text-[var(--text-secondary)]">
+                            <div>立绘接口连通正常</div>
+                            <div className="text-[10px] text-[var(--text-muted)]">
+                              耗时 {((imgTestResult.durationMs ?? 0) / 1000).toFixed(1)}s
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

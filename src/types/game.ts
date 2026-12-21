@@ -16,6 +16,20 @@ export interface EmbeddingConfig {
   recentTurns: number;
 }
 
+export type ImageGenProtocol = 'openai-images' | 'chat-image';
+export type ImageGenKeySource = 'custom' | 'chat' | 'embedding';
+export type ImageGenSize = '768x1024' | '1024x1024' | '1024x768';
+
+export interface ImageGenConfig {
+  protocol: ImageGenProtocol;
+  keySource: ImageGenKeySource;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  size: ImageGenSize;
+  stylePrompt: string;
+}
+
 export type NarrativePerson = 'second' | 'third' | 'first';
 export type WritingStyle = 'plain' | 'classical';
 
@@ -31,6 +45,7 @@ export interface ApiConfig {
   /** 正文文风：plain 通俗大白话（默认）/ classical 典雅古风 */
   writingStyle?: WritingStyle;
   embedding: EmbeddingConfig;
+  imageGen?: ImageGenConfig;
 }
 
 export type MemoryCategory =
@@ -234,6 +249,8 @@ export interface GameStatePayload {
   notes?: string[];
   event_updates?: EventUpdatesInput | EventUpdateAddInput[];
   eventUpdates?: EventUpdatesInput | EventUpdateAddInput[];
+  npc_updates?: NpcUpdateInput[] | { upsert?: NpcUpdateInput[]; add?: NpcUpdateInput[]; update?: NpcUpdateInput[] };
+  npcUpdates?: NpcUpdateInput[] | { upsert?: NpcUpdateInput[]; add?: NpcUpdateInput[]; update?: NpcUpdateInput[] };
 }
 
 export type WorldEventCategory = 'opportunity' | 'danger' | 'rumor' | 'commission' | 'realm';
@@ -282,6 +299,65 @@ export interface AddedEventPill {
   risk?: WorldEventRisk;
 }
 
+
+export type NpcStatus = 'alive' | 'dead' | 'unknown';
+
+export interface NpcSnapshot {
+  turnId: string;
+  title: string;
+  gender: string;
+  realm: string;
+  appearance: string;
+  personality: string;
+  affinity: number;
+  status: NpcStatus;
+  summary: string;
+  updatedAt: number;
+}
+
+export interface NpcProfile {
+  id: string;
+  name: string;
+  title: string;
+  gender: string;
+  realm: string;
+  appearance: string;
+  personality: string;
+  affinity: number;
+  status: NpcStatus;
+  metLife: number;
+  summary: string;
+  imageKey?: string;
+  sourceTurnId?: string;
+  updatedAt: number;
+  historySnapshots?: NpcSnapshot[];
+}
+
+export interface NpcUpdateInput {
+  id?: string;
+  name?: string;
+  title?: string;
+  gender?: string;
+  realm?: string;
+  appearance?: string;
+  personality?: string;
+  affinityDelta?: number;
+  affinity_delta?: number;
+  affinity?: number;
+  status?: string;
+  summary?: string;
+}
+
+export interface NpcChangePill {
+  id: string;
+  name: string;
+  kind: 'new' | 'up' | 'down' | 'dead' | 'update';
+  delta?: number;
+  affinity: number;
+  relationLabel: string;
+  tone: 'positive' | 'negative' | 'gold' | 'neutral';
+}
+
 export interface StoryMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
@@ -298,6 +374,8 @@ export interface StoryMessage {
   repairDiag?: string;
   /** 本回合新增的随机事件（正文底部胶囊提示） */
   addedEvents?: AddedEventPill[];
+  /** 本回合人物志好感/初遇/生死变动胶囊 */
+  npcChanges?: NpcChangePill[];
   rawAction?: string;
   memoryRecall?: MemoryRecallSnapshot;
 }
@@ -324,6 +402,8 @@ export interface SaveSlot {
   pendingSettlement: SettlementData | null;
   /** 随机事件板（世间奇遇 / 江湖传闻） */
   worldEvents?: WorldEvent[];
+  /** 人物志（NPC 羁绊与好感度档案） */
+  npcs?: NpcProfile[];
   isEnded: boolean;
   endReason?: 'ascended' | 'exhausted_100';
 }

@@ -12,6 +12,7 @@ import {
 import { MEMORY_CATEGORY_META, type ScoredMemoryItem } from '../services/memoryRag';
 import type { MemoryItem, NarrativePerson, SaveSlot, WritingStyle } from '../types/game';
 import { buildActiveEventsContext } from '../services/worldEvents';
+import { buildNpcsContext } from '../services/npcBook';
 
 export interface ChatMessage {
   role: 'user' | 'assistant';
@@ -130,7 +131,7 @@ ${recalledMemoriesText}
 ${pastLivesText}${save.compressedMemory ? `\n\n本世早年压缩纪要：\n${save.compressedMemory}` : ''}
 
 【正文排版建议】
-正文中人物说话请使用中文双引号“……”；对重要人名、境界、功法宝物、关键线索与交易数额可适度使用 **重点** 或【专名】标注（每段控制在 2~5 处，保持古典克制质感）。${buildActiveEventsContext(save.worldEvents, s.lifeNumber)}`;
+正文中人物说话请使用中文双引号“……”；对重要人名、境界、功法宝物、关键线索与交易数额可适度使用 **重点** 或【专名】标注（每段控制在 2~5 处，保持古典克制质感）。${buildActiveEventsContext(save.worldEvents, s.lifeNumber)}${buildNpcsContext(save.npcs, s.lifeNumber)}`;
 }
 
 export function normalizeNarrativePerson(p: unknown): NarrativePerson {

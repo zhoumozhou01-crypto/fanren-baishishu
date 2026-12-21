@@ -7,10 +7,12 @@ import {
   Heart,
   History,
   MapPin,
+  Palette,
   Plus,
   Shield,
   Sparkles,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -22,21 +24,30 @@ import {
   getSingleLifeOptionMeta,
 } from '../data/worldRules';
 import type { CharacterState, PastLifeRecord } from '../types/game';
+import { AncientSilhouette } from './PortraitPromptModal';
 
 interface Props {
   open: boolean;
   state: CharacterState;
   pastLives: PastLifeRecord[];
+  protagonistPortraitUrl?: string | null;
+  npcCount?: number;
   onClose: () => void;
   onUpdateState: (next: CharacterState) => void;
+  onOpenNpcBook?: () => void;
+  onOpenProtagonistPortrait?: () => void;
 }
 
 export const AttributesDrawer: React.FC<Props> = ({
   open,
   state,
   pastLives,
+  protagonistPortraitUrl,
+  npcCount = 0,
   onClose,
   onUpdateState,
+  onOpenNpcBook,
+  onOpenProtagonistPortrait,
 }) => {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<CharacterState>(state);
@@ -118,8 +129,73 @@ export const AttributesDrawer: React.FC<Props> = ({
           </div>
         </div>
 
+        {onOpenNpcBook && (
+          <div className="px-4 pt-2.5 pb-2 border-b border-[var(--border-subtle)] grid grid-cols-2 gap-2 font-sans-ui">
+            <div className="py-1.5 rounded-xl text-xs font-bold border border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] flex items-center justify-center gap-1.5">
+              <BookMarked className="w-3.5 h-3.5" />
+              八大面板
+            </div>
+            <button
+              type="button"
+              data-testid="drawer-switch-npcbook-btn"
+              onClick={() => {
+                onClose();
+                onOpenNpcBook();
+              }}
+              className="py-1.5 rounded-xl text-xs font-bold border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)] hover:border-[var(--accent-gold-border)] flex items-center justify-center gap-1.5 transition"
+            >
+              <Users className="w-3.5 h-3.5 text-[var(--accent-gold)]" />
+              人物志 ({npcCount})
+            </button>
+          </div>
+        )}
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 font-sans-ui text-xs">
+          {onOpenProtagonistPortrait && (
+            <div className="rounded-xl p-3 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] flex items-center gap-3">
+              {protagonistPortraitUrl ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenProtagonistPortrait();
+                  }}
+                  className="shrink-0 w-14 h-[72px] rounded-xl overflow-hidden border border-[var(--accent-gold-border)]"
+                >
+                  <img
+                    src={protagonistPortraitUrl}
+                    alt={s.identity.name}
+                    className="w-full h-full object-cover"
+                  />
+                </button>
+              ) : (
+                <AncientSilhouette
+                  gender={s.identity.gender}
+                  className="shrink-0 w-14 h-[72px] rounded-xl border border-[var(--border-subtle)]"
+                />
+              )}
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="text-sm font-bold text-[var(--text-primary)] truncate">
+                  第 {s.lifeNumber} 世 · {s.identity.name}
+                </div>
+                <div className="text-[11px] font-sans-ui text-[var(--accent-gold)] truncate">
+                  {s.realm} · {s.identity.gender} · {s.age}岁
+                </div>
+                <button
+                  type="button"
+                  data-testid="attr-draw-protagonist-btn"
+                  onClick={() => {
+                    onClose();
+                    onOpenProtagonistPortrait();
+                  }}
+                  className="mt-1 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] text-[11px] font-sans-ui font-semibold"
+                >
+                  <Palette className="w-3 h-3" />
+                  {protagonistPortraitUrl ? '查看 / 重绘立绘' : '绘制当前世形象'}
+                </button>
+              </div>
+            </div>
+          )}
           {editing && (
             <div
               className="rounded-xl px-3 py-2.5 bg-[var(--accent-gold-soft)] border border-[var(--accent-gold-border)] space-y-2"

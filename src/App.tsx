@@ -4,6 +4,7 @@ import { CharacterCreation } from './components/CharacterCreation';
 import { GamePlay } from './components/GamePlay';
 import { HomeLobby } from './components/HomeLobby';
 import { deleteMemoriesBySaveId } from './services/memoryDb';
+import { deletePortraitsBySaveId } from './services/portraitDb';
 import {
   loadApiConfig,
   loadSaveSlots,
@@ -23,6 +24,7 @@ export function App() {
   const [activeSaveId, setActiveSaveId] = useState<string | null>(null);
   const [view, setView] = useState<ViewMode>('lobby');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialSection, setSettingsInitialSection] = useState<'imageGen' | null>(null);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -65,6 +67,7 @@ export function App() {
   const handleDeleteSave = (id: string) => {
     setSaves((prev) => prev.filter((item) => item.id !== id));
     void deleteMemoriesBySaveId(id);
+    void deletePortraitsBySaveId(id);
     if (activeSaveId === id) {
       setActiveSaveId(null);
       setView('lobby');
@@ -89,7 +92,10 @@ export function App() {
           apiConfig={apiConfig}
           theme={theme}
           onToggleTheme={handleToggleTheme}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => {
+            setSettingsInitialSection(null);
+            setSettingsOpen(true);
+          }}
           onStartNew={() => setView('create')}
           onContinueSave={(id) => {
             setActiveSaveId(id);
@@ -117,14 +123,21 @@ export function App() {
           onToggleTheme={handleToggleTheme}
           onUpdateSave={handleUpdateSave}
           onBackHome={() => setView('lobby')}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={(section?: 'imageGen') => {
+            setSettingsInitialSection(section ?? null);
+            setSettingsOpen(true);
+          }}
         />
       )}
 
       <ApiSettingsModal
         open={settingsOpen}
+        initialSection={settingsInitialSection}
         config={apiConfig}
-        onClose={() => setSettingsOpen(false)}
+        onClose={() => {
+          setSettingsOpen(false);
+          setSettingsInitialSection(null);
+        }}
         onSave={handleSaveApiConfig}
       />
     </>

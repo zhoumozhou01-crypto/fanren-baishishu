@@ -448,6 +448,38 @@ function withMockEvents(save: SaveSlot, userAction: string, isOpening: boolean, 
     }
   }
   if (add.length > 0 || resolve.length > 0) payload.event_updates = { add, resolve };
+  // 离线演示同步产出示例 NPC 与好感变动
+  const existingNpcs = save.npcs ?? [];
+  if (isOpening && existingNpcs.length === 0) {
+    payload.npc_updates = [
+      {
+        name: '李老倌',
+        title: region + '回春堂掌柜',
+        gender: '男',
+        realm: '凡人',
+        appearance: '花白胡须，灰布长衫，袖口常沾草药渍',
+        personality: '世故热心、嘴碎惜命',
+        affinityDelta: 15,
+        status: 'alive',
+        summary: '初到' + region + '时曾提点过你坊市规矩，对你略有照拂。',
+      },
+      {
+        name: '周执事',
+        title: '紫衣门外门执事',
+        gender: '男',
+        realm: '通灵二重·小成',
+        appearance: '面色阴鸷，紫纹黑袍，腰悬寒铁令',
+        personality: '阴狠多疑、睚眦必报',
+        affinityDelta: -35,
+        status: 'alive',
+        summary: '怀疑你撞破了紫衣门在镇上的勾当，已暗中派人盯梢。',
+      },
+    ];
+  } else if (/李老倌/.test(userAction)) {
+    payload.npc_updates = [
+      { name: '李老倌', affinityDelta: 12, summary: '你专程登门拜访，李老倌悄悄塞给你半瓶金疮药并提醒你避开紫衣门暗探。' },
+    ];
+  }
   const body = narrativePrefix + full.slice(0, start);
   return body + '<game_state>\n' + JSON.stringify(payload) + '\n</game_state>' + full.slice(end + '</game_state>'.length);
 }
