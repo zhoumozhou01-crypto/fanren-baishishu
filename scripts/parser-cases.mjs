@@ -1,0 +1,77 @@
+// 解析器单元测试：node scripts/parser-cases.mjs
+import { parseGameResponse, stripGameStateForDisplay } from '../src/services/streamParser.ts';
+
+let pass = 0, fail = 0;
+function check(name, cond, detail = '') {
+  if (cond) { pass++; console.log('PASS | ' + name); }
+  else { fail++; console.log('FAIL | ' + name + ' :: ' + detail); }
+}
+const F = String.fromCharCode(96).repeat(3);
+const narrative = '山风穿林，你缓步踏入坊市。\n\n摊主笑道：“客官，看看这卷残图？”';
+const J = '{"ageDelta": 1, "hp": 90, "realm": "武者·三流", "choices": ["继续"]}';
+
+function finalCase(name, raw, hp = 90) {
+  const r = parseGameResponse(raw);
+  check(name + '：最终解析', !r.parseWarning && r.payload?.hp === hp && r.narrative === narrative, JSON.stringify(r));
+  const d = stripGameStateForDisplay(raw);
+  check(name + '：流式隐藏', d === narrative && !d.includes('ageDelta'), JSON.stringify(d));
+}
+
+finalCase('标准 <game_state>...</game_state>', narrative + '\n<game_state>\n' + J + '\n</game_state>');
+finalCase('[game_state]...[/game_state]', narrative + '\n[game_state]\n' + J + '\n[/game_state]');
+finalCase('[game_state]...</game_state>（混用闭合）', narrative + '\n[game_state]\n' + J + '\n</game_state>');
+finalCase('【game_state】...【/game_state】', narrative + '\n【game_state】\n' + J + '\n【/game_state】');
+finalCase('【game_state】...[/game_state]（混用闭合）', narrative + '\n【game_state】\n' + J + '\n[/game_state]');
+finalCase('<game_state>...[/game_state]（混用闭合）', narrative + '\n<game_state>\n' + J + '\n[/game_state]');
+finalCase('[GAME_STATE] ... [/GAME_STATE]（大写）', narrative + '\n[GAME_STATE]\n' + J + '\n[/GAME_STATE]');
+finalCase('【 Game_State 】...【 / game_state 】（空白与大小写）', narrative + '\n【 Game_State 】\n' + J + '\n【 / game_state 】');
+finalCase('[ game_state ]...[ /game_state ]', narrative + '\n[ game_state ]\n' + J + '\n[ /game_state ]');
+finalCase('［game_state］...［/game_state］（全角方括号）', narrative + '\n［game_state］\n' + J + '\n［/game_state］');
+finalCase('[game_state] 缺失闭合', narrative + '\n[game_state]\n' + J);
+finalCase('【game_state】 缺失闭合', narrative + '\n【game_state】\n' + J);
+finalCase('[game_state] 内包裹代码块', narrative + '\n[game_state]\n' + F + 'json\n' + J + '\n' + F + '\n[/game_state]');
+finalCase('【game_state】 内包裹代码块且缺失闭合', narrative + '\n【game_state】\n' + F + 'json\n' + J + '\n' + F);
+finalCase('标签外包裹代码块 [game_state]', narrative + '\n' + F + 'json\n[game_state]\n' + J + '\n[/game_state]\n' + F);
+finalCase('标签外包裹代码块 【game_state】', narrative + '\n' + F + '\n【game_state】\n' + J + '\n【/game_state】\n' + F);
+finalCase('[game_state] 内尾随逗号 + 中文标点', narrative + '\n[game_state]\n｛“hp”：88，“realm”：“凡人”，｝\n[/game_state]', 88);
+
+// 流式半截起始标签
+for (const tail of ['<', '<g', '<game_st', '[', '[g', '[ga', '[game_', '[game_state', '[ game_', '[GAME_', '【', '【g', '【game_', '【 game_', '【GAME_STATE', '［game_']) {
+  const d = stripGameStateForDisplay(narrative + '\n' + tail);
+  check('流式半截前缀 ' + JSON.stringify(tail) + ' 被隐藏', d === narrative, JSON.stringify(d));
+}
+{
+  const d = stripGameStateForDisplay(narrative + '\n' + F + 'json\n[game_');
+  check('流式半截前缀前的代码块围栏一并隐藏', d === narrative, JSON.stringify(d));
+}
+// 流式中 JSON 输出一半
+for (const open of ['[game_state]', '【game_state】', '[game_state]\n' + F + 'json']) {
+  const d = stripGameStateForDisplay(narrative + '\n' + open + '\n{"ageDelta": 1, "hp": 9');
+  check('流式输出一半 JSON（' + JSON.stringify(open) + '）不泄露', d === narrative, JSON.stringify(d));
+}
+
+// 正文正常方括号不误伤
+for (const txt of ['你取出一枚【筑基丹】，吞入腹中。', '他自称来自【青云宗】', '你望向【青云宗】的山门，心中一凛。', '备注[注1]见下文', '他低声道：「走吧」', '你看到一块石碑【']) {
+  const d = stripGameStateForDisplay(txt);
+  // 末尾孤立 "【" 属于可能的标签起始前缀，流式期间暂时隐藏是允许的
+  const expected = txt.endsWith('【') ? txt.slice(0, -1) : txt;
+  check('正文方括号不误隐藏 ' + JSON.stringify(txt), d === expected, JSON.stringify(d));
+  const r = parseGameResponse(txt + '\n<game_state>\n' + J + '\n</game_state>');
+  check('最终正文保留方括号 ' + JSON.stringify(txt), r.narrative === txt, JSON.stringify(r.narrative));
+}
+{
+  const txt = '你取出一枚【筑基丹】，又翻开[残卷]。';
+  const r = parseGameResponse(txt + '\n[game_state]\n' + J + '\n[/game_state]');
+  check('方括号变体下最终正文保留【筑基丹】[残卷]', r.narrative === txt && r.payload?.hp === 90, JSON.stringify(r));
+}
+
+// 解析失败时 rawTail 从最后一个变体起始标签开始
+for (const open of ['<game_state>', '[game_state]', '【game_state】', '[GAME_STATE]']) {
+  const raw = narrative + '\n' + open + '\n这里不是 JSON，完全损坏 %%%';
+  const r = parseGameResponse(raw);
+  check('损坏内容 rawTail 从 ' + open + ' 开始', r.parseWarning && typeof r.rawTail === 'string' && r.rawTail.startsWith(open), JSON.stringify(r));
+  check('损坏内容正文不泄露 ' + open, !r.narrative.includes('%%%') && r.narrative === narrative, JSON.stringify(r.narrative));
+}
+
+console.log('\nSUMMARY: ' + pass + '/' + (pass + fail) + ' passed');
+process.exit(fail ? 1 : 0);

@@ -1,9 +1,39 @@
 import type { GameStatePayload } from '../types/game';
 
-/** Matches <game_state>, </game_state> with any case / inner whitespace. */
-const OPEN_TAG_RE = /<\s*game_state\s*>/gi;
-const CLOSE_TAG_RE = /<\s*\/\s*game_state\s*>/gi;
-const OPEN_TAG_PREFIX = '<game_state>';
+/**
+ * Matches opening tags <game_state>, [game_state], 【game_state】 (and full-width ［game_state］)
+ * with any case / inner whitespace, e.g. [GAME_STATE], 【 game_state 】.
+ */
+const OPEN_TAG_RE = /(?:<\s*game_state\s*>|\[\s*game_state\s*\]|［\s*game_state\s*］|【\s*game_state\s*】)/gi;
+/** Matches closing tags </game_state>, [/game_state], 【/game_state】 (any bracket style, mixed closings allowed). */
+const CLOSE_TAG_RE = /(?:<\s*\/\s*game_state\s*>|\[\s*\/\s*game_state\s*\]|［\s*\/\s*game_state\s*］|【\s*\/\s*game_state\s*】)/gi;
+/** Opening bracket characters and their expected full opening tags (lower-case, no spaces). */
+const OPEN_TAG_FORMS: Array<{ start: string; full: string }> = [
+  { start: '<', full: '<game_state>' },
+  { start: '[', full: '[game_state]' },
+  { start: '［', full: '［game_state］' },
+  { start: '【', full: '【game_state】' },
+];
+
+/**
+ * If the text ends with an incomplete opening tag prefix such as "<game_st", "[g", "[game_",
+ * "【g", "【 game_" (streaming not finished yet), return the index where it starts; otherwise -1.
+ * Only prefixes of the game_state tag match, so normal text like "【青云宗】" is untouched.
+ */
+function findPartialOpenTail(raw: string): number {
+  let best = -1;
+  for (const { start, full } of OPEN_TAG_FORMS) {
+    const i = raw.lastIndexOf(start);
+    if (i === -1) continue;
+    const tail = raw.slice(i);
+    if (tail.length > full.length + 8) continue;
+    const norm = tail.toLowerCase().replace(/\s+/g, '');
+    if (norm.length >= 1 && full.startsWith(norm) && norm !== full) {
+      if (best === -1 || i < best) best = i;
+    }
+  }
+  return best;
+}
 
 interface TagHit {
   index: number;
@@ -374,13 +404,10 @@ export function stripGameStateForDisplay(raw: string): string {
     return cleanNarrativeTail(raw.slice(0, opens[0].index));
   }
 
-  // Hide a partially streamed opening tag at the very end, e.g. "<game_st" or "< GAME_"
-  const lt = raw.lastIndexOf('<');
-  if (lt !== -1 && raw.length - lt <= OPEN_TAG_PREFIX.length + 4) {
-    const tail = raw.slice(lt).toLowerCase().replace(/\s+/g, '');
-    if (tail.length >= 1 && OPEN_TAG_PREFIX.startsWith(tail)) {
-      return cleanNarrativeTail(raw.slice(0, lt));
-    }
+  // Hide a partially streamed opening tag at the very end, e.g. "<game_st", "[g", "[game_", "【g"
+  const partial = findPartialOpenTail(raw);
+  if (partial !== -1) {
+    return cleanNarrativeTail(raw.slice(0, partial));
   }
 
   // Fenced JSON game state without tags at the end: hide once it starts looking like state JSON
