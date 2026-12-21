@@ -159,6 +159,15 @@ function shortPersonRule(person: unknown, gender?: string): string {
   return '旁白必须严格使用第二人称「你」称呼主角，严禁切换为第三人称「他/她」或反复用主角全名替代「你」。';
 }
 
+/** 白描冷峻仙侠文风铁律（动态区，不改动静态世界书前缀） */
+export const STYLE_RULE_BLOCK = `【白描冷峻仙侠文风铁律】
+1. 通顺白描优先，严禁拗口与语病：采用自然流畅、有市井烟火气与修仙冷峻感的古典白话（类似成熟凡人流网文），严禁为了凹古风生造生僻拗口词、残缺短语或不通顺的倒装，绝不可出现错字漏字、词不达意或过度文青晦涩的句子。
+2. 单轮篇幅与节奏控制：每回合正文控制在 600~1000 字左右（日常过渡可略精简，关键博弈、斗法、奇遇可适当展开），避免三四百字停在原地只写静态微动作。讲究松紧有度的段落呼吸感：日常铺陈 2~3 句一段，关键转折、杀机或破局瞬间果断用短句独立成段；善用听觉、嗅觉、触觉等具体感官白描，多通过活人神态、简短贴合身份的江湖对话与现实利害来推进剧情，结尾留出自然的局势动静或悬念钩子。
+3. 严禁 AI 套话复读与战报说明腔：严禁频繁以「你没有……」作为段落起手式（尤其是首段第一句），避免反复堆砌「骤然」「微微」「不由得」「一丝」等高频口水词。保持纯正小说叙事：严禁在正文里夹带【真实判定】、战报小标题、风险核定清单或系统说明书腔；所有数值与物品变化均交由末尾隐藏的 <game_state> 处理。`;
+
+export const STYLE_TAIL_REMINDER =
+  '正文用通顺白描的古典白话，约 600~1000 字，勿以「你没有…」起手，勿堆砌「骤然」「微微」等口水词，勿写战报说明腔或【真实判定】。';
+
 export function buildSystemPrompt(
   save: SaveSlot,
   memoryContext?: PromptMemoryContext,
@@ -167,7 +176,9 @@ export function buildSystemPrompt(
   return `${SYSTEM_PROMPT_STATIC_PREFIX}
 ${buildDynamicContextBlock(save, memoryContext)}
 
-${buildPersonRule(narrativePerson, save.state.identity.gender)}`;
+${buildPersonRule(narrativePerson, save.state.identity.gender)}
+
+${STYLE_RULE_BLOCK}`;
 }
 
 export function buildChatMessages(save: SaveSlot, maxTurns = 6): ChatMessage[] {
@@ -191,7 +202,7 @@ export function appendFormatReminder(
   narrativePerson?: NarrativePerson,
   gender?: string
 ): ChatMessage[] {
-  const reminder = `（${GAME_STATE_FORMAT_REMINDER.slice(1, -1)}${shortPersonRule(narrativePerson, gender)}）`;
+  const reminder = `（${GAME_STATE_FORMAT_REMINDER.slice(1, -1)}${shortPersonRule(narrativePerson, gender)}${STYLE_TAIL_REMINDER}）`;
   const out = messages.map((m) => ({ ...m }));
   const last = out[out.length - 1];
   if (last && last.role === 'user') {

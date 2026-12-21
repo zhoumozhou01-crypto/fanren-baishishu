@@ -12,7 +12,7 @@ export const DEFAULT_API_CONFIG: ApiConfig = {
   baseUrl: 'https://api.x.ai/v1',
   apiKey: '',
   model: 'grok-3-mini',
-  temperature: 0.85,
+  temperature: 0.7,
   narrativePerson: 'second',
   embedding: { ...DEFAULT_EMBEDDING_CONFIG },
 };

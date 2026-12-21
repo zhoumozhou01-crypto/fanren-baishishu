@@ -134,6 +134,7 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, config, onClose, onSav
       protocol: p.protocol,
       baseUrl: p.baseUrl,
       model: p.models[0] || prev.model,
+      ...(p.id === 'deepseek' ? { temperature: 0.7 } : {}),
     }));
     setTestResult(null);
   };
@@ -381,6 +382,12 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, config, onClose, onSav
               <span>0.85 推荐文风</span>
               <span>1.4 瑰丽奇诡</span>
             </div>
+            <p
+              data-testid="temperature-hint"
+              className="mt-1 text-[10px] text-[var(--text-secondary)]"
+            >
+              推荐 0.65~0.75（过高易出语病或漏字，过低易重复）
+            </p>
           </div>
 
           {/* Narrative person */}
@@ -411,14 +418,14 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, config, onClose, onSav
                     aria-checked={active}
                     data-person={opt.id}
                     onClick={() => setDraft((prev) => ({ ...prev, narrativePerson: opt.id }))}
-                    className={`min-w-0 px-1.5 py-1.5 rounded-xl border text-center transition ${
+                    className={`min-w-0 px-1.5 py-2 rounded-xl border text-center cursor-pointer touch-manipulation select-none transition ${
                       active
                         ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
                         : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
                     }`}
                   >
-                    <div className="text-[11px] font-bold leading-tight truncate">{opt.label}</div>
-                    <div className="text-[10px] leading-tight opacity-85 truncate">{opt.sub}</div>
+                    <div className="pointer-events-none text-[11px] font-bold leading-tight truncate">{opt.label}</div>
+                    <div className="pointer-events-none text-[10px] leading-tight opacity-85 truncate">{opt.sub}</div>
                   </button>
                 );
               })}
