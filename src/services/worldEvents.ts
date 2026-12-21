@@ -31,6 +31,19 @@ export function normalizeEventCategory(v: unknown): WorldEventCategory {
   return 'rumor';
 }
 
+/** 标题中的明显威胁词：命中即强制归为险情（danger），且不可随手放弃 */
+export const DANGER_TITLE_KEYWORDS = ['追杀', '悬赏', '通缉', '追缉', '围杀', '毒发', '仇家', '刺杀', '暗杀', '索命', '追捕', '堵截', '截杀', '灭口', '寻仇', '报复'];
+
+export function titleHasDangerKeyword(title: unknown): boolean {
+  const t = String(title ?? '');
+  return DANGER_TITLE_KEYWORDS.some((k) => t.includes(k));
+}
+
+/** 是否按险情处理：分类为 danger，或（兼容历史存档）标题含威胁词 */
+export function isDangerWorldEvent(ev: { category?: unknown; title?: unknown }): boolean {
+  return ev.category === 'danger' || titleHasDangerKeyword(ev.title);
+}
+
 export function normalizeEventRisk(v: unknown): WorldEventRisk {
   const s = String(v ?? '').trim().toLowerCase();
   if (/高|high|大/.test(s)) return '高险';
@@ -121,7 +134,7 @@ export function applyEventUpdates(
       title,
       summary: String(item.summary ?? item.description ?? '').trim().slice(0, 200) || '详情还不清楚，去现场看看才知道。',
       location: String(item.location ?? '').trim().slice(0, 40) || ctx.location || '未知地点',
-      category: normalizeEventCategory(item.category),
+      category: titleHasDangerKeyword(title) ? 'danger' : normalizeEventCategory(item.category),
       risk: normalizeEventRisk(item.risk),
       status: 'active',
       lifeNumber: ctx.lifeNumber,
@@ -179,7 +192,7 @@ export function buildActiveEventsContext(events: WorldEvent[] | undefined, lifeN
     '\n事件板规则（宁缺毋滥）：活跃事件总数硬上限为 ' + MAX_ACTIVE_WORLD_EVENTS + ' 条，平时保持 1~2 条即可；满 ' + MAX_ACTIVE_WORLD_EVENTS + ' 条时严禁新增，必须先解决旧事件。' +
     '严禁把背景科普、日常买菜、随手问价等鸡毛蒜皮写进事件板（如「百世书之说」「门口血迹」「后坡采草」这类琐事一律不进事件板）；只有真正会改变命运的大麻烦或重磅机缘才入列，例如被某势力或仇家追杀通缉、身中隐毒隐患、卷入宗门暗算、某高阶秘境即将开启。' +
     '不要每回合都刷事件，仅在剧情真正惹出大麻烦、结下死仇或撞上大机缘时才新增 1 条；开局可为 0~1 条，不必硬凑。' +
-    '只有当玩家在剧情中真正彻底解决某件事时，才在 <game_state> 的 event_updates.resolve 里填入该事件的标题或 ID。新增事件写入 event_updates.add，标题和说明都用通俗大白话。';
+    '只有当玩家在剧情中真正彻底解决某件事时，才在 <game_state> 的 event_updates.resolve 里填入该事件的标题或 ID。新增事件写入 event_updates.add：每条新增事件都必须填写 1 句具体大白话 summary，交代清楚发生了什么、在哪、有什么好处或危险，严禁留空、敷衍或写成「详情还不清楚」这类模板句；标题和说明都用通俗大白话。标题含追杀、悬赏、通缉、追缉、围杀、毒发、仇家等威胁词的事件，category 一律填 danger。';
   if (active.length === 0) {
     return '\n\n【随机事件板 · 当前待处理事件（0/' + MAX_ACTIVE_WORLD_EVENTS + '）】\n（当前没有待处理事件）' + rules;
   }

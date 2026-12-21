@@ -104,5 +104,24 @@ for (const open of ['<game_state>', '[game_state]', '【game_state】', '[GAME_S
   check('跨世归档：旧世 active 标为 dismissed', arch.every(e => e.status !== 'active'));
 }
 
+// 威胁词标题强制归为 danger
+{
+  const { applyEventUpdates, isDangerWorldEvent } = await import('../src/services/worldEvents.ts');
+  const titles = ['青云宗悬赏追杀', '城门口贴出通缉令', '黑风寨追缉令', '血衣楼围杀令', '身中隐毒即将毒发', '仇家找上门', '暗夜刺杀令', '有人雇凶暗杀', '血债索命', '官府追捕令', '山道遭人堵截'];
+  const cats = ['rumor', 'opportunity', 'commission', 'realm', '传闻', '机缘'];
+  const res = applyEventUpdates([], titles.map((t, i) => ({ title: t, category: cats[i % cats.length], summary: '说明' })), { turnId: 'td', lifeNumber: 1, location: '青石镇' });
+  // 上限为 3，分批应用以绕开名额限制
+  const all = [];
+  for (let i = 0; i < titles.length; i++) {
+    const one = applyEventUpdates([], [{ title: titles[i], category: cats[i % cats.length], summary: '说明' }], { turnId: 'td' + i, lifeNumber: 1, location: '青石镇' });
+    all.push(one.added[0]);
+  }
+  check('威胁词标题：无论原分类为何都强制归为 danger', all.every(e => e && e.category === 'danger'), JSON.stringify(all.map(e => [e && e.title, e && e.category])));
+  const plain = applyEventUpdates([], [{ title: '西山荒庙冒青光', category: 'rumor' }], { turnId: 'tp', lifeNumber: 1, location: '青石镇' });
+  check('非威胁标题：分类保持原样', plain.added[0].category === 'rumor');
+  check('历史存档：标题含威胁词的非 danger 旧事件也视为险情', isDangerWorldEvent({ title: '青云宗悬赏追杀', category: 'rumor' }) && isDangerWorldEvent({ title: '某事', category: 'danger' }) && !isDangerWorldEvent({ title: '西山荒庙冒青光', category: 'rumor' }));
+  void res;
+}
+
 console.log('\nSUMMARY: ' + pass + '/' + (pass + fail) + ' passed');
 process.exit(fail ? 1 : 0);

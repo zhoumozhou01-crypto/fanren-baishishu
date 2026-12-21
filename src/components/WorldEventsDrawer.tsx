@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Compass, MapPin, X } from 'lucide-react';
 import type { WorldEvent } from '../types/game';
-import { WORLD_EVENT_CATEGORY_META, WORLD_EVENT_RISK_CLS } from '../services/worldEvents';
+import { WORLD_EVENT_CATEGORY_META, WORLD_EVENT_RISK_CLS, isDangerWorldEvent } from '../services/worldEvents';
 
 interface Props {
   open: boolean;
@@ -96,7 +96,7 @@ export const WorldEventsDrawer: React.FC<Props> = ({
             </div>
           )}
           {shown.map((ev) => {
-            const cat = WORLD_EVENT_CATEGORY_META[ev.category] ?? WORLD_EVENT_CATEGORY_META.rumor;
+            const cat = isDangerWorldEvent(ev) ? WORLD_EVENT_CATEGORY_META.danger : (WORLD_EVENT_CATEGORY_META[ev.category] ?? WORLD_EVENT_CATEGORY_META.rumor);
             return (
               <article
                 key={ev.id}
@@ -133,7 +133,7 @@ export const WorldEventsDrawer: React.FC<Props> = ({
                 <p className="text-xs text-[var(--text-secondary)] leading-relaxed break-words">{ev.summary}</p>
                 {ev.status === 'active' && (() => {
                   const elapsed = typeof ev.turnsElapsed === 'number' ? ev.turnsElapsed : 0;
-                  const urgent = ev.category === 'danger' || elapsed >= 2;
+                  const urgent = isDangerWorldEvent(ev) || elapsed >= 2;
                   return (
                     <div
                       data-testid="event-aging-badge"
@@ -149,16 +149,16 @@ export const WorldEventsDrawer: React.FC<Props> = ({
                   );
                 })()}
                 {ev.status === 'active' && ev.lifeNumber === currentLifeNumber && (
-                  <div className={'flex gap-2 pt-1 font-sans-ui ' + (ev.category === 'danger' ? 'flex-col items-stretch' : 'items-center')}>
+                  <div className={'flex gap-2 pt-1 font-sans-ui ' + (isDangerWorldEvent(ev) ? 'flex-col items-stretch' : 'items-center')}>
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() => onGoHandle(ev)}
-                      className={(ev.category === 'danger' ? 'w-full' : 'flex-1') + ' py-2 rounded-xl bg-[var(--accent-gold)] text-[#14100b] text-xs font-bold disabled:opacity-40 active:scale-[0.98] transition'}
+                      className={(isDangerWorldEvent(ev) ? 'w-full' : 'flex-1') + ' py-2 rounded-xl bg-[var(--accent-gold)] text-[#14100b] text-xs font-bold disabled:opacity-40 active:scale-[0.98] transition'}
                     >
                       前往处理
                     </button>
-                    {ev.category === 'danger' ? (
+                    {isDangerWorldEvent(ev) ? (
                       <span
                         data-testid="danger-entangled-note"
                         className="text-[10px] leading-snug font-sans-ui text-[var(--accent-seal)] text-center"
