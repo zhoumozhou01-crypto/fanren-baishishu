@@ -484,3 +484,37 @@ export function parseGameResponse(raw: string): ParsedGameResponse {
 function looksLikeGameState(v: Record<string, unknown>): boolean {
   return KNOWN_KEYS.some((k) => k in v);
 }
+
+/**
+ * 解析静默补抽返回的文本：兼容裸 JSON、json 代码块、<game_state>/[game_state] 标签、
+ * 前后废话、截断，以及 {"game_state": {...}} / [{...}] 这类外层包裹。
+ */
+export function parseRepairResponse(raw: string): ParsedGameResponse {
+  const first = parseGameResponse(raw);
+  if (!first.parseWarning && first.payload) return first;
+  const tolerant = parseJsonTolerant(raw);
+  const candidates: unknown[] = [];
+  if (tolerant.value) {
+    const v = tolerant.value as Record<string, unknown>;
+    candidates.push(v);
+    for (const key of ['game_state', 'gameState', 'state', 'data', 'result', 'status']) {
+      if (v[key] && typeof v[key] === 'object') candidates.push(v[key]);
+    }
+  }
+  // 顶层数组 [{...}]
+  const arrStart = raw.indexOf('[');
+  const objStart = raw.indexOf('{');
+  if (arrStart !== -1 && (objStart === -1 || arrStart < objStart)) {
+    const inner = raw.slice(arrStart + 1);
+    const r = parseJsonTolerant(inner);
+    if (r.value) candidates.push(r.value);
+  }
+  for (const c of candidates) {
+    if (!c || typeof c !== 'object' || Array.isArray(c)) continue;
+    const obj = normalizeAliases(c as Record<string, unknown>);
+    if (looksLikeGameState(obj as Record<string, unknown>)) {
+      return { narrative: '', payload: obj, parseWarning: false };
+    }
+  }
+  return first;
+}

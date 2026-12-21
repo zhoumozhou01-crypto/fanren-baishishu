@@ -17,7 +17,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import { appendFormatReminder, buildChatMessages, buildSystemPrompt } from '../data/systemPrompt';
-import { requestStateRepair, streamCompletion } from '../services/llmClient';
+import { requestStateRepairDetailed, streamCompletion } from '../services/llmClient';
 import { streamMockCompletion } from '../services/mockEngine';
 import {
   applyGameStatePayload,
@@ -26,7 +26,7 @@ import {
   executeReincarnation,
   type ReincarnationPurchasePlan,
 } from '../services/stateEngine';
-import { parseGameResponse, stripGameStateForDisplay } from '../services/streamParser';
+import { parseGameResponse, parseRepairResponse, stripGameStateForDisplay } from '../services/streamParser';
 import type { ApiConfig, CharacterState, SaveSlot, StoryMessage } from '../types/game';
 import {
   getMemoriesBySaveId,
@@ -52,6 +52,12 @@ interface Props {
   onUpdateSave: (next: SaveSlot) => void;
   onBackHome: () => void;
   onOpenSettings: () => void;
+}
+
+const EMPTY_NARRATIVE_MARKERS = ['（天机晦暗，未得回应。）', '（天机晦暗，书页无字。）'];
+function isEmptyNarrative(content: string): boolean {
+  const t = (content || '').trim();
+  return t === '' || EMPTY_NARRATIVE_MARKERS.includes(t);
 }
 
 const HIGHLIGHT_LABELS: Record<string, string> = {
@@ -235,6 +241,7 @@ export const GamePlay: React.FC<Props> = ({
       let parsed = parseGameResponse(fullRaw);
 
       // 状态标签漏写/严重残缺：真实大模型模式下发起一次轻量静默补抽
+      let repairDiag: string | undefined;
       if (parsed.parseWarning && !parsed.payload && apiConfig.apiKey.trim()) {
         const st = snapshotBefore;
         const summary = [
@@ -254,25 +261,34 @@ export const GamePlay: React.FC<Props> = ({
         const narrativeForRepair = stripGameStateForDisplay(parsed.narrative || fullRaw).trim() || fullRaw.trim();
         setStreamDisplay(narrativeForRepair);
         setStateSyncing(true);
+        let repairRaw = '';
+        let retryNote = '';
         try {
-          const repairRaw = await requestStateRepair(
+          const repairRes = await requestStateRepairDetailed(
             apiConfig,
             summary,
             actionText,
             narrativeForRepair,
             controller.signal
           );
-          const repaired = parseGameResponse(repairRaw);
+          repairRaw = repairRes.text;
+          if (repairRes.retriedWithoutJsonMode) retryNote = '（接口首次返回 HTTP 400，已去掉 response_format 重试）';
+          const repaired = parseRepairResponse(repairRaw);
           if (!repaired.parseWarning && repaired.payload) {
             const rp = repaired.payload as Record<string, unknown>;
             if (rp.triggerReincarnation === undefined && (rp.trigger_reincarnation === true || rp.trigger_reincarnation === 'true')) {
               rp.triggerReincarnation = true;
             }
             parsed = { narrative: parsed.narrative, payload: repaired.payload, parseWarning: false };
+          } else {
+            repairDiag =
+              '失败原因：补抽已返回内容，但无法解析出合法的状态 JSON' + retryNote + '\n' +
+              '补抽返回片段：' + (repairRaw.trim() ? repairRaw.trim().slice(0, 600) : '（空）');
           }
         } catch (repairErr) {
           if ((repairErr as Error)?.name === 'AbortError') throw repairErr;
           // 补抽失败：沿用原解析异常结果，降级显示红框
+          repairDiag = '失败原因：' + (repairErr instanceof Error ? repairErr.message : String(repairErr));
         } finally {
           setStateSyncing(false);
         }
@@ -297,6 +313,7 @@ export const GamePlay: React.FC<Props> = ({
             : [],
         parseWarning: parsed.parseWarning,
         rawTail: parsed.parseWarning ? parsed.rawTail : undefined,
+        repairDiag: parsed.parseWarning && repairDiag ? repairDiag : undefined,
         rawAction: actionText,
         memoryRecall: retrieval.snapshot,
       };
@@ -714,11 +731,35 @@ export const GamePlay: React.FC<Props> = ({
                         data-testid="raw-tail-panel"
                         className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-2.5 py-2 text-[11px] leading-relaxed text-[var(--text-secondary)] font-mono"
                       >
-                        {msg.rawTail && msg.rawTail.trim()
-                          ? msg.rawTail
-                          : '（此回合为旧存档记录，未保存原始末尾文本。可点击「重新生成」后再次排查。）'}
+                        {'【主回复末尾】\n' +
+                          (msg.rawTail && msg.rawTail.trim()
+                            ? msg.rawTail
+                            : '（此回合为旧存档记录，未保存原始末尾文本。可点击「重新生成」后再次排查。）') +
+                          (msg.repairDiag ? '\n\n【静默补抽诊断】\n' + msg.repairDiag : '')}
                       </pre>
                     )}
+                  </div>
+                )}
+
+                {/* Empty narrative fallback */}
+                {isLatest && !streaming && !msg.parseWarning && isEmptyNarrative(msg.content) && (
+                  <div
+                    data-testid="empty-narrative-hint"
+                    className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-xs font-sans-ui text-[var(--text-primary)]"
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-[var(--accent-gold)]" />
+                      <span>本回合模型未返回有效剧情，可点击立即重生成。</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleRegenerate}
+                      disabled={streaming}
+                      className="shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--accent-gold)] text-[#14100b] text-xs font-bold shadow-sm active:scale-95 transition"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      重新生成
+                    </button>
                   </div>
                 )}
 

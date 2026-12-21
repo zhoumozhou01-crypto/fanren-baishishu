@@ -467,7 +467,8 @@ export function buildStateRepairUserPrompt(summary: string, actionText: string, 
 export function buildStateRepairRequest(
   config: ApiConfig,
   systemPrompt: string,
-  userPrompt: string
+  userPrompt: string,
+  jsonMode = true
 ): { endpoint: string; headers: Record<string, string>; body: Record<string, unknown> } {
   if (config.protocol === 'gemini') {
     const base = trimSlash(config.baseUrl || 'https://generativelanguage.googleapis.com/v1beta');
@@ -494,6 +495,7 @@ export function buildStateRepairRequest(
       temperature: STATE_REPAIR_TEMPERATURE,
       max_tokens: STATE_REPAIR_MAX_TOKENS,
       stream: false,
+      ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
@@ -502,7 +504,13 @@ export function buildStateRepairRequest(
   };
 }
 
-/** 非流式单次轻量请求：用于状态标签漏写时的静默补抽。 */
+export interface StateRepairResult {
+  text: string;
+  /** 是否因 HTTP 400 去掉 response_format 后重试成功 */
+  retriedWithoutJsonMode: boolean;
+}
+
+/** 非流式单次轻量请求：用于状态标签漏写时的静默补抽（OpenAI 兼容默认启用 JSON Mode）。 */
 export async function requestStateRepair(
   config: ApiConfig,
   summary: string,
@@ -510,23 +518,51 @@ export async function requestStateRepair(
   narrative: string,
   signal?: AbortSignal
 ): Promise<string> {
+  return (await requestStateRepairDetailed(config, summary, actionText, narrative, signal)).text;
+}
+
+export async function requestStateRepairDetailed(
+  config: ApiConfig,
+  summary: string,
+  actionText: string,
+  narrative: string,
+  signal?: AbortSignal
+): Promise<StateRepairResult> {
   if (!config.apiKey.trim()) throw new Error('尚未填写 API Key');
-  const req = buildStateRepairRequest(
-    config,
-    STATE_REPAIR_SYSTEM_PROMPT,
-    buildStateRepairUserPrompt(summary, actionText, narrative)
-  );
-  const resp = await fetch(req.endpoint, {
-    method: 'POST',
-    headers: req.headers,
-    body: JSON.stringify(req.body),
-    signal,
-  });
-  if (!resp.ok) {
-    const errText = await resp.text().catch(() => '');
-    throw new Error('补抽请求失败：' + formatHttpError(resp.status, errText, resp.statusText));
+  const sys = STATE_REPAIR_SYSTEM_PROMPT;
+  const user = buildStateRepairUserPrompt(summary, actionText, narrative);
+  const isGemini = config.protocol === 'gemini';
+  let jsonMode = !isGemini;
+  let retriedWithoutJsonMode = false;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const req = buildStateRepairRequest(config, sys, user, jsonMode);
+    const resp = await fetch(req.endpoint, {
+      method: 'POST',
+      headers: req.headers,
+      body: JSON.stringify(req.body),
+      signal,
+    });
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      // 少数中转站不支持 response_format：HTTP 400 时去掉该字段静默重试一次
+      if (resp.status === 400 && jsonMode && attempt === 0) {
+        jsonMode = false;
+        retriedWithoutJsonMode = true;
+        continue;
+      }
+      throw new Error(
+        '补抽请求失败：' + formatHttpError(resp.status, errText, resp.statusText) +
+          (retriedWithoutJsonMode ? '（已去掉 response_format 重试仍失败）' : '')
+      );
+    }
+    const text = await resp.text();
+    return { text: extractRepairContent(text, isGemini), retriedWithoutJsonMode };
   }
-  const text = await resp.text();
+  throw new Error('补抽请求失败');
+}
+
+function extractRepairContent(text: string, isGemini: boolean): string {
   let json: any = null;
   try {
     json = JSON.parse(text);
@@ -550,12 +586,22 @@ export async function requestStateRepair(
     }
     return parts.join('');
   }
-  if (config.protocol === 'gemini') {
+  if (json && typeof json === 'object' && json.error && !json.choices && !json.candidates) {
+    const msg = typeof json.error === 'string' ? json.error : json.error?.message || JSON.stringify(json.error);
+    throw new Error('补抽接口返回错误：' + String(msg).slice(0, 300));
+  }
+  if (isGemini) {
     const ps = json?.candidates?.[0]?.content?.parts;
-    return Array.isArray(ps) ? ps.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join('') : '';
+    const out = Array.isArray(ps) ? ps.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join('') : '';
+    if (!out && json?.candidates?.[0]?.finishReason) {
+      throw new Error('Gemini 补抽未返回内容（finishReason: ' + json.candidates[0].finishReason + '）');
+    }
+    return out;
   }
   const c = json?.choices?.[0]?.message?.content ?? json?.choices?.[0]?.text ?? '';
   if (typeof c === 'string') return c;
   if (Array.isArray(c)) return c.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join('');
+  // 少数网关直接把 JSON 对象作为 content 返回
+  if (c && typeof c === 'object') return JSON.stringify(c);
   return '';
 }

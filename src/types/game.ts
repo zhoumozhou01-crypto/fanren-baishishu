@@ -59,6 +59,23 @@ export interface MemoryItem {
   sourceTurnId?: string;
   /** 将该既有记忆由 active 改为 resolved 的回合（AI 消息 ID） */
   resolvedByTurnId?: string;
+  /** 后续回合就地修改本条记忆前的轻量快照（绑定修改回合 ID，用于撤回/重新生成还原） */
+  previousSnapshots?: MemorySnapshot[];
+}
+
+export interface MemorySnapshot {
+  turnId: string;
+  title: string;
+  content: string;
+  category: MemoryCategory;
+  tags: string[];
+  status: MemoryStatus;
+  importance: 1 | 2 | 3 | 4 | 5;
+  pinned: boolean;
+  embedding: number[] | null;
+  embeddingModel: string | null;
+  updatedAt: number;
+  resolvedByTurnId?: string;
 }
 
 export interface MemoryUpdateInput {
@@ -226,6 +243,8 @@ export interface StoryMessage {
   parseWarning?: boolean;
   /** 仅解析异常时保存的模型原始末尾片段（截断至约 1500 字） */
   rawTail?: string;
+  /** 仅解析异常且静默补抽失败时保存的补抽诊断摘要 */
+  repairDiag?: string;
   rawAction?: string;
   memoryRecall?: MemoryRecallSnapshot;
 }

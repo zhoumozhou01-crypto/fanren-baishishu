@@ -1,3 +1,4 @@
+import type { MemorySnapshot } from '../types/game';
 import type {
   MemoryCategory,
   MemoryItem,
@@ -112,6 +113,13 @@ export function sanitizeMemoryItem(raw: Partial<MemoryItem>, saveIdOverride?: st
     updatedAt: typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : now,
     ...(typeof raw.sourceTurnId === 'string' && raw.sourceTurnId ? { sourceTurnId: raw.sourceTurnId } : {}),
     ...(typeof raw.resolvedByTurnId === 'string' && raw.resolvedByTurnId ? { resolvedByTurnId: raw.resolvedByTurnId } : {}),
+    ...(Array.isArray(raw.previousSnapshots)
+      ? {
+          previousSnapshots: (raw.previousSnapshots as MemorySnapshot[])
+            .filter((sn) => sn && typeof sn === 'object' && typeof sn.turnId === 'string')
+            .slice(-MAX_MEMORY_SNAPSHOTS),
+        }
+      : {}),
   };
 }
 
@@ -283,6 +291,37 @@ export async function upsertMemoryUpdates(
       };
       if (becameResolved && turnId) updated.resolvedByTurnId = turnId;
       else if (nextStatus === 'active') delete updated.resolvedByTurnId;
+      if (turnId) {
+        const changed =
+          updated.title !== matched.title ||
+          updated.content !== matched.content ||
+          updated.category !== matched.category ||
+          updated.status !== matched.status ||
+          updated.importance !== matched.importance ||
+          updated.pinned !== matched.pinned ||
+          updated.tags.join('\u0000') !== matched.tags.join('\u0000');
+        if (changed) {
+          const prevSnaps = Array.isArray(matched.previousSnapshots) ? matched.previousSnapshots : [];
+          // 同一回合多次修改同一条记忆时只保留该回合最早的修改前快照
+          if (!prevSnaps.some((sn) => sn.turnId === turnId)) {
+            const snap: MemorySnapshot = {
+              turnId,
+              title: matched.title,
+              content: matched.content,
+              category: matched.category,
+              tags: [...matched.tags],
+              status: matched.status,
+              importance: matched.importance,
+              pinned: matched.pinned,
+              embedding: matched.embedding,
+              embeddingModel: matched.embeddingModel,
+              updatedAt: matched.updatedAt,
+              ...(matched.resolvedByTurnId ? { resolvedByTurnId: matched.resolvedByTurnId } : {}),
+            };
+            updated.previousSnapshots = [...prevSnaps, snap].slice(-MAX_MEMORY_SNAPSHOTS);
+          }
+        }
+      }
       byId.set(updated.id, updated);
       byTitle.set(updated.title.trim().toLowerCase(), updated);
       toPersist.push(updated);
@@ -316,6 +355,8 @@ export async function upsertMemoryUpdates(
   return toPersist;
 }
 
+const MAX_MEMORY_SNAPSHOTS = 5;
+
 /** 回滚某回合自动写入的记忆：删除该回合新建的记忆，并把被该回合标记为已了结的既有记忆恢复为 active。 */
 export async function rollbackMemoriesByTurnId(
   saveId: string,
@@ -329,6 +370,33 @@ export async function rollbackMemoriesByTurnId(
     if (m.sourceTurnId === turnId) {
       await deleteMemory(m.id);
       deleted++;
+      continue;
+    }
+    const snaps = Array.isArray(m.previousSnapshots) ? m.previousSnapshots : [];
+    const idx = snaps.findIndex((sn) => sn.turnId === turnId);
+    if (idx !== -1) {
+      // 还原到该回合修改前的快照；丢弃该快照及其之后的快照
+      const sn = snaps[idx];
+      const next: MemoryItem = {
+        ...m,
+        title: sn.title,
+        content: sn.content,
+        category: sn.category,
+        tags: [...sn.tags],
+        status: sn.status,
+        importance: sn.importance,
+        pinned: sn.pinned,
+        embedding: sn.embedding ?? null,
+        embeddingModel: sn.embeddingModel ?? null,
+        updatedAt: Date.now(),
+      };
+      if (sn.resolvedByTurnId) next.resolvedByTurnId = sn.resolvedByTurnId;
+      else delete next.resolvedByTurnId;
+      const kept = snaps.slice(0, idx);
+      if (kept.length > 0) next.previousSnapshots = kept;
+      else delete next.previousSnapshots;
+      await putMemory(next);
+      restored++;
       continue;
     }
     if (m.resolvedByTurnId === turnId) {
