@@ -17,7 +17,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import { appendFormatReminder, buildChatMessages, buildSystemPrompt } from '../data/systemPrompt';
-import { streamCompletion } from '../services/llmClient';
+import { requestStateRepair, streamCompletion } from '../services/llmClient';
 import { streamMockCompletion } from '../services/mockEngine';
 import {
   applyGameStatePayload,
@@ -83,6 +83,18 @@ export const GamePlay: React.FC<Props> = ({
   const [settlementModalOpen, setSettlementModalOpen] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
+  /** 静默补抽进行中：正文已生成但状态标签缺失，正在轻量补抽 */
+  const [stateSyncing, setStateSyncing] = useState(false);
+  const saveIdRef = useRef(save.id);
+  saveIdRef.current = save.id;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+    };
+  }, []);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const openingTriggeredForLife = useRef<string>('');
 
@@ -94,7 +106,7 @@ export const GamePlay: React.FC<Props> = ({
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [save.messages.length, streamDisplay]);
+  }, [save.messages.length, streamDisplay, stateSyncing]);
 
   // Auto-generate opening narrative when a new life starts with empty messages
   useEffect(() => {
@@ -220,7 +232,54 @@ export const GamePlay: React.FC<Props> = ({
         );
       }
 
-      const parsed = parseGameResponse(fullRaw);
+      let parsed = parseGameResponse(fullRaw);
+
+      // 状态标签漏写/严重残缺：真实大模型模式下发起一次轻量静默补抽
+      if (parsed.parseWarning && !parsed.payload && apiConfig.apiKey.trim()) {
+        const st = snapshotBefore;
+        const summary = [
+          '姓名：' + st.identity.name + '（' + st.identity.gender + '）',
+          '第 ' + st.lifeNumber + ' 世',
+          '境界：' + st.realm,
+          '年龄：' + st.age + ' / 寿元 ' + st.maxAge,
+          '气血：' + st.hp + ' / ' + st.maxHp,
+          '地域：' + st.identity.region,
+          '势力：' + st.identity.faction,
+          '身份：' + st.identity.origin,
+          '财物：' + st.wealth,
+          '丹毒：' + st.pillToxicity,
+          '功法与随身物：' + (st.skills.map((k) => k.name + '（' + k.category + '）').join('、') || '无'),
+          '因果：' + (st.karma.map((k) => k.title ?? '').filter(Boolean).join('、') || '无'),
+        ].join('\n');
+        const narrativeForRepair = stripGameStateForDisplay(parsed.narrative || fullRaw).trim() || fullRaw.trim();
+        setStreamDisplay(narrativeForRepair);
+        setStateSyncing(true);
+        try {
+          const repairRaw = await requestStateRepair(
+            apiConfig,
+            summary,
+            actionText,
+            narrativeForRepair,
+            controller.signal
+          );
+          const repaired = parseGameResponse(repairRaw);
+          if (!repaired.parseWarning && repaired.payload) {
+            const rp = repaired.payload as Record<string, unknown>;
+            if (rp.triggerReincarnation === undefined && (rp.trigger_reincarnation === true || rp.trigger_reincarnation === 'true')) {
+              rp.triggerReincarnation = true;
+            }
+            parsed = { narrative: parsed.narrative, payload: repaired.payload, parseWarning: false };
+          }
+        } catch (repairErr) {
+          if ((repairErr as Error)?.name === 'AbortError') throw repairErr;
+          // 补抽失败：沿用原解析异常结果，降级显示红框
+        } finally {
+          setStateSyncing(false);
+        }
+        // 补抽期间切档或离开页面：不写入存档
+        if (!mountedRef.current || saveIdRef.current !== workingSave.id) return;
+      }
+
       const applied = applyGameStatePayload(snapshotBefore, parsed.payload);
 
       const aiMessageId = 'msg-a-' + Date.now();
@@ -785,6 +844,17 @@ export const GamePlay: React.FC<Props> = ({
                 </div>
               )}
             </article>
+          )}
+
+          {/* Silent state repair hint */}
+          {stateSyncing && (
+            <div
+              data-testid="state-sync-hint"
+              className="flex items-center gap-2 px-3 py-2 rounded-xl border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-xs font-sans-ui text-[var(--accent-gold)] animate-pulse"
+            >
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              <span>正在同步本回合状态…</span>
+            </div>
           )}
 
           {/* Error Banner */}

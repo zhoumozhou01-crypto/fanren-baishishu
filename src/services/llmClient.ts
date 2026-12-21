@@ -428,3 +428,134 @@ export async function generateBackgroundsWithAI(config: ApiConfig): Promise<Back
     return null;
   }
 }
+
+export const STATE_REPAIR_MAX_TOKENS = 800;
+export const STATE_REPAIR_TEMPERATURE = 0.1;
+
+/** 极简 <game_state> Schema 说明（不含世界书），用于漏写状态标签时的静默补抽。 */
+export const STATE_REPAIR_SYSTEM_PROMPT = `你是文字游戏《凡人百世书》的状态结算器。请根据【角色当前属性】【本回合玩家输入】【本回合剧情正文】，推断本回合结束后的状态变化，只输出一个合法 JSON 对象，不要解释，不要 Markdown 代码块，不要任何标签。
+
+JSON 字段（均可选，只输出有变化或需要给出的字段）：
+- ageDelta: 本回合年龄增长（整数，通常 0 或 1）；age: 结算后的当前年龄
+- maxAge: 当前寿元上限；maxAgeDelta: 寿元上限变化
+- hp: 结算后气血（0~maxHp）；hpDelta: 气血变化；maxHp: 气血上限
+- realm: 当前境界（如有突破才改变）
+- region: 当前所在地域；faction: 当前所属势力；identity: 当前身份称谓
+- wealth: 当前财物描述
+- pillToxicity: 丹毒值；pillToxicityDelta: 丹毒变化
+- addSkills: 本回合获得的功法/物品数组，元素为 {"name":"名称","category":"功法"|"秘术"|"百艺"|"随身物"}；removeSkills: 失去的功法/物品名称数组
+- addKarma: 新增因果数组；resolveKarma: 已了结因果名称数组
+- memory_updates: 本回合值得铭刻的记忆数组，元素为 {"title":"简短标题","content":"一句话内容","category":"人物"|"地点"|"因果"|"功法"|"大事"|"执念","status":"active"|"resolved"}
+- highlightEvent: 重大事件 {"type":"breakthrough"|"treasure"|"echo"|"crisis","title":"标题"} 或 null
+- choices: 3~4 个供玩家下一步选择的简短行动选项字符串数组
+- is_dead: 角色是否在本回合死亡/坐化（布尔）；trigger_reincarnation: 是否触发轮回结算（布尔）
+- settlement: 死亡时的结算 {"summary":"生平简述","causeOfDeath":"死因"}
+- ascended: 是否飞升成仙（布尔）
+
+所有数值必须与剧情正文一致，正文未提及的变化不要凭空添加。`;
+
+export function buildStateRepairUserPrompt(summary: string, actionText: string, narrative: string): string {
+  return (
+    '【角色当前属性】\n' + summary.trim() +
+    '\n\n【本回合玩家输入】\n' + (actionText.trim() || '（开局）') +
+    '\n\n【本回合剧情正文】\n' + narrative.trim() +
+    '\n\n请只输出本回合结算后的 JSON 对象。'
+  );
+}
+
+/** 构造补抽请求（便于测试校验参数）。 */
+export function buildStateRepairRequest(
+  config: ApiConfig,
+  systemPrompt: string,
+  userPrompt: string
+): { endpoint: string; headers: Record<string, string>; body: Record<string, unknown> } {
+  if (config.protocol === 'gemini') {
+    const base = trimSlash(config.baseUrl || 'https://generativelanguage.googleapis.com/v1beta');
+    const modelId = config.model.trim().replace(/^models\//, '');
+    return {
+      endpoint: base + '/models/' + encodeURIComponent(modelId) + ':generateContent?key=' + encodeURIComponent(config.apiKey.trim()),
+      headers: { 'Content-Type': 'application/json' },
+      body: {
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          temperature: STATE_REPAIR_TEMPERATURE,
+          maxOutputTokens: STATE_REPAIR_MAX_TOKENS,
+          responseMimeType: 'application/json',
+        },
+      },
+    };
+  }
+  return {
+    endpoint: trimSlash(config.baseUrl) + '/chat/completions',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + config.apiKey.trim() },
+    body: {
+      model: config.model.trim(),
+      temperature: STATE_REPAIR_TEMPERATURE,
+      max_tokens: STATE_REPAIR_MAX_TOKENS,
+      stream: false,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+    },
+  };
+}
+
+/** 非流式单次轻量请求：用于状态标签漏写时的静默补抽。 */
+export async function requestStateRepair(
+  config: ApiConfig,
+  summary: string,
+  actionText: string,
+  narrative: string,
+  signal?: AbortSignal
+): Promise<string> {
+  if (!config.apiKey.trim()) throw new Error('尚未填写 API Key');
+  const req = buildStateRepairRequest(
+    config,
+    STATE_REPAIR_SYSTEM_PROMPT,
+    buildStateRepairUserPrompt(summary, actionText, narrative)
+  );
+  const resp = await fetch(req.endpoint, {
+    method: 'POST',
+    headers: req.headers,
+    body: JSON.stringify(req.body),
+    signal,
+  });
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    throw new Error('补抽请求失败：' + formatHttpError(resp.status, errText, resp.statusText));
+  }
+  const text = await resp.text();
+  let json: any = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    // 某些兼容网关可能仍返回 SSE，退化为拼接 data 行
+    const parts: string[] = [];
+    for (const line of text.split('\n')) {
+      const l = line.trim();
+      if (!l.startsWith('data:')) continue;
+      const d = l.slice(5).trim();
+      if (!d || d === '[DONE]') continue;
+      try {
+        const j = JSON.parse(d);
+        const c = j?.choices?.[0]?.delta?.content ?? j?.choices?.[0]?.message?.content;
+        if (typeof c === 'string') parts.push(c);
+        const ps = j?.candidates?.[0]?.content?.parts;
+        if (Array.isArray(ps)) for (const p of ps) if (typeof p?.text === 'string') parts.push(p.text);
+      } catch {
+        // ignore
+      }
+    }
+    return parts.join('');
+  }
+  if (config.protocol === 'gemini') {
+    const ps = json?.candidates?.[0]?.content?.parts;
+    return Array.isArray(ps) ? ps.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join('') : '';
+  }
+  const c = json?.choices?.[0]?.message?.content ?? json?.choices?.[0]?.text ?? '';
+  if (typeof c === 'string') return c;
+  if (Array.isArray(c)) return c.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join('');
+  return '';
+}
