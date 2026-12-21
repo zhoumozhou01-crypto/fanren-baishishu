@@ -181,12 +181,12 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, config, onClose, onSav
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-xs p-0 sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 modal-backdrop-blur p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="模型与 API 配置中心"
     >
-      <div className="scroll-card w-full max-w-lg max-h-[92dvh] flex flex-col rounded-t-2xl sm:rounded-2xl overflow-hidden border-[var(--accent-gold-border)]">
+      <div className="scroll-card modal-pop-in w-full max-w-lg max-h-[92dvh] flex flex-col rounded-t-2xl sm:rounded-2xl overflow-hidden border-[var(--accent-gold-border)]">
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)]">
           <div className="flex items-center gap-2">

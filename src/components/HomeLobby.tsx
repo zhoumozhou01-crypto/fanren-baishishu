@@ -10,6 +10,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { AncientCorners, BookSpineBinding, InkMountainBackdrop, VerticalCinnabarSeal } from './AncientDecor';
 import { getMemoriesBySaveId, putMemoriesBulk } from '../services/memoryDb';
 import { exportSaveToJson, parseImportedSaveJson } from '../services/storage';
 import type { ApiConfig, SaveSlot, ThemeMode } from '../types/game';
@@ -134,23 +135,37 @@ export const HomeLobby: React.FC<Props> = ({
 
       {/* Main Content */}
       <main className="flex-1 w-full max-w-xl mx-auto px-4 pt-8 pb-10 flex flex-col">
-        {/* Hero Title */}
-        <section className="text-center mb-8">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[11px] text-[var(--accent-gold)] font-sans-ui mb-4">
-            <span>东方暗黑仙侠 · AI 高自由度沙盒文游</span>
+        {/* Hero Title · Ancient Book Scroll Cover */}
+        <section
+          data-testid="home-cover-card"
+          className="scroll-card ancient-card rounded-2xl px-5 pt-7 pb-8 text-center mb-7 overflow-hidden"
+        >
+          <InkMountainBackdrop />
+          <AncientCorners />
+          <div className="relative z-10">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[11px] text-[var(--accent-gold)] font-sans-ui mb-4">
+              <span>东方暗黑仙侠 · AI 高自由度沙盒文游</span>
+            </div>
+
+            <div className="flex items-center justify-center gap-2.5 mb-3">
+              <h1 className="text-4xl sm:text-5xl font-bold tracking-[0.2em] text-[var(--text-primary)] pl-[0.15em]">
+                凡人百世书
+              </h1>
+              <VerticalCinnabarSeal text="百世" className="shrink-0 mt-1" />
+            </div>
+
+            <div className="flex items-center justify-center gap-2.5 mb-3.5">
+              <span className="h-[1px] w-7 bg-[var(--accent-gold-border)]" />
+              <p className="text-sm text-[var(--text-secondary)] tracking-[0.2em]">
+                以凡躯撼天命 · 以岁月熬长生
+              </p>
+              <span className="h-[1px] w-7 bg-[var(--accent-gold-border)]" />
+            </div>
+
+            <p className="text-xs leading-relaxed text-[var(--text-secondary)] max-w-md mx-auto font-sans-ui opacity-90">
+              仙凡隔绝，世道森严。你偶得无字黑书，可历百世轮回——身死肉身消，然资质底蕴、功法记忆与跨世因果长存。自由输入任意行动，走出独属你的苍凉仙途。
+            </p>
           </div>
-
-          <h1 className="text-4xl sm:text-5xl font-bold tracking-[0.22em] text-[var(--text-primary)] mb-3">
-            凡人百世书
-          </h1>
-
-          <p className="text-sm text-[var(--text-secondary)] tracking-widest mb-3">
-            以凡躯撼天命 · 以岁月熬长生
-          </p>
-
-          <p className="text-xs leading-relaxed text-[var(--text-muted)] max-w-md mx-auto font-sans-ui">
-            仙凡隔绝，世道森严。你偶得无字黑书，可历百世轮回——身死肉身消，然资质底蕴、功法记忆与跨世因果长存。自由输入任意行动，走出独属你的苍凉仙途。
-          </p>
         </section>
 
         {/* Primary Action Buttons */}
@@ -220,9 +235,11 @@ export const HomeLobby: React.FC<Props> = ({
                 return (
                   <div
                     key={slot.id}
-                    className="scroll-card rounded-2xl p-4 transition hover:border-[var(--accent-gold-border)]"
+                    data-testid="save-scroll-card"
+                    className="scroll-card ancient-card rounded-2xl pl-8 pr-4 py-4 overflow-hidden transition hover:border-[var(--accent-gold-border)]"
                   >
-                    <div className="flex items-start justify-between gap-2 mb-2">
+                    <BookSpineBinding />
+                    <div className="flex items-start justify-between gap-2 mb-2.5">
                       <div className="min-w-0 flex-1">
                         {isRenaming ? (
                           <div className="flex items-center gap-1.5 font-sans-ui">
@@ -270,20 +287,22 @@ export const HomeLobby: React.FC<Props> = ({
                       </span>
                     </div>
 
-                    <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs font-sans-ui text-[var(--text-secondary)] mb-3">
-                      <span>姓名：{s.identity.name}</span>
-                      <span className="text-[var(--accent-gold)]">{s.realm}</span>
-                      <span>
-                        寿元：{s.age}/{s.maxAge}岁
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs font-sans-ui text-[var(--text-secondary)] mb-3.5">
+                      <span>{s.identity.name}</span>
+                      <span className="px-2 py-0.5 rounded-md bg-[var(--accent-gold-soft)] border border-[var(--accent-gold-border)] text-[var(--accent-gold)] font-medium text-[11px]">
+                        {s.realm}
                       </span>
-                      <span>底蕴点数：{s.heritage.points}</span>
+                      <span>
+                        寿元 {s.age}/{s.maxAge}岁
+                      </span>
+                      <span>底蕴 {s.heritage.points}点</span>
                     </div>
 
                     <div className="flex items-center justify-between gap-2 font-sans-ui">
                       <button
                         type="button"
                         onClick={() => onContinueSave(slot.id)}
-                        className="flex-1 py-2 px-3 rounded-xl bg-[var(--accent-gold-soft)] border border-[var(--accent-gold-border)] text-[var(--accent-gold)] font-semibold text-xs hover:bg-[var(--accent-gold)] hover:text-[#14100b] transition"
+                        className="flex-1 min-h-[38px] py-2 px-3 rounded-xl bg-[var(--accent-gold-soft)] border border-[var(--accent-gold-border)] text-[var(--accent-gold)] font-semibold text-xs hover:bg-[var(--accent-gold)] hover:text-[#14100b] active:scale-[0.98] transition"
                       >
                         {slot.pendingSettlement ? '进入轮回结算阁' : '继续游玩'}
                       </button>
@@ -293,7 +312,7 @@ export const HomeLobby: React.FC<Props> = ({
                           setRenamingId(slot.id);
                           setRenameText(slot.title);
                         }}
-                        className="p-2 rounded-xl border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 transition"
                         title="重命名存档"
                         aria-label="重命名存档"
                       >
@@ -302,7 +321,7 @@ export const HomeLobby: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={async () => { const mems = await getMemoriesBySaveId(slot.id); exportSaveToJson(slot, mems); }}
-                        className="p-2 rounded-xl border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-gold)]"
+                        className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 text-[var(--text-secondary)] hover:text-[var(--accent-gold)] active:scale-95 transition"
                         title="导出 JSON 存档"
                         aria-label="导出存档"
                       >
@@ -311,7 +330,7 @@ export const HomeLobby: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={() => setDeleteTargetId(slot.id)}
-                        className="p-2 rounded-xl border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-seal)]"
+                        className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 text-[var(--text-secondary)] hover:text-[var(--accent-seal)] active:scale-95 transition"
                         title="删除存档"
                         aria-label="删除存档"
                       >
@@ -328,14 +347,14 @@ export const HomeLobby: React.FC<Props> = ({
 
       {deleteTarget && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-5"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 modal-backdrop-blur p-5"
           role="dialog"
           aria-modal="true"
           aria-label="删除存档确认"
           onClick={() => setDeleteTargetId(null)}
         >
           <div
-            className="scroll-card gold-frame w-full max-w-sm rounded-2xl p-5 text-center"
+            className="scroll-card ancient-card gold-frame modal-pop-in w-full max-w-sm rounded-2xl p-5 text-center"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mx-auto mb-3 seal-stamp w-11 h-11 rounded-md flex items-center justify-center text-lg font-bold">

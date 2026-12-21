@@ -113,6 +113,8 @@ export function App() {
         <GamePlay
           save={activeSave}
           apiConfig={apiConfig}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
           onUpdateSave={handleUpdateSave}
           onBackHome={() => setView('lobby')}
           onOpenSettings={() => setSettingsOpen(true)}

@@ -12,7 +12,7 @@
   --accent-gold: #cfa85f;
   --accent-gold-soft: rgba(207, 168, 95, 0.16);
   --accent-gold-border: rgba(207, 168, 95, 0.34);
-  --accent-seal: #b6362d;
+  --accent-seal: #c84238;
   --accent-seal-soft: rgba(182, 54, 45, 0.18);
   --accent-jade: #5a9b7c;
   --accent-jade-soft: rgba(90, 155, 124, 0.16);
@@ -25,6 +25,25 @@
   --story-tag-border: rgba(207, 168, 95, 0.22);
   --story-artifact: #7ec8b8;
   --story-metric: #d2a86a;
+
+  /* Ancient polish tokens */
+  --corner-ornament: rgba(207, 168, 95, 0.42);
+  --ancient-border-outer: rgba(207, 168, 95, 0.22);
+  --ancient-border-inner: rgba(236, 226, 208, 0.07);
+  --mountain-far: rgba(207, 168, 95, 0.055);
+  --mountain-near: rgba(207, 168, 95, 0.09);
+  --cloud-stroke: rgba(207, 168, 95, 0.18);
+  --spine-tint: rgba(207, 168, 95, 0.045);
+  --bar-track: rgba(236, 226, 208, 0.08);
+  --bar-lifespan-from: #8d6e35;
+  --bar-lifespan-to: #e2be76;
+  --bar-hp-from: #3e7a60;
+  --bar-hp-to: #76c09d;
+  --bar-hp-crit-from: #92231c;
+  --bar-hp-crit-to: #e04f44;
+  --seal-ink: #cf3d33;
+  --seal-ink-bg: rgba(182, 54, 45, 0.14);
+  --texture-opacity: 0.042;
 }
 
 [data-theme="paper"] {
@@ -51,6 +70,25 @@
   --story-tag-border: rgba(158, 42, 43, 0.2);
   --story-artifact: #1d6b57;
   --story-metric: #8a5a1e;
+
+  /* Ancient polish tokens */
+  --corner-ornament: rgba(138, 102, 52, 0.42);
+  --ancient-border-outer: rgba(138, 102, 52, 0.26);
+  --ancient-border-inner: rgba(62, 46, 26, 0.08);
+  --mountain-far: rgba(112, 86, 52, 0.065);
+  --mountain-near: rgba(112, 86, 52, 0.105);
+  --cloud-stroke: rgba(138, 102, 52, 0.22);
+  --spine-tint: rgba(138, 102, 52, 0.06);
+  --bar-track: rgba(62, 46, 26, 0.1);
+  --bar-lifespan-from: #8a621f;
+  --bar-lifespan-to: #c89a45;
+  --bar-hp-from: #286349;
+  --bar-hp-to: #4d9b77;
+  --bar-hp-crit-from: #8b1e17;
+  --bar-hp-crit-to: #d03f35;
+  --seal-ink: #a6251d;
+  --seal-ink-bg: rgba(166, 37, 29, 0.09);
+  --texture-opacity: 0.048;
 }
 
 * {
@@ -73,6 +111,25 @@ body,
   -webkit-font-smoothing: antialiased;
 }
 
+/* Global subtle paper / dark-silk micro-texture overlay (fixed GPU layer, zero repaint on scroll) */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  pointer-events: none;
+  opacity: var(--texture-opacity);
+  transform: translateZ(0);
+  background-repeat: repeat;
+  background-size: 220px 220px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+[data-theme="paper"] body::after {
+  mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65 0.92' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0.78 0 0 0 0.12  0 0.68 0 0 0.08  0 0 0.52 0 0.03  0 0 0 1 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23p)'/%3E%3C/svg%3E");
+}
+
 .font-sans-ui {
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
 }
@@ -90,17 +147,249 @@ body,
   box-shadow: var(--shadow-card);
 }
 
+/* Fine double-layer ancient border for key scroll/narrative/settlement cards */
+.ancient-card {
+  position: relative;
+  border: 1px solid var(--ancient-border-outer);
+  box-shadow:
+    inset 0 0 0 1px var(--ancient-border-inner),
+    inset 0 0 0 4px transparent,
+    var(--shadow-card);
+}
+
 .gold-frame {
   border: 1px solid var(--accent-gold-border);
-  background: linear-gradient(180deg, var(--accent-gold-soft), var(--bg-surface));
+  background-color: var(--bg-surface);
+  background-image: linear-gradient(180deg, var(--accent-gold-soft), transparent 65%);
 }
 
 .seal-stamp {
-  border: 2px solid var(--accent-seal);
+  border: 1.5px solid var(--accent-seal);
   color: var(--accent-seal);
   background-color: var(--accent-seal-soft);
-  box-shadow: inset 0 0 0 1px rgba(182, 54, 45, 0.25);
-  letter-spacing: 0.15em;
+  box-shadow: inset 0 0 0 1px rgba(182, 54, 45, 0.22);
+  letter-spacing: 0.12em;
+}
+
+/* Mini vertical cinnabar seal next to book cover title */
+.cinnabar-seal-mini {
+  border: 1.5px solid var(--seal-ink);
+  color: var(--seal-ink);
+  background-color: var(--seal-ink-bg);
+  box-shadow:
+    inset 0 0 0 1.5px var(--bg-surface),
+    inset 0 0 0 2.5px rgba(182, 54, 45, 0.35);
+}
+
+/* Realistic engraved cinnabar rating stamp in settlement modal */
+.cinnabar-seal-engraved {
+  position: relative;
+  border: 2.5px solid var(--seal-ink);
+  color: var(--seal-ink);
+  background-color: var(--bg-surface);
+  background-image: linear-gradient(180deg, var(--seal-ink-bg), var(--seal-ink-bg));
+  box-shadow:
+    inset 0 0 0 2px var(--bg-surface),
+    inset 0 0 0 3.5px var(--seal-ink),
+    0 2px 10px rgba(168, 43, 35, 0.22);
+  transform: rotate(-6deg);
+}
+
+.cinnabar-seal-engraved::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  pointer-events: none;
+  opacity: 0.32;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Cfilter id='s'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.6' numOctaves='2'/%3E%3CfeComponentTransfer%3E%3CfeFuncA type='discrete' tableValues='0 0 0.45 0.9'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23s)' fill='%23ffffff'/%3E%3C/svg%3E");
+  mix-blend-mode: soft-light;
+}
+
+.seal-stamp-drop {
+  animation: sealStampDrop 0.36s cubic-bezier(0.22, 1.25, 0.36, 1) both;
+}
+
+@keyframes sealStampDrop {
+  0% {
+    opacity: 0;
+    transform: scale(1.68) rotate(-14deg);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(0.95) rotate(-5deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-6deg);
+  }
+}
+
+/* Jade / warm-amber textured progress bars */
+.bar-track {
+  background-color: var(--bar-track);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+
+.bar-lifespan {
+  background: linear-gradient(90deg, var(--bar-lifespan-from), var(--bar-lifespan-to));
+  box-shadow: 0 0 6px rgba(207, 168, 95, 0.28);
+}
+
+.bar-hp {
+  background: linear-gradient(90deg, var(--bar-hp-from), var(--bar-hp-to));
+  box-shadow: 0 0 6px rgba(90, 155, 124, 0.28);
+}
+
+.bar-hp-critical {
+  background: linear-gradient(90deg, var(--bar-hp-crit-from), var(--bar-hp-crit-to));
+  box-shadow: 0 0 8px rgba(200, 66, 56, 0.5);
+}
+
+.low-hp-pulse {
+  animation: lowHpPulse 1.6s ease-in-out infinite;
+}
+
+@keyframes lowHpPulse {
+  0%, 100% {
+    opacity: 1;
+    filter: brightness(1);
+  }
+  50% {
+    opacity: 0.62;
+    filter: brightness(1.18);
+  }
+}
+
+/* Frosted glass backdrop & smooth drawer / modal entrance */
+.modal-backdrop-blur {
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  animation: backdropFadeIn 0.2s ease-out both;
+}
+
+.drawer-slide-in {
+  animation: drawerSlideIn 0.25s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.modal-pop-in {
+  animation: modalPopIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes backdropFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes drawerSlideIn {
+  from {
+    opacity: 0.4;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes modalPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Highlight card entrance */
+.fade-in-up {
+  animation: fadeInUp 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Ink-wash pulsing dots for streaming wait state */
+.ink-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background-color: var(--accent-gold);
+  animation: inkDotPulse 1.3s ease-in-out infinite;
+}
+
+.ink-dot:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.ink-dot:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes inkDotPulse {
+  0%, 80%, 100% {
+    opacity: 0.28;
+    transform: scale(0.75);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+/* Reincarnation page-turn transition overlay */
+.page-turn-overlay {
+  animation: pageTurnOverlay 1.2s ease-in-out forwards;
+}
+
+.page-turn-shimmer {
+  background: linear-gradient(
+    105deg,
+    transparent 20%,
+    var(--accent-gold-soft) 48%,
+    rgba(207, 168, 95, 0.28) 52%,
+    transparent 80%
+  );
+  animation: pageTurnSweep 1.15s cubic-bezier(0.25, 0.8, 0.25, 1) forwards;
+}
+
+.page-turn-text {
+  animation: pageTurnTextIn 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes pageTurnOverlay {
+  0% { opacity: 0; }
+  18% { opacity: 1; }
+  80% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes pageTurnSweep {
+  0% { transform: translateX(-60%) skewX(-8deg); opacity: 0; }
+  30% { opacity: 1; }
+  100% { transform: translateX(65%) skewX(-8deg); opacity: 0; }
+}
+
+@keyframes pageTurnTextIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+    letter-spacing: 0.12em;
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    letter-spacing: 0.22em;
+  }
 }
 
 .safe-bottom {
@@ -166,12 +455,6 @@ body,
   color: var(--story-metric);
 }
 
-.story-dialogue .story-emphasis,
-.story-dialogue .story-tag-highlight,
-.story-dialogue .story-artifact {
-  /* nested highlights inside dialogue keep their own emphasis colors */
-}
-
 .life-end-banner {
   animation: lifeEndFadeIn 0.45s ease-out both;
 }
@@ -179,4 +462,20 @@ body,
 @keyframes lifeEndFadeIn {
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .seal-stamp-drop,
+  .low-hp-pulse,
+  .modal-backdrop-blur,
+  .drawer-slide-in,
+  .modal-pop-in,
+  .fade-in-up,
+  .ink-dot,
+  .page-turn-overlay,
+  .page-turn-shimmer,
+  .page-turn-text,
+  .life-end-banner {
+    animation: none !important;
+  }
 }

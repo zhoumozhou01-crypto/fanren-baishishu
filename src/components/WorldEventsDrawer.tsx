@@ -33,7 +33,7 @@ export const WorldEventsDrawer: React.FC<Props> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/75 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex justify-end bg-black/65 modal-backdrop-blur"
       role="dialog"
       aria-modal="true"
       aria-label="随机事件板"
@@ -41,7 +41,7 @@ export const WorldEventsDrawer: React.FC<Props> = ({
       onClick={onClose}
     >
       <div
-        className="scroll-card w-full max-w-md h-full flex flex-col border-l border-[var(--accent-gold-border)]"
+        className="scroll-card drawer-slide-in w-full max-w-md h-full flex flex-col border-l border-[var(--accent-gold-border)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="safe-top px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)] flex items-center justify-between gap-2">

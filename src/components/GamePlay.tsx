@@ -9,12 +9,13 @@ import {
   ChevronUp,
   Home,
   Loader2,
+  Moon,
   RefreshCw,
   Send,
   Settings,
   Sliders,
-  Sparkles,
   Square,
+  Sun,
   Undo2,
 } from 'lucide-react';
 import { appendFormatReminder, buildChatMessages, buildSystemPrompt } from '../data/systemPrompt';
@@ -28,7 +29,7 @@ import {
   type ReincarnationPurchasePlan,
 } from '../services/stateEngine';
 import { parseGameResponse, parseRepairResponse, stripGameStateForDisplay } from '../services/streamParser';
-import type { ApiConfig, CharacterState, SaveSlot, StoryMessage } from '../types/game';
+import type { ApiConfig, CharacterState, SaveSlot, StoryMessage, ThemeMode } from '../types/game';
 import {
   getMemoriesBySaveId,
   putMemory,
@@ -42,6 +43,7 @@ import {
   MEMORY_CATEGORY_META,
   retrieveMemoriesForTurn,
 } from '../services/memoryRag';
+import { AncientCorners } from './AncientDecor';
 import { AttributesDrawer } from './AttributesDrawer';
 import { MemoryVaultDrawer } from './MemoryVaultDrawer';
 import { ReincarnationModal } from './ReincarnationModal';
@@ -60,6 +62,8 @@ import {
 interface Props {
   save: SaveSlot;
   apiConfig: ApiConfig;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
   onUpdateSave: (next: SaveSlot) => void;
   onBackHome: () => void;
   onOpenSettings: () => void;
@@ -71,21 +75,56 @@ function isEmptyNarrative(content: string): boolean {
   return t === '' || EMPTY_NARRATIVE_MARKERS.includes(t);
 }
 
-const HIGHLIGHT_LABELS: Record<string, string> = {
-  breakthrough: '破境留痕',
-  treasure: '奇遇获宝',
-  echo: '跨世回响',
-  crisis: '生死大劫',
+const HIGHLIGHT_META: Record<
+  string,
+  { label: string; seal: string; accentCls: string; sealCls: string }
+> = {
+  breakthrough: {
+    label: '破境留痕',
+    seal: '破',
+    accentCls: 'border-[var(--accent-gold)]/55 bg-gradient-to-r from-[var(--accent-gold-soft)] via-[var(--bg-surface)] to-[var(--bg-surface)]',
+    sealCls: 'border-[var(--accent-gold)] text-[var(--accent-gold)] bg-[var(--accent-gold-soft)]',
+  },
+  treasure: {
+    label: '奇遇获宝',
+    seal: '宝',
+    accentCls: 'border-[var(--accent-jade)]/55 bg-gradient-to-r from-[var(--accent-jade-soft)] via-[var(--bg-surface)] to-[var(--bg-surface)]',
+    sealCls: 'border-[var(--accent-jade)] text-[var(--accent-jade)] bg-[var(--accent-jade-soft)]',
+  },
+  echo: {
+    label: '跨世回响',
+    seal: '响',
+    accentCls: 'border-[var(--accent-gold-border)] bg-gradient-to-r from-[var(--accent-gold-soft)] via-[var(--bg-surface)] to-[var(--bg-surface)]',
+    sealCls: 'border-[var(--accent-gold)] text-[var(--accent-gold)] bg-[var(--accent-gold-soft)]',
+  },
+  crisis: {
+    label: '生死大劫',
+    seal: '劫',
+    accentCls: 'border-[var(--accent-seal)]/55 bg-gradient-to-r from-[var(--accent-seal-soft)] via-[var(--bg-surface)] to-[var(--bg-surface)]',
+    sealCls: 'border-[var(--accent-seal)] text-[var(--accent-seal)] bg-[var(--accent-seal-soft)]',
+  },
 };
+
+const CHOICE_CN_NUMERALS = ['壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖', '拾'];
+
+function detectChoiceRisk(text: string): 'extreme' | 'high' | null {
+  if (/极险|九死一生|必死|绝境|同归于尽/.test(text)) return 'extreme';
+  if (/高险|高危|死战|血战|拼命|硬刚|强闯|险中求/.test(text)) return 'high';
+  return null;
+}
 
 export const GamePlay: React.FC<Props> = ({
   save,
   apiConfig,
+  theme,
+  onToggleTheme,
   onUpdateSave,
   onBackHome,
   onOpenSettings,
 }) => {
   const [input, setInput] = useState('');
+  const [pageTurnOverlay, setPageTurnOverlay] = useState<{ fromLife: number; toLife: number } | null>(null);
+  const pageTurnTimerRef = useRef<number | null>(null);
   const [streaming, setStreaming] = useState(false);
   const [streamDisplay, setStreamDisplay] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -548,7 +587,24 @@ export const GamePlay: React.FC<Props> = ({
     });
   };
 
+  useEffect(() => {
+    return () => {
+      if (pageTurnTimerRef.current !== null) {
+        window.clearTimeout(pageTurnTimerRef.current);
+      }
+    };
+  }, []);
+
+  const dismissPageTurn = () => {
+    if (pageTurnTimerRef.current !== null) {
+      window.clearTimeout(pageTurnTimerRef.current);
+      pageTurnTimerRef.current = null;
+    }
+    setPageTurnOverlay(null);
+  };
+
   const handleConfirmNextLife = (plan: ReincarnationPurchasePlan) => {
+    const prevLife = save.state.lifeNumber;
     const settlement = save.pendingSettlement ?? buildFallbackSettlement(save.state);
     const archiveMem = createPastLifeArchiveMemory(save.id, save.state, settlement);
     void putMemory(archiveMem).then(() => {
@@ -563,23 +619,35 @@ export const GamePlay: React.FC<Props> = ({
     const nextSave: SaveSlot = { ...reincarnated, worldEvents: archiveEventsForNewLife(reincarnated.worldEvents) };
     openingTriggeredForLife.current = '';
     setSettlementModalOpen(false);
+    if (!nextSave.isEnded) {
+      if (pageTurnTimerRef.current !== null) {
+        window.clearTimeout(pageTurnTimerRef.current);
+      }
+      setPageTurnOverlay({ fromLife: prevLife, toLife: nextSave.state.lifeNumber });
+      pageTurnTimerRef.current = window.setTimeout(() => {
+        pageTurnTimerRef.current = null;
+        setPageTurnOverlay(null);
+      }, 1200);
+    }
     onUpdateSave(nextSave);
   };
 
   const agePct = Math.min(100, Math.max(0, (s.age / Math.max(1, s.maxAge)) * 100));
   const hpPct = Math.min(100, Math.max(0, (s.hp / Math.max(1, s.maxHp)) * 100));
+  const isLowHp = s.maxHp > 0 && s.hp / s.maxHp < 0.3;
 
   return (
     <div className="h-dvh ink-bg flex flex-col overflow-hidden">
-      {/* Top Sticky Status Bar */}
+      {/* Top Sticky Status Bar · 2-Row Compact Layout (Full Realm Display + Quick Theme Toggle) */}
       <header className="safe-top shrink-0 z-20 bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-subtle)] px-3 py-2">
-        <div className="max-w-2xl mx-auto">
-          <div className="flex items-center justify-between gap-2 mb-1.5">
+        <div className="max-w-2xl mx-auto space-y-2">
+          {/* Row 1: Home + Life Seal + Full Realm Name (Never Truncated) + Quick Theme Toggle */}
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
               <button
                 type="button"
                 onClick={onBackHome}
-                className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-white/5"
+                className="p-1.5 -ml-1 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-2)] active:scale-95 transition shrink-0"
                 aria-label="返回大厅"
               >
                 <Home className="w-4 h-4" />
@@ -587,92 +655,121 @@ export const GamePlay: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setDrawerOpen(true)}
-                className="flex items-center gap-1.5 min-w-0 text-left group"
+                className="flex items-center gap-2 text-left group"
               >
                 <span className="seal-stamp px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0">
                   第 {s.lifeNumber} 世
                 </span>
-                <span className="text-xs font-bold text-[var(--accent-gold)] truncate">
+                <span
+                  data-testid="gameplay-realm-label"
+                  className="text-[13px] font-bold text-[var(--accent-gold)] whitespace-nowrap tracking-wide"
+                >
                   {s.realm}
                 </span>
               </button>
             </div>
 
-            <div className="flex items-center gap-1.5 font-sans-ui shrink-0">
-              <button
-                type="button"
-                data-testid="open-events-btn"
-                onClick={() => setEventsDrawerOpen(true)}
-                className="relative px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] hover:border-[var(--accent-gold-border)] text-[11px] font-medium flex items-center gap-1"
-              >
-                <Compass className="w-3.5 h-3.5 text-[var(--accent-gold)]" />
-                <span>事件</span>
-                {activeEventCount > 0 && (
-                  <span
-                    data-testid="events-badge"
-                    className="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-[var(--accent-seal)] text-white text-[9px] font-bold leading-4 text-center"
-                  >
-                    {activeEventCount > 99 ? '99+' : activeEventCount}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setMemoryDrawerOpen(true)}
-                className="px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] hover:border-[var(--accent-gold-border)] text-[11px] font-medium flex items-center gap-1"
-              >
-                <Brain className="w-3.5 h-3.5 text-[var(--accent-gold)]" />
-                <span>记忆阁</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setDrawerOpen(true)}
-                className="px-2 py-1 rounded-lg border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] text-[11px] font-medium flex items-center gap-1"
-              >
-                <BookMarked className="w-3.5 h-3.5" />
-                <span>八大面板</span>
-              </button>
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="p-1.5 rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-gold)]"
-                aria-label="模型设置"
-              >
-                <Settings className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            <button
+              type="button"
+              data-testid="gameplay-theme-toggle"
+              onClick={onToggleTheme}
+              className="shrink-0 flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[11px] font-sans-ui text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent-gold-border)] active:scale-95 transition"
+              aria-label="切换主题模式"
+              title={theme === 'ink' ? '切换为宣纸护眼主题' : '切换为玄墨暗金主题'}
+            >
+              {theme === 'ink' ? (
+                <Sun className="w-3.5 h-3.5 text-[var(--accent-gold)]" />
+              ) : (
+                <Moon className="w-3.5 h-3.5 text-[var(--accent-gold)]" />
+              )}
+              <span>{theme === 'ink' ? '宣纸' : '玄墨'}</span>
+            </button>
           </div>
 
-          {/* Lifespan & HP compact bars (tappable to open drawer) */}
+          {/* Row 2: 4 Compact Function Capsules */}
+          <div className="grid grid-cols-4 gap-1.5 font-sans-ui">
+            <button
+              type="button"
+              data-testid="open-events-btn"
+              onClick={() => setEventsDrawerOpen(true)}
+              className="relative py-1 px-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] hover:border-[var(--accent-gold-border)] text-[11px] font-medium flex items-center justify-center gap-1 active:scale-[0.98] transition"
+            >
+              <Compass className="w-3.5 h-3.5 text-[var(--accent-gold)] shrink-0" />
+              <span>事件</span>
+              {activeEventCount > 0 && (
+                <span
+                  data-testid="events-badge"
+                  className="absolute -top-1.5 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[var(--accent-seal)] text-white text-[9px] font-bold leading-4 text-center shadow-sm"
+                >
+                  {activeEventCount > 99 ? '99+' : activeEventCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setMemoryDrawerOpen(true)}
+              aria-label="记忆阁"
+              className="py-1 px-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] hover:border-[var(--accent-gold-border)] text-[11px] font-medium flex items-center justify-center gap-1 active:scale-[0.98] transition"
+            >
+              <Brain className="w-3.5 h-3.5 text-[var(--accent-gold)] shrink-0" />
+              <span>记忆</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              aria-label="八大面板"
+              className="py-1 px-1.5 rounded-lg border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] text-[11px] font-semibold flex items-center justify-center gap-1 active:scale-[0.98] transition"
+            >
+              <BookMarked className="w-3.5 h-3.5 shrink-0" />
+              <span>面板</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              aria-label="模型设置"
+              className="py-1 px-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)] hover:text-[var(--accent-gold)] hover:border-[var(--accent-gold-border)] text-[11px] font-medium flex items-center justify-center gap-1 active:scale-[0.98] transition"
+            >
+              <Settings className="w-3.5 h-3.5 shrink-0" />
+              <span>设置</span>
+            </button>
+          </div>
+
+          {/* Row 3: Jade-textured Lifespan & HP bars with Low-HP Pulse Warning */}
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}
-            className="w-full grid grid-cols-2 gap-2.5 text-left font-sans-ui"
+            className="w-full grid grid-cols-2 gap-3 text-left font-sans-ui"
           >
             <div>
-              <div className="flex justify-between text-[10px] text-[var(--text-secondary)] mb-0.5">
+              <div className="flex justify-between text-[10px] text-[var(--text-secondary)] mb-1">
                 <span>寿元</span>
-                <span>
+                <span className="tabular-nums">
                   {s.age}/{s.maxAge}岁
                 </span>
               </div>
-              <div className="h-1.5 rounded-full bg-[var(--bg-surface-2)] overflow-hidden">
+              <div className="h-2 rounded-full bar-track overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-[var(--accent-gold)] transition-all"
+                  className="h-full rounded-full bar-lifespan transition-all duration-300"
                   style={{ width: `${agePct}%` }}
                 />
               </div>
             </div>
-            <div>
-              <div className="flex justify-between text-[10px] text-[var(--text-secondary)] mb-0.5">
-                <span>气血灵力</span>
-                <span>
+            <div data-testid="hp-bar-container" data-low-hp={isLowHp ? 'true' : 'false'}>
+              <div className="flex justify-between text-[10px] mb-1">
+                <span className={isLowHp ? 'text-[var(--accent-seal)] font-bold low-hp-pulse' : 'text-[var(--text-secondary)]'}>
+                  {isLowHp ? '气血危殆' : '气血灵力'}
+                </span>
+                <span
+                  data-testid="hp-value-text"
+                  className={`tabular-nums ${isLowHp ? 'text-[var(--accent-seal)] font-bold low-hp-pulse' : 'text-[var(--text-secondary)]'}`}
+                >
                   {s.hp}/{s.maxHp}
                 </span>
               </div>
-              <div className="h-1.5 rounded-full bg-[var(--bg-surface-2)] overflow-hidden">
+              <div className="h-2 rounded-full bar-track overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-[var(--accent-seal)] transition-all"
+                  data-testid="hp-bar-fill"
+                  className={`h-full rounded-full transition-all duration-300 ${isLowHp ? 'bar-hp-critical low-hp-pulse' : 'bar-hp'}`}
                   style={{ width: `${hpPct}%` }}
                 />
               </div>
@@ -738,31 +835,51 @@ export const GamePlay: React.FC<Props> = ({
 
             return (
               <article key={msg.id} className="space-y-2.5">
-                {msg.highlightEvent && (
-                  <div className="gold-frame rounded-xl px-3.5 py-2.5 flex items-start gap-2.5">
-                    <Sparkles className="w-4 h-4 text-[var(--accent-gold)] shrink-0 mt-0.5" />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[10px] font-sans-ui px-1.5 py-0.5 rounded bg-[var(--accent-gold)] text-[#14100b] font-bold">
-                          {HIGHLIGHT_LABELS[msg.highlightEvent.type] || '天地异象'}
-                        </span>
-                        <span className="text-sm font-bold text-[var(--accent-gold)]">
-                          {msg.highlightEvent.title}
-                        </span>
+                {msg.highlightEvent && (() => {
+                  const hm = HIGHLIGHT_META[msg.highlightEvent.type] ?? {
+                    label: '天地异象',
+                    seal: '异',
+                    accentCls: 'border-[var(--accent-gold-border)] bg-gradient-to-r from-[var(--accent-gold-soft)] via-[var(--bg-surface)] to-[var(--bg-surface)]',
+                    sealCls: 'border-[var(--accent-gold)] text-[var(--accent-gold)] bg-[var(--accent-gold-soft)]',
+                  };
+                  return (
+                    <div
+                      data-testid="highlight-event-card"
+                      data-highlight-type={msg.highlightEvent.type}
+                      className={`fade-in-up ancient-card rounded-xl px-3.5 py-2.5 flex items-start gap-2.5 border ${hm.accentCls}`}
+                    >
+                      <span
+                        className={`shrink-0 w-7 h-7 rounded-[4px] border-[1.5px] flex items-center justify-center text-xs font-bold mt-0.5 shadow-xs ${hm.sealCls}`}
+                        aria-hidden="true"
+                      >
+                        {hm.seal}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] font-sans-ui px-1.5 py-0.5 rounded bg-[var(--accent-gold)] text-[#14100b] font-bold">
+                            {hm.label}
+                          </span>
+                          <span className="text-sm font-bold text-[var(--text-primary)] tracking-wide">
+                            {msg.highlightEvent.title}
+                          </span>
+                        </div>
+                        {msg.highlightEvent.detail && (
+                          <p className="text-xs font-sans-ui text-[var(--text-secondary)] mt-1 leading-relaxed">
+                            {msg.highlightEvent.detail}
+                          </p>
+                        )}
                       </div>
-                      {msg.highlightEvent.detail && (
-                        <p className="text-xs font-sans-ui text-[var(--text-secondary)] mt-1">
-                          {msg.highlightEvent.detail}
-                        </p>
-                      )}
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
-                <StoryRichText
-                  text={msg.content}
-                  className="scroll-card rounded-2xl px-4 py-4 text-[15px] text-[var(--text-primary)] narrative-prose"
-                />
+                <div className="scroll-card ancient-card rounded-2xl px-4 py-4 overflow-hidden">
+                  <AncientCorners />
+                  <StoryRichText
+                    text={msg.content}
+                    className="relative z-10 text-[15px] text-[var(--text-primary)] narrative-prose"
+                  />
+                </div>
 
                 {/* Delta pills */}
                 {msg.deltas && msg.deltas.length > 0 && (
@@ -982,15 +1099,25 @@ export const GamePlay: React.FC<Props> = ({
 
           {/* Streaming Live Bubble */}
           {streaming && (
-            <article className="scroll-card rounded-2xl px-4 py-4 text-[15px] text-[var(--text-primary)] narrative-prose border-[var(--accent-gold-border)]">
-              {streamDisplay ? (
-                <StoryRichText text={streamDisplay} />
-              ) : (
-                <div className="flex items-center gap-2 text-xs font-sans-ui text-[var(--accent-gold)]">
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>百世书墨痕游走，正在推演天机…</span>
-                </div>
-              )}
+            <article className="scroll-card ancient-card rounded-2xl px-4 py-4 text-[15px] text-[var(--text-primary)] narrative-prose border-[var(--accent-gold-border)] overflow-hidden">
+              <AncientCorners />
+              <div className="relative z-10">
+                {streamDisplay ? (
+                  <StoryRichText text={streamDisplay} />
+                ) : (
+                  <div
+                    data-testid="streaming-wait-hint"
+                    className="flex items-center gap-2.5 py-1 text-xs font-sans-ui text-[var(--accent-gold)]"
+                  >
+                    <span className="inline-flex items-center gap-1" aria-hidden="true">
+                      <span className="ink-dot" />
+                      <span className="ink-dot" />
+                      <span className="ink-dot" />
+                    </span>
+                    <span className="tracking-wider">墨迹凝聚，天机推演中…</span>
+                  </div>
+                )}
+              </div>
             </article>
           )}
 
@@ -1094,20 +1221,44 @@ export const GamePlay: React.FC<Props> = ({
                   )}
                 </button>
                 {choicesExpanded && (
-                  <div className="grid grid-cols-1 gap-1.5 max-h-40 overflow-y-auto">
-                    {activeChoices.map((choice, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => handleSend(choice)}
-                        className="w-full text-left px-3 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] hover:border-[var(--accent-gold)] text-xs text-[var(--text-primary)] leading-snug active:scale-[0.99] transition"
-                      >
-                        <span className="text-[var(--accent-gold)] font-bold mr-1.5">
-                          {idx + 1}.
-                        </span>
-                        {choice}
-                      </button>
-                    ))}
+                  <div className="grid grid-cols-1 gap-1.5 max-h-44 overflow-y-auto pr-0.5">
+                    {activeChoices.map((choice, idx) => {
+                      const risk = detectChoiceRisk(choice);
+                      const cnNum = CHOICE_CN_NUMERALS[idx] ?? String(idx + 1);
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          data-testid="choice-action-btn"
+                          data-choice-risk={risk ?? 'normal'}
+                          onClick={() => handleSend(choice)}
+                          className={`w-full text-left px-3 py-2 rounded-xl border text-xs text-[var(--text-primary)] leading-snug flex items-start gap-2 active:scale-[0.98] transition ${
+                            risk
+                              ? 'bg-[var(--accent-seal-soft)]/50 border-[var(--accent-seal)]/40 hover:border-[var(--accent-seal)]'
+                              : 'bg-[var(--bg-surface-2)] border-[var(--ancient-border-outer)] hover:border-[var(--accent-gold)]'
+                          }`}
+                        >
+                          <span
+                            className={`shrink-0 w-5 h-5 rounded-full border flex items-center justify-center text-[10px] font-serif font-bold mt-[1px] ${
+                              risk
+                                ? 'border-[var(--accent-seal)]/60 bg-[var(--accent-seal-soft)] text-[var(--accent-seal)]'
+                                : 'border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                            }`}
+                          >
+                            {cnNum}
+                          </span>
+                          <span className="flex-1 min-w-0 break-words">{choice}</span>
+                          {risk && (
+                            <span
+                              data-testid="choice-risk-badge"
+                              className="shrink-0 px-1.5 py-0.5 rounded bg-[var(--accent-seal-soft)] border border-[var(--accent-seal)]/45 text-[var(--accent-seal)] text-[10px] font-bold leading-none mt-0.5"
+                            >
+                              {risk === 'extreme' ? '极险' : '高危'}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1193,6 +1344,31 @@ export const GamePlay: React.FC<Props> = ({
         onClose={() => setDrawerOpen(false)}
         onUpdateState={handleManualStateUpdate}
       />
+
+      {/* Reincarnation Page-Turn Transition Overlay (~1.2s, tap anywhere to skip) */}
+      {pageTurnOverlay && (
+        <div
+          data-testid="reincarnation-transition"
+          role="status"
+          aria-live="polite"
+          onClick={dismissPageTurn}
+          className="page-turn-overlay fixed inset-0 z-[70] flex flex-col items-center justify-center bg-[var(--bg-page)]/96 modal-backdrop-blur overflow-hidden cursor-pointer select-none px-6"
+        >
+          <div className="page-turn-shimmer pointer-events-none absolute inset-0" aria-hidden="true" />
+          <div className="page-turn-text relative z-10 text-center space-y-3">
+            <div className="mx-auto cinnabar-seal-mini w-9 h-9 rounded-[4px] flex items-center justify-center text-sm font-bold">
+              转
+            </div>
+            <div className="text-xl sm:text-2xl font-bold text-[var(--accent-gold)] tracking-[0.22em]">
+              第 {pageTurnOverlay.fromLife} 世终 · 翻开第 {pageTurnOverlay.toLife} 页
+            </div>
+            <div className="h-[1px] w-32 mx-auto bg-gradient-to-r from-transparent via-[var(--accent-gold)] to-transparent opacity-70" />
+            <p className="text-xs font-sans-ui text-[var(--text-muted)] tracking-widest">
+              前尘落纸，新世启卷 · 轻触任意处可跳过
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Reincarnation Settlement Modal — kept mounted while pending so drafted purchases survive "回看剧情" */}
       {save.pendingSettlement && (
