@@ -16,6 +16,8 @@ export interface EmbeddingConfig {
   recentTurns: number;
 }
 
+export type NarrativePerson = 'second' | 'third' | 'first';
+
 export interface ApiConfig {
   presetId: string;
   protocol: ApiProtocol;
@@ -23,6 +25,8 @@ export interface ApiConfig {
   apiKey: string;
   model: string;
   temperature: number;
+  /** 叙事人称：second 第二人称（你，默认）/ third 第三人称（他/她）/ first 第一人称（我） */
+  narrativePerson?: NarrativePerson;
   embedding: EmbeddingConfig;
 }
 

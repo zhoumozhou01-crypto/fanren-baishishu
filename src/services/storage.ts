@@ -13,6 +13,7 @@ export const DEFAULT_API_CONFIG: ApiConfig = {
   apiKey: '',
   model: 'grok-3-mini',
   temperature: 0.85,
+  narrativePerson: 'second',
   embedding: { ...DEFAULT_EMBEDDING_CONFIG },
 };
 
@@ -41,6 +42,10 @@ export function loadApiConfig(): ApiConfig {
     return {
       ...DEFAULT_API_CONFIG,
       ...parsed,
+      narrativePerson:
+        parsed?.narrativePerson === 'third' || parsed?.narrativePerson === 'first'
+          ? parsed.narrativePerson
+          : 'second',
       embedding: {
         ...DEFAULT_EMBEDDING_CONFIG,
         ...(parsed?.embedding ?? {}),

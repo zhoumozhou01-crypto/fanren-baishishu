@@ -187,14 +187,20 @@ export const GamePlay: React.FC<Props> = ({
       };
 
       if (apiConfig.apiKey.trim()) {
-        const sysPrompt = buildSystemPrompt(workingSave, {
-          pinned: retrieval.pinned,
-          recalled: retrieval.recalled,
-        });
+        const sysPrompt = buildSystemPrompt(
+          workingSave,
+          {
+            pinned: retrieval.pinned,
+            recalled: retrieval.recalled,
+          },
+          apiConfig.narrativePerson
+        );
         const chatMsgs = appendFormatReminder(
           isOpening
             ? [{ role: 'user' as const, content: actionText }]
-            : buildChatMessages(workingSave, recentTurns)
+            : buildChatMessages(workingSave, recentTurns),
+          apiConfig.narrativePerson,
+          workingSave.state.identity.gender
         );
         fullRaw = await streamCompletion(
           apiConfig,

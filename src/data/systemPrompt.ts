@@ -10,7 +10,7 @@ import {
   STATIC_OUTPUT_PROTOCOL_PREFIX,
 } from './worldbook';
 import { MEMORY_CATEGORY_META, type ScoredMemoryItem } from '../services/memoryRag';
-import type { MemoryItem, SaveSlot } from '../types/game';
+import type { MemoryItem, NarrativePerson, SaveSlot } from '../types/game';
 
 export interface ChatMessage {
   role: 'user' | 'assistant';
@@ -132,12 +132,42 @@ ${pastLivesText}${save.compressedMemory ? `\n\n本世早年压缩纪要：\n${sa
 正文中人物说话请使用中文双引号“……”；对重要人名、境界、功法宝物、关键线索与交易数额可适度使用 **重点** 或【专名】标注（每段控制在 2~5 处，保持古典克制质感）。`;
 }
 
+export function normalizeNarrativePerson(p: unknown): NarrativePerson {
+  return p === 'third' || p === 'first' ? p : 'second';
+}
+
+/** 人称铁律（动态区，不改动静态世界书前缀） */
+export function buildPersonRule(person: unknown, gender?: string): string {
+  const p = normalizeNarrativePerson(person);
+  if (p === 'third') {
+    const pron = gender === '女' ? '她' : gender === '男' ? '他' : '他/她';
+    return `【叙事人称铁律 · 第三人称】剧情旁白统一使用第三人称（结合主角性别使用「${pron}」或角色姓名）来称呼主角，不混用第二人称「你」或第一人称「我」。`;
+  }
+  if (p === 'first') {
+    return '【叙事人称铁律 · 第一人称】剧情旁白统一使用第一人称「我」展开内心与行动描写（如“我推开木门”“我心头微沉”），仅在他人对话或落款中可称呼主角姓名，不擅自切换为第二人称「你」或第三人称「他/她」。';
+  }
+  return '【叙事人称铁律 · 第二人称】剧情旁白必须严格使用第二人称「你」来称呼主角（如“你推开木门”“你心头微沉”），仅在他人对话或落款中可称呼主角姓名，严禁在旁白中擅自切换为第三人称「他/她」或反复用主角全名替代「你」。';
+}
+
+function shortPersonRule(person: unknown, gender?: string): string {
+  const p = normalizeNarrativePerson(person);
+  if (p === 'third') {
+    const pron = gender === '女' ? '她' : gender === '男' ? '他' : '他/她';
+    return `旁白统一使用第三人称「${pron}」或角色姓名称呼主角，不混用「你」或「我」。`;
+  }
+  if (p === 'first') return '旁白统一使用第一人称「我」，不擅自切换为「你」或「他/她」。';
+  return '旁白必须严格使用第二人称「你」称呼主角，严禁切换为第三人称「他/她」或反复用主角全名替代「你」。';
+}
+
 export function buildSystemPrompt(
   save: SaveSlot,
-  memoryContext?: PromptMemoryContext
+  memoryContext?: PromptMemoryContext,
+  narrativePerson?: NarrativePerson
 ): string {
   return `${SYSTEM_PROMPT_STATIC_PREFIX}
-${buildDynamicContextBlock(save, memoryContext)}`;
+${buildDynamicContextBlock(save, memoryContext)}
+
+${buildPersonRule(narrativePerson, save.state.identity.gender)}`;
 }
 
 export function buildChatMessages(save: SaveSlot, maxTurns = 6): ChatMessage[] {
@@ -155,14 +185,19 @@ export function buildChatMessages(save: SaveSlot, maxTurns = 6): ChatMessage[] {
 export const GAME_STATE_FORMAT_REMINDER =
   '（文末必须严格输出合法 JSON 格式的 <game_state>...</game_state>，字符串内双引号需转义，不要用 Markdown 代码块包裹。）';
 
-/** 给请求消息列表的最后一条用户消息追加格式提醒；若末尾不是用户消息则补一条用户提醒。仅作用于请求，不写入存档。 */
-export function appendFormatReminder(messages: ChatMessage[]): ChatMessage[] {
+/** 给请求消息列表的最后一条用户消息追加格式提醒与当前人称铁律；若末尾不是用户消息则补一条用户提醒。仅作用于请求，不写入存档。 */
+export function appendFormatReminder(
+  messages: ChatMessage[],
+  narrativePerson?: NarrativePerson,
+  gender?: string
+): ChatMessage[] {
+  const reminder = `（${GAME_STATE_FORMAT_REMINDER.slice(1, -1)}${shortPersonRule(narrativePerson, gender)}）`;
   const out = messages.map((m) => ({ ...m }));
   const last = out[out.length - 1];
   if (last && last.role === 'user') {
-    last.content = `${last.content}\n\n${GAME_STATE_FORMAT_REMINDER}`;
+    last.content = `${last.content}\n\n${reminder}`;
     return out;
   }
-  out.push({ role: 'user', content: GAME_STATE_FORMAT_REMINDER });
+  out.push({ role: 'user', content: reminder });
   return out;
 }

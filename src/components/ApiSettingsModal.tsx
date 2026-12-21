@@ -31,6 +31,10 @@ interface Props {
 
 function hydrateConfig(config: ApiConfig): ApiConfig {
   return {
+    narrativePerson:
+      config.narrativePerson === 'third' || config.narrativePerson === 'first'
+        ? config.narrativePerson
+        : 'second',
     ...config,
     embedding: {
       ...DEFAULT_EMBEDDING_CONFIG,
@@ -376,6 +380,48 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, config, onClose, onSav
               <span>0.0 严谨克制</span>
               <span>0.85 推荐文风</span>
               <span>1.4 瑰丽奇诡</span>
+            </div>
+          </div>
+
+          {/* Narrative person */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs font-medium text-[var(--text-secondary)]">叙事人称</label>
+              <span className="text-[10px] text-[var(--text-muted)]">控制剧情旁白称呼主角的方式</span>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="叙事人称"
+              data-testid="narrative-person-group"
+              className="grid grid-cols-3 gap-1.5"
+            >
+              {(
+                [
+                  { id: 'second', label: '第二人称', sub: '你 · 推荐' },
+                  { id: 'third', label: '第三人称', sub: '他/她' },
+                  { id: 'first', label: '第一人称', sub: '我' },
+                ] as const
+              ).map((opt) => {
+                const active = (draft.narrativePerson ?? 'second') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    data-person={opt.id}
+                    onClick={() => setDraft((prev) => ({ ...prev, narrativePerson: opt.id }))}
+                    className={`min-w-0 px-1.5 py-1.5 rounded-xl border text-center transition ${
+                      active
+                        ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    <div className="text-[11px] font-bold leading-tight truncate">{opt.label}</div>
+                    <div className="text-[10px] leading-tight opacity-85 truncate">{opt.sub}</div>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
