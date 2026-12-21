@@ -184,5 +184,20 @@ for (const open of ['<game_state>', '[game_state]', '【game_state】', '[GAME_S
   check('karma / karma_add 字段写法归一为 addKarma（新旧差集可用）', pr.payload?.addKarma?.[0]?.title === '遭官府通缉' && pr2.payload?.addKarma?.[0] === '遭黑风寨围杀', JSON.stringify([pr.payload, pr2.payload]));
 }
 
+// 写实因果逻辑：救援 / 分阶伤害 / 战利品
+{
+  const W = await import('../src/services/worldEvents.ts');
+  for (const [label, ctx] of [['有活跃事件', W.buildActiveEventsContext([{ id: 'e1', title: '青云宗悬赏追杀', summary: 's', location: '镇上', category: 'danger', risk: '高险', status: 'active', lifeNumber: 1, createdAt: 0 }], 1)], ['无活跃事件', W.buildActiveEventsContext([], 1)]]) {
+    check('写实规则①救援（' + label + '）', ctx.includes('严禁为了保命凭空刷出「长老/高手千钧一发天降救场」') && ctx.includes('按真实距离与战局判断') && ctx.includes('被强敌缠身或距离过远') && ctx.includes('未必能毫发无伤保住主角'));
+    check('写实规则②分阶伤害（' + label + '）', ctx.includes('同阶或小阶差距') && ctx.includes('伤势累积') && ctx.includes('悬殊大境差距') && ctx.includes('直接重创垂死或当场陨落') && ctx.includes('绝不强行锁血拖延'));
+    check('写实规则③战利品身家（' + label + '）', ctx.includes('几两至几十两银子') && ctx.includes('5~40 块下品灵石') && ctx.includes('严禁一战爆出数百灵石') && ctx.includes('按宗门规矩上交换取功劳'));
+    check('三出口主干与临终禁写结算保留（' + label + '）', ctx.includes('三出口铁律') && ctx.includes('严禁在偏僻异地强行刷出追兵或熟人认出') && ctx.includes('严禁在正文中自行写出「总评：XX」或「获得 XX 轮回点数」'));
+  }
+  const t = W.THREE_EXITS_TAIL_REMINDER;
+  check('高危末尾叮嘱含写实救援/分阶伤害/身家提醒', t.includes('救援按真实距离与牵制判断，勿凭空天降救场') && t.includes('同阶小阶先重伤累积、悬殊大境可直接重创或陨落，气血归零不锁血') && t.includes('通灵一二重仅 5~40 块下品灵石') && t.includes('宗门重宝按规上交换功劳'));
+  check('高危末尾叮嘱保留三出口与异地禁刷追兵', t.includes('遇追杀围堵须守三出口') && t.includes('严禁在偏僻异地强行刷出追兵或熟人认出'));
+  check('高危末尾叮嘱触发条件不变：安全状态不触发', !W.shouldAppendThreeExitsReminder({ events: [], lifeNumber: 1, karma: [], hp: 100, maxHp: 100, actionText: '去坊市逛逛' }));
+}
+
 console.log('\nSUMMARY: ' + pass + '/' + (pass + fail) + ' passed');
 process.exit(fail ? 1 : 0);
