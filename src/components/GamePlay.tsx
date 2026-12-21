@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpenCheck,
+  Compass,
   BookMarked,
   Brain,
   ChevronDown,
@@ -45,6 +46,13 @@ import { AttributesDrawer } from './AttributesDrawer';
 import { MemoryVaultDrawer } from './MemoryVaultDrawer';
 import { ReincarnationModal } from './ReincarnationModal';
 import { StoryRichText } from './StoryRichText';
+import { WorldEventsDrawer } from './WorldEventsDrawer';
+import {
+  applyEventUpdates,
+  rollbackWorldEventsByTurnId,
+  archiveEventsForNewLife,
+  countActiveEvents,
+} from '../services/worldEvents';
 
 interface Props {
   save: SaveSlot;
@@ -80,6 +88,7 @@ export const GamePlay: React.FC<Props> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [memoryDrawerOpen, setMemoryDrawerOpen] = useState(false);
+  const [eventsDrawerOpen, setEventsDrawerOpen] = useState(false);
   const [memoryRefreshToken, setMemoryRefreshToken] = useState(0);
   const [memoryNotice, setMemoryNotice] = useState<string | null>(null);
   const [expandedRecallIds, setExpandedRecallIds] = useState<Record<string, boolean>>({});
@@ -109,6 +118,7 @@ export const GamePlay: React.FC<Props> = ({
 
   const lastAssistantMsg = [...save.messages].reverse().find((m) => m.role === 'assistant');
   const activeChoices = lastAssistantMsg?.choices ?? [];
+  const activeEventCount = countActiveEvents(save.worldEvents, save.state.lifeNumber);
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -212,14 +222,16 @@ export const GamePlay: React.FC<Props> = ({
             pinned: retrieval.pinned,
             recalled: retrieval.recalled,
           },
-          apiConfig.narrativePerson
+          apiConfig.narrativePerson,
+          apiConfig.writingStyle
         );
         const chatMsgs = appendFormatReminder(
           isOpening
             ? [{ role: 'user' as const, content: actionText }]
             : buildChatMessages(workingSave, recentTurns),
           apiConfig.narrativePerson,
-          workingSave.state.identity.gender
+          workingSave.state.identity.gender,
+          apiConfig.writingStyle
         );
         fullRaw = await streamCompletion(
           apiConfig,
@@ -310,6 +322,13 @@ export const GamePlay: React.FC<Props> = ({
       const applied = applyGameStatePayload(snapshotBefore, parsed.payload);
 
       const aiMessageId = 'msg-a-' + Date.now();
+      // 随机事件板：应用本回合 event_updates（新增绑定本回合 ID，便于撤回回滚）
+      const eventResult = applyEventUpdates(
+        workingSave.worldEvents,
+        parsed.payload?.event_updates ?? parsed.payload?.eventUpdates,
+        { turnId: aiMessageId, lifeNumber: applied.nextState.lifeNumber, location: applied.nextState.identity.region }
+      );
+
       const aiMessage: StoryMessage = {
         id: aiMessageId,
         role: 'assistant',
@@ -327,6 +346,10 @@ export const GamePlay: React.FC<Props> = ({
         repairDiag: parsed.parseWarning && repairDiag ? repairDiag : undefined,
         rawAction: actionText,
         memoryRecall: retrieval.snapshot,
+        addedEvents:
+          eventResult.added.length > 0
+            ? eventResult.added.map((e) => ({ id: e.id, title: e.title, category: e.category, risk: e.risk }))
+            : undefined,
       };
 
       // Persist AI-extracted memory_updates to IndexedDB & vectorize asynchronously
@@ -351,6 +374,7 @@ export const GamePlay: React.FC<Props> = ({
         ...workingSave,
         state: applied.nextState,
         messages: [...workingSave.messages, aiMessage],
+        worldEvents: eventResult.events,
         pendingSettlement: applied.triggeredReincarnation ? applied.settlement : null,
         isEnded: applied.ascended ? true : workingSave.isEnded,
         endReason: applied.ascended ? 'ascended' : workingSave.endReason,
@@ -418,6 +442,7 @@ export const GamePlay: React.FC<Props> = ({
       ...save,
       state: restoredState,
       messages: msgs,
+      worldEvents: rollbackWorldEventsByTurnId(save.worldEvents, undoneTurnId),
       pendingSettlement: null,
       updatedAt: Date.now(),
     });
@@ -453,6 +478,7 @@ export const GamePlay: React.FC<Props> = ({
       ...save,
       state: restoredState,
       messages: msgs,
+      worldEvents: rollbackWorldEventsByTurnId(save.worldEvents, replacedTurnId),
       pendingSettlement: null,
       updatedAt: Date.now(),
     };
@@ -498,7 +524,8 @@ export const GamePlay: React.FC<Props> = ({
         });
       }
     });
-    const nextSave = executeReincarnation(save, plan);
+    const reincarnated = executeReincarnation(save, plan);
+    const nextSave: SaveSlot = { ...reincarnated, worldEvents: archiveEventsForNewLife(reincarnated.worldEvents) };
     openingTriggeredForLife.current = '';
     setSettlementModalOpen(false);
     onUpdateSave(nextSave);
@@ -537,6 +564,23 @@ export const GamePlay: React.FC<Props> = ({
             </div>
 
             <div className="flex items-center gap-1.5 font-sans-ui shrink-0">
+              <button
+                type="button"
+                data-testid="open-events-btn"
+                onClick={() => setEventsDrawerOpen(true)}
+                className="relative px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] hover:border-[var(--accent-gold-border)] text-[11px] font-medium flex items-center gap-1"
+              >
+                <Compass className="w-3.5 h-3.5 text-[var(--accent-gold)]" />
+                <span>事件</span>
+                {activeEventCount > 0 && (
+                  <span
+                    data-testid="events-badge"
+                    className="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-[var(--accent-seal)] text-white text-[9px] font-bold leading-4 text-center"
+                  >
+                    {activeEventCount > 99 ? '99+' : activeEventCount}
+                  </span>
+                )}
+              </button>
               <button
                 type="button"
                 onClick={() => setMemoryDrawerOpen(true)}
@@ -703,6 +747,23 @@ export const GamePlay: React.FC<Props> = ({
                       >
                         {d.label}
                       </span>
+                    ))}
+                  </div>
+                )}
+
+                {/* New world events pills */}
+                {msg.addedEvents && msg.addedEvents.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 font-sans-ui">
+                    {msg.addedEvents.map((ev) => (
+                      <button
+                        key={ev.id}
+                        type="button"
+                        data-testid="new-event-pill"
+                        onClick={() => setEventsDrawerOpen(true)}
+                        className="max-w-full truncate px-2 py-0.5 rounded-full text-[11px] font-medium border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] hover:brightness-110 transition"
+                      >
+                        新事件：{ev.title}
+                      </button>
                     ))}
                   </div>
                 )}
@@ -1060,6 +1121,25 @@ export const GamePlay: React.FC<Props> = ({
       )}
 
       {/* Memory Vault Drawer */}
+      <WorldEventsDrawer
+        open={eventsDrawerOpen}
+        events={save.worldEvents ?? []}
+        currentLifeNumber={save.state.lifeNumber}
+        busy={streaming || Boolean(save.pendingSettlement) || Boolean(save.isEnded)}
+        onClose={() => setEventsDrawerOpen(false)}
+        onGoHandle={(ev) => {
+          if (streaming || save.pendingSettlement || save.isEnded) return;
+          setEventsDrawerOpen(false);
+          handleSend('我决定去处理这件事：【' + ev.title + '】——' + ev.summary);
+        }}
+        onDismiss={(ev) => {
+          onUpdateSave({
+            ...save,
+            worldEvents: (save.worldEvents ?? []).map((e) => (e.id === ev.id ? { ...e, status: 'dismissed' as const } : e)),
+            updatedAt: Date.now(),
+          });
+        }}
+      />
       <MemoryVaultDrawer
         open={memoryDrawerOpen}
         saveId={save.id}

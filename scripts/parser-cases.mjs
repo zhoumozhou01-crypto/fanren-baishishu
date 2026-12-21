@@ -73,5 +73,36 @@ for (const open of ['<game_state>', '[game_state]', '【game_state】', '[GAME_S
   check('损坏内容正文不泄露 ' + open, !r.narrative.includes('%%%') && r.narrative === narrative, JSON.stringify(r.narrative));
 }
 
+
+// event_updates 解析
+{
+  const raw = narrative + '\n<game_state>\n' + JSON.stringify({ hp: 90, event_updates: { add: [{ title: '西山荒庙昨夜冒青光', summary: '半夜冒青光', location: '西山', category: '机缘', risk: '高' }], resolve: ['旧事件'] } }) + '\n</game_state>';
+  const r = parseGameResponse(raw);
+  check('event_updates 随 <game_state> 解析保留', !r.parseWarning && r.payload?.event_updates?.add?.[0]?.title === '西山荒庙昨夜冒青光' && r.payload?.event_updates?.resolve?.[0] === '旧事件', JSON.stringify(r.payload));
+}
+{
+  const raw = '[game_state]\n{"hp": 91, "event_updates": {"add": [{"title": "黑市地摊现残缺阵盘"}],}}\n[/game_state]';
+  const r = parseGameResponse(narrative + '\n' + raw);
+  check('方括号标签 + 尾随逗号下 event_updates 保留', r.payload?.event_updates?.add?.[0]?.title === '黑市地摊现残缺阵盘', JSON.stringify(r.payload));
+}
+{
+  const { applyEventUpdates, rollbackWorldEventsByTurnId, archiveEventsForNewLife } = await import('../src/services/worldEvents.ts');
+  let res = applyEventUpdates([], { add: [
+    { title: '黑市地摊现残缺阵盘', category: '机缘', risk: '高' },
+    { title: '码头帮派火并', category: '险情', risk: '低' },
+    { title: '黑市地摊现残缺阵盘' },
+  ] }, { turnId: 't1', lifeNumber: 1, location: '青石镇' });
+  check('事件新增：中文分类/风险映射、地点缺省、同标题去重', res.events.length === 2 && res.added[0].category === 'opportunity' && res.added[0].risk === '高险' && res.added[1].category === 'danger' && res.added[1].risk === '低险' && res.added[0].location === '青石镇' && res.added[1].summary.length > 0, JSON.stringify(res.events));
+  res = applyEventUpdates(res.events, { resolve: ['码头帮派火并'], add: [{ title: '药铺悬赏寻止血草', category: '委托' }] }, { turnId: 't2', lifeNumber: 1, location: '青石镇' });
+  const dock = res.events.find(e => e.title === '码头帮派火并');
+  check('事件了结：按标题标记 resolved 并记录 resolvedTurnId', dock.status === 'resolved' && dock.resolvedTurnId === 't2' && res.events.filter(e => e.status === 'active').length === 2, JSON.stringify(res.events.map(e => [e.title, e.status])));
+  let rb = rollbackWorldEventsByTurnId(res.events, 't2');
+  check('事件回滚：删除本回合新增、恢复被了结事件', !rb.some(e => e.title === '药铺悬赏寻止血草') && rb.find(e => e.title === '码头帮派火并').status === 'active' && !rb.find(e => e.title === '码头帮派火并').resolvedTurnId, JSON.stringify(rb.map(e => [e.title, e.status])));
+  const byId = applyEventUpdates(rb, { resolve: [rb[0].id] }, { turnId: 't3', lifeNumber: 1, location: 'x' });
+  check('事件了结：按 ID 匹配', byId.resolved.length === 1);
+  const arch = archiveEventsForNewLife(rb);
+  check('跨世归档：旧世 active 标为 dismissed', arch.every(e => e.status !== 'active'));
+}
+
 console.log('\nSUMMARY: ' + pass + '/' + (pass + fail) + ' passed');
 process.exit(fail ? 1 : 0);

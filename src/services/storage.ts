@@ -14,6 +14,7 @@ export const DEFAULT_API_CONFIG: ApiConfig = {
   model: 'grok-3-mini',
   temperature: 0.7,
   narrativePerson: 'second',
+  writingStyle: 'plain',
   embedding: { ...DEFAULT_EMBEDDING_CONFIG },
 };
 
@@ -46,6 +47,7 @@ export function loadApiConfig(): ApiConfig {
         parsed?.narrativePerson === 'third' || parsed?.narrativePerson === 'first'
           ? parsed.narrativePerson
           : 'second',
+      writingStyle: parsed?.writingStyle === 'classical' ? 'classical' : 'plain',
       embedding: {
         ...DEFAULT_EMBEDDING_CONFIG,
         ...(parsed?.embedding ?? {}),
@@ -70,7 +72,9 @@ export function loadSaveSlots(): SaveSlot[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    return parsed
+      .map((slot) => ({ ...slot, worldEvents: Array.isArray(slot?.worldEvents) ? slot.worldEvents : [] }))
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   } catch {
     return [];
   }
@@ -171,6 +175,7 @@ export function parseImportedSaveJson(
       pastLives: Array.isArray(candidate.pastLives) ? candidate.pastLives : [],
       compressedMemory: typeof candidate.compressedMemory === 'string' ? candidate.compressedMemory : '',
       pendingSettlement: candidate.pendingSettlement ?? null,
+      worldEvents: Array.isArray(candidate.worldEvents) ? candidate.worldEvents : [],
       isEnded: Boolean(candidate.isEnded),
     };
 

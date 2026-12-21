@@ -17,6 +17,7 @@ export interface EmbeddingConfig {
 }
 
 export type NarrativePerson = 'second' | 'third' | 'first';
+export type WritingStyle = 'plain' | 'classical';
 
 export interface ApiConfig {
   presetId: string;
@@ -27,6 +28,8 @@ export interface ApiConfig {
   temperature: number;
   /** 叙事人称：second 第二人称（你，默认）/ third 第三人称（他/她）/ first 第一人称（我） */
   narrativePerson?: NarrativePerson;
+  /** 正文文风：plain 通俗大白话（默认）/ classical 典雅古风 */
+  writingStyle?: WritingStyle;
   embedding: EmbeddingConfig;
 }
 
@@ -229,6 +232,48 @@ export interface GameStatePayload {
   ascended?: boolean;
   settlement?: Partial<SettlementData> | null;
   notes?: string[];
+  event_updates?: EventUpdatesInput | EventUpdateAddInput[];
+  eventUpdates?: EventUpdatesInput | EventUpdateAddInput[];
+}
+
+export type WorldEventCategory = 'opportunity' | 'danger' | 'rumor' | 'commission' | 'realm';
+export type WorldEventRisk = '低险' | '中险' | '高险';
+export type WorldEventStatus = 'active' | 'resolved' | 'dismissed';
+
+export interface WorldEvent {
+  id: string;
+  title: string;
+  summary: string;
+  location: string;
+  category: WorldEventCategory;
+  risk: WorldEventRisk;
+  status: WorldEventStatus;
+  lifeNumber: number;
+  createdTurnId?: string;
+  resolvedTurnId?: string;
+  createdAt: number;
+}
+
+export interface EventUpdateAddInput {
+  id?: string;
+  title?: string;
+  summary?: string;
+  description?: string;
+  location?: string;
+  category?: string;
+  risk?: string;
+}
+
+export interface EventUpdatesInput {
+  add?: Array<EventUpdateAddInput | string>;
+  resolve?: Array<string | { id?: string; title?: string }>;
+}
+
+export interface AddedEventPill {
+  id: string;
+  title: string;
+  category?: WorldEventCategory;
+  risk?: WorldEventRisk;
 }
 
 export interface StoryMessage {
@@ -245,6 +290,8 @@ export interface StoryMessage {
   rawTail?: string;
   /** 仅解析异常且静默补抽失败时保存的补抽诊断摘要 */
   repairDiag?: string;
+  /** 本回合新增的随机事件（正文底部胶囊提示） */
+  addedEvents?: AddedEventPill[];
   rawAction?: string;
   memoryRecall?: MemoryRecallSnapshot;
 }
@@ -269,6 +316,8 @@ export interface SaveSlot {
   pastLives: PastLifeRecord[];
   compressedMemory: string;
   pendingSettlement: SettlementData | null;
+  /** 随机事件板（世间奇遇 / 江湖传闻） */
+  worldEvents?: WorldEvent[];
   isEnded: boolean;
   endReason?: 'ascended' | 'exhausted_100';
 }

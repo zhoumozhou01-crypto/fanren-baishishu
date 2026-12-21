@@ -36,6 +36,7 @@ function hydrateConfig(config: ApiConfig): ApiConfig {
         ? config.narrativePerson
         : 'second',
     ...config,
+    writingStyle: config.writingStyle === 'classical' ? 'classical' : 'plain',
     embedding: {
       ...DEFAULT_EMBEDDING_CONFIG,
       ...(config.embedding ?? {}),
@@ -419,6 +420,47 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, config, onClose, onSav
                     data-person={opt.id}
                     onClick={() => setDraft((prev) => ({ ...prev, narrativePerson: opt.id }))}
                     className={`min-w-0 px-1.5 py-2 rounded-xl border text-center cursor-pointer touch-manipulation select-none transition ${
+                      active
+                        ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    <div className="pointer-events-none text-[11px] font-bold leading-tight truncate">{opt.label}</div>
+                    <div className="pointer-events-none text-[10px] leading-tight opacity-85 truncate">{opt.sub}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Writing style */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs font-medium text-[var(--text-secondary)]">正文文风</label>
+              <span className="text-[10px] text-[var(--text-muted)]">控制剧情正文的写作风格</span>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="正文文风"
+              data-testid="writing-style-group"
+              className="grid grid-cols-2 gap-1.5"
+            >
+              {(
+                [
+                  { id: 'plain', label: '通俗大白话（推荐）', sub: '一眼看懂，直接讲透' },
+                  { id: 'classical', label: '典雅古风', sub: '白描冷峻仙侠风' },
+                ] as const
+              ).map((opt) => {
+                const active = (draft.writingStyle ?? 'plain') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    data-style={opt.id}
+                    onClick={() => setDraft((prev) => ({ ...prev, writingStyle: opt.id }))}
+                    className={`min-w-0 px-2 py-2 rounded-xl border text-center cursor-pointer touch-manipulation select-none transition ${
                       active
                         ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
                         : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'

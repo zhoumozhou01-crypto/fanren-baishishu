@@ -10,7 +10,8 @@ import {
   STATIC_OUTPUT_PROTOCOL_PREFIX,
 } from './worldbook';
 import { MEMORY_CATEGORY_META, type ScoredMemoryItem } from '../services/memoryRag';
-import type { MemoryItem, NarrativePerson, SaveSlot } from '../types/game';
+import type { MemoryItem, NarrativePerson, SaveSlot, WritingStyle } from '../types/game';
+import { buildActiveEventsContext } from '../services/worldEvents';
 
 export interface ChatMessage {
   role: 'user' | 'assistant';
@@ -129,7 +130,7 @@ ${recalledMemoriesText}
 ${pastLivesText}${save.compressedMemory ? `\n\n本世早年压缩纪要：\n${save.compressedMemory}` : ''}
 
 【正文排版建议】
-正文中人物说话请使用中文双引号“……”；对重要人名、境界、功法宝物、关键线索与交易数额可适度使用 **重点** 或【专名】标注（每段控制在 2~5 处，保持古典克制质感）。`;
+正文中人物说话请使用中文双引号“……”；对重要人名、境界、功法宝物、关键线索与交易数额可适度使用 **重点** 或【专名】标注（每段控制在 2~5 处，保持古典克制质感）。${buildActiveEventsContext(save.worldEvents, s.lifeNumber)}`;
 }
 
 export function normalizeNarrativePerson(p: unknown): NarrativePerson {
@@ -171,14 +172,15 @@ export const STYLE_TAIL_REMINDER =
 export function buildSystemPrompt(
   save: SaveSlot,
   memoryContext?: PromptMemoryContext,
-  narrativePerson?: NarrativePerson
+  narrativePerson?: NarrativePerson,
+  writingStyle?: WritingStyle
 ): string {
   return `${SYSTEM_PROMPT_STATIC_PREFIX}
 ${buildDynamicContextBlock(save, memoryContext)}
 
 ${buildPersonRule(narrativePerson, save.state.identity.gender)}
 
-${STYLE_RULE_BLOCK}`;
+${buildStyleRule(writingStyle)}`;
 }
 
 export function buildChatMessages(save: SaveSlot, maxTurns = 6): ChatMessage[] {
@@ -200,9 +202,10 @@ export const GAME_STATE_FORMAT_REMINDER =
 export function appendFormatReminder(
   messages: ChatMessage[],
   narrativePerson?: NarrativePerson,
-  gender?: string
+  gender?: string,
+  writingStyle?: WritingStyle
 ): ChatMessage[] {
-  const reminder = `（${GAME_STATE_FORMAT_REMINDER.slice(1, -1)}${shortPersonRule(narrativePerson, gender)}${STYLE_TAIL_REMINDER}）`;
+  const reminder = `（${GAME_STATE_FORMAT_REMINDER.slice(1, -1)}${shortPersonRule(narrativePerson, gender)}${styleTailReminder(writingStyle)}）`;
   const out = messages.map((m) => ({ ...m }));
   const last = out[out.length - 1];
   if (last && last.role === 'user') {
@@ -211,4 +214,27 @@ export function appendFormatReminder(
   }
   out.push({ role: 'user', content: reminder });
   return out;
+}
+
+export function normalizeWritingStyle(v: unknown): WritingStyle {
+  return v === 'classical' ? 'classical' : 'plain';
+}
+
+/** 通俗大白话网文风铁律（默认，动态区，不改动静态世界书前缀） */
+export const PLAIN_STYLE_RULE_BLOCK = `【通俗大白话网文风铁律】
+1. 大白话讲透事情：用顺口、直白、通俗易懂的现代网文白话来写修仙故事（像《凡人修仙传》那样好懂），一眼看懂、不打哑谜。严禁写半文言医案、晦涩古文、故作高深的谜语或云里雾里的暗喻。
+2. 直接交代关键信息：遇到物品、丹药、功法、线索或危险时，用大白话直接说明它有什么用、值多少钱、有什么风险或和谁有关，绝不绕弯子让玩家猜谜。
+3. 对话口语自然、少水细节：人物说话直接接地气（不出现现代网络热梗即可），不要花大段篇幅抠煎药步骤、草木细节等琐碎慢动作，把字数用在推进剧情、冲突、机缘与明确抉择上。
+4. 篇幅与段落：每回合正文约 600~1000 字，每段简短利落（2~3 句一段），让玩家在手机上扫一眼就能看懂全貌。
+5. 严禁 AI 套话与战报说明腔：严禁以「你没有……」作为段落起手式（尤其是首段第一句），避免反复堆砌「骤然」「微微」「不由得」「一丝」等口水词；严禁在正文里夹带【真实判定】、战报小标题、风险核定清单或系统说明书腔；所有数值与物品变化均交由末尾隐藏的 <game_state> 处理。`;
+
+export const PLAIN_STYLE_TAIL_REMINDER =
+  '正文用通俗直白的大白话网文风，把事情和关键信息直接讲透、不打哑谜，约 600~1000 字，每段 2~3 句；勿以「你没有…」起手，勿堆砌「骤然」「微微」等口水词，勿写战报说明腔或【真实判定】。';
+
+export function buildStyleRule(style: unknown): string {
+  return normalizeWritingStyle(style) === 'classical' ? STYLE_RULE_BLOCK : PLAIN_STYLE_RULE_BLOCK;
+}
+
+export function styleTailReminder(style: unknown): string {
+  return normalizeWritingStyle(style) === 'classical' ? STYLE_TAIL_REMINDER : PLAIN_STYLE_TAIL_REMINDER;
 }

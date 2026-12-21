@@ -396,6 +396,51 @@ ${JSON.stringify(payload)}
 </game_state>`;
 }
 
+/** 离线演示模式：为示例回复补充随机事件板更新 */
+function withMockEvents(save: SaveSlot, userAction: string, isOpening: boolean, full: string): string {
+  const start = full.lastIndexOf('<game_state>');
+  const end = full.lastIndexOf('</game_state>');
+  if (start === -1 || end === -1) return full;
+  let payload: Record<string, unknown>;
+  try {
+    payload = JSON.parse(full.slice(start + '<game_state>'.length, end));
+  } catch {
+    return full;
+  }
+  const region = save.state.identity.region || '青石镇';
+  const life = save.state.lifeNumber;
+  const active = (save.worldEvents ?? []).filter((e) => e.status === 'active' && e.lifeNumber === life);
+  const turn = save.messages.filter((m) => m.role === 'assistant').length;
+  const add: Array<Record<string, string>> = [];
+  const resolve: string[] = [];
+  const pool = [
+    { title: '西山荒庙昨夜冒青光', summary: '有樵夫说西山荒庙半夜冒出青光，可能藏着前人留下的东西，但也可能有野兽或歹人蹲守。', location: '西山荒庙', category: 'opportunity', risk: '中险' },
+    { title: '黑市地摊现残缺阵盘', summary: '城西黑市有个散修在低价甩卖一块残缺聚灵阵盘，可能是捡漏好机会，但也可能是赃物引来追杀。', location: region, category: 'opportunity', risk: '中险' },
+    { title: '药铺掌柜悬赏寻止血草', summary: '镇上药铺掌柜出三两银子收购止血草，去后山采就行，路上有狼，注意安全。', location: region, category: 'commission', risk: '低险' },
+    { title: '码头有帮派夜里火并', summary: '听说两个帮派要在码头夜里火并，凑热闹可能被卷进去，也可能捡到掉落的财物。', location: region + '码头', category: 'danger', risk: '高险' },
+    { title: '传闻北边有仙师收徒', summary: '江湖传闻北边一个小宗门下月开山收徒，去得早机会大，但路途远、盘缠要备足。', location: '北边山门', category: 'rumor', risk: '低险' },
+  ];
+  const exists = (t: string) => (save.worldEvents ?? []).some((e) => e.title === t && e.lifeNumber === life);
+  const pick = () => pool.find((p) => !exists(p.title) && !add.some((a) => a.title === p.title));
+  const m = userAction.match(/我决定去处理这件事：【(.+?)】/);
+  if (isOpening || active.length === 0) {
+    for (let i = 0; i < 2; i++) {
+      const p = pick();
+      if (p) add.push(p);
+    }
+  } else if (m) {
+    const target = active.find((e) => e.title === m[1]);
+    if (target) resolve.push(target.id);
+    const p = pick();
+    if (p) add.push(p);
+  } else if (turn % 2 === 0) {
+    const p = pick();
+    if (p) add.push(p);
+  }
+  if (add.length > 0 || resolve.length > 0) payload.event_updates = { add, resolve };
+  return full.slice(0, start) + '<game_state>\n' + JSON.stringify(payload) + '\n</game_state>' + full.slice(end + '</game_state>'.length);
+}
+
 export async function streamMockCompletion(
   save: SaveSlot,
   userAction: string,
@@ -403,7 +448,7 @@ export async function streamMockCompletion(
   onChunk: (fullTextSoFar: string) => void,
   signal?: AbortSignal
 ): Promise<string> {
-  const full = buildMockResponse(save, userAction, isOpening);
+  const full = withMockEvents(save, userAction, isOpening, buildMockResponse(save, userAction, isOpening));
   let cursor = 0;
   const step = 12;
   while (cursor < full.length) {

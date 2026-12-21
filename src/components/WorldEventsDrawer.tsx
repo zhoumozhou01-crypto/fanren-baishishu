@@ -1,0 +1,160 @@
+import React, { useState } from 'react';
+import { Compass, MapPin, X } from 'lucide-react';
+import type { WorldEvent } from '../types/game';
+import { WORLD_EVENT_CATEGORY_META, WORLD_EVENT_RISK_CLS } from '../services/worldEvents';
+
+interface Props {
+  open: boolean;
+  events: WorldEvent[];
+  currentLifeNumber: number;
+  busy: boolean;
+  onClose: () => void;
+  onGoHandle: (event: WorldEvent) => void;
+  onDismiss: (event: WorldEvent) => void;
+}
+
+export const WorldEventsDrawer: React.FC<Props> = ({
+  open,
+  events,
+  currentLifeNumber,
+  busy,
+  onClose,
+  onGoHandle,
+  onDismiss,
+}) => {
+  const [tab, setTab] = useState<'active' | 'done'>('active');
+  if (!open) return null;
+  const list = Array.isArray(events) ? events : [];
+  const active = list.filter((e) => e.status === 'active' && e.lifeNumber === currentLifeNumber);
+  const done = list
+    .filter((e) => e.status !== 'active')
+    .sort((a, b) => b.createdAt - a.createdAt);
+  const shown = tab === 'active' ? [...active].sort((a, b) => b.createdAt - a.createdAt) : done;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-black/75 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-label="随机事件板"
+      data-testid="world-events-drawer"
+      onClick={onClose}
+    >
+      <div
+        className="scroll-card w-full max-w-md h-full flex flex-col border-l border-[var(--accent-gold-border)]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="safe-top px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Compass className="w-4 h-4 text-[var(--accent-gold)] shrink-0" />
+            <h2 className="text-base font-bold text-[var(--text-primary)] truncate">随机事件板</h2>
+            <span className="text-[10px] text-[var(--text-muted)] font-sans-ui truncate">世间奇遇 · 江湖传闻</span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            aria-label="关闭事件板"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="px-4 pt-3 pb-2 grid grid-cols-2 gap-1.5 font-sans-ui">
+          {(
+            [
+              { id: 'active', label: '待处理 (' + active.length + ')' },
+              { id: 'done', label: '已了结 (' + done.length + ')' },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              data-testid={'events-tab-' + t.id}
+              onClick={() => setTab(t.id)}
+              className={
+                'py-1.5 rounded-xl border text-xs font-bold transition ' +
+                (tab === t.id
+                  ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]')
+              }
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex-1 overflow-y-auto overflow-x-hidden px-4 pb-4 space-y-2.5">
+          {tab === 'active' && (
+            <p className="text-[11px] text-[var(--text-muted)] font-sans-ui leading-relaxed">
+              没处理的事件会一直留在这里，不会自己消失。点「前往处理」会直接把剧情带进这件事。
+            </p>
+          )}
+          {shown.length === 0 && (
+            <div className="py-10 text-center text-xs text-[var(--text-muted)] font-sans-ui">
+              {tab === 'active' ? '暂时没有待处理的事件，随着剧情推进会刷出新的奇遇和传闻。' : '还没有已了结的事件。'}
+            </div>
+          )}
+          {shown.map((ev) => {
+            const cat = WORLD_EVENT_CATEGORY_META[ev.category] ?? WORLD_EVENT_CATEGORY_META.rumor;
+            return (
+              <article
+                key={ev.id}
+                data-testid="world-event-card"
+                data-event-title={ev.title}
+                className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3.5 py-3 space-y-2"
+              >
+                <div className="flex items-center gap-1.5 flex-wrap font-sans-ui text-[10px]">
+                  <span className={'px-1.5 py-0.5 rounded-md border font-bold ' + cat.cls}>{cat.label}</span>
+                  <span className={'px-1.5 py-0.5 rounded-md border font-bold ' + (WORLD_EVENT_RISK_CLS[ev.risk] ?? '')}>{ev.risk}</span>
+                  {ev.lifeNumber !== currentLifeNumber && (
+                    <span className="px-1.5 py-0.5 rounded-md border border-[var(--border-subtle)] text-[var(--text-muted)]">
+                      第 {ev.lifeNumber} 世
+                    </span>
+                  )}
+                  {ev.status !== 'active' && (
+                    <span
+                      className={
+                        'ml-auto px-1.5 py-0.5 rounded-md border ' +
+                        (ev.status === 'resolved'
+                          ? 'border-[var(--accent-jade)]/40 text-[var(--accent-jade)]'
+                          : 'border-[var(--border-subtle)] text-[var(--text-muted)]')
+                      }
+                    >
+                      {ev.status === 'resolved' ? '已了结' : '已放弃'}
+                    </span>
+                  )}
+                </div>
+                <h3 className="text-sm font-bold text-[var(--text-primary)] leading-snug break-words">{ev.title}</h3>
+                <div className="flex items-center gap-1 text-[11px] text-[var(--text-muted)] font-sans-ui">
+                  <MapPin className="w-3 h-3 shrink-0" />
+                  <span className="truncate">{ev.location}</span>
+                </div>
+                <p className="text-xs text-[var(--text-secondary)] leading-relaxed break-words">{ev.summary}</p>
+                {ev.status === 'active' && ev.lifeNumber === currentLifeNumber && (
+                  <div className="flex items-center gap-2 pt-1 font-sans-ui">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => onGoHandle(ev)}
+                      className="flex-1 py-2 rounded-xl bg-[var(--accent-gold)] text-[#14100b] text-xs font-bold disabled:opacity-40 active:scale-[0.98] transition"
+                    >
+                      前往处理
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDismiss(ev)}
+                      className="px-3 py-2 rounded-xl border border-[var(--border-subtle)] text-[var(--text-secondary)] text-xs hover:text-[var(--text-primary)] transition"
+                    >
+                      暂不理会 / 放弃
+                    </button>
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};
