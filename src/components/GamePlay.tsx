@@ -239,10 +239,13 @@ export const GamePlay: React.FC<Props> = ({
       }
 
       let parsed = parseGameResponse(fullRaw);
+      // 主模型返回空正文（触发空正文兜底）：跳过静默补抽，不推进状态、不写记忆、不标红框
+      const emptyNarrativeTurn =
+        !fullRaw.trim() || isEmptyNarrative(stripGameStateForDisplay(fullRaw)) || isEmptyNarrative(parsed.narrative);
 
       // 状态标签漏写/严重残缺：真实大模型模式下发起一次轻量静默补抽
       let repairDiag: string | undefined;
-      if (parsed.parseWarning && !parsed.payload && apiConfig.apiKey.trim()) {
+      if (!emptyNarrativeTurn && parsed.parseWarning && !parsed.payload && apiConfig.apiKey.trim()) {
         const st = snapshotBefore;
         const summary = [
           '姓名：' + st.identity.name + '（' + st.identity.gender + '）',
@@ -294,6 +297,14 @@ export const GamePlay: React.FC<Props> = ({
         }
         // 补抽期间切档或离开页面：不写入存档
         if (!mountedRef.current || saveIdRef.current !== workingSave.id) return;
+      }
+
+      if (emptyNarrativeTurn) {
+        parsed = {
+          narrative: isEmptyNarrative(parsed.narrative) ? parsed.narrative.trim() || '（天机晦暗，未得回应。）' : '（天机晦暗，未得回应。）',
+          payload: null,
+          parseWarning: false,
+        };
       }
 
       const applied = applyGameStatePayload(snapshotBefore, parsed.payload);
