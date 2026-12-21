@@ -97,7 +97,7 @@ export const NpcBookDrawer: React.FC<Props> = ({
   const openHeroPrompt = () => {
     setPromptTarget({
       title: `绘制第 ${state.lifeNumber} 世主角形象`,
-      initialPrompt: buildProtagonistPortraitPrompt(state, resolvedImg.stylePrompt),
+      initialPrompt: buildProtagonistPortraitPrompt(state, resolvedImg.stylePrompt, { model: resolvedImg.model }),
       imageKey: heroKey,
     });
   };
@@ -106,7 +106,7 @@ export const NpcBookDrawer: React.FC<Props> = ({
     const key = npc.imageKey || npcPortraitKey(saveId, npc.id);
     setPromptTarget({
       title: `绘制「${npc.name}」古风立绘`,
-      initialPrompt: buildNpcPortraitPrompt(npc, resolvedImg.stylePrompt),
+      initialPrompt: buildNpcPortraitPrompt(npc, resolvedImg.stylePrompt, { model: resolvedImg.model }),
       imageKey: key,
       npcId: npc.id,
     });
@@ -208,12 +208,13 @@ export const NpcBookDrawer: React.FC<Props> = ({
                   <button
                     type="button"
                     data-testid="protagonist-portrait-img-btn"
-                    onClick={() =>
+                    onClick={(e) => {
+                      e.stopPropagation();
                       setLightbox({
                         src: heroPortrait.dataUrl,
                         title: `第 ${state.lifeNumber} 世 · ${state.identity.name}`,
-                      })
-                    }
+                      });
+                    }}
                     className="group relative w-48 aspect-[3/4] rounded-2xl overflow-hidden border border-[var(--accent-gold-border)] shadow-lg"
                   >
                     <img
@@ -338,9 +339,10 @@ export const NpcBookDrawer: React.FC<Props> = ({
                           <button
                             type="button"
                             data-testid="npc-portrait-img-btn"
-                            onClick={() =>
-                              setLightbox({ src: portrait.dataUrl, title: `${npc.name} · ${npc.title}` })
-                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setLightbox({ src: portrait.dataUrl, title: `${npc.name} · ${npc.title}` });
+                            }}
                             className="shrink-0 w-[68px] h-[90px] rounded-xl overflow-hidden border border-[var(--accent-gold-border)] shadow-xs"
                           >
                             <img

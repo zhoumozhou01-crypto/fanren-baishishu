@@ -24,7 +24,7 @@ import {
   getSingleLifeOptionMeta,
 } from '../data/worldRules';
 import type { CharacterState, PastLifeRecord } from '../types/game';
-import { AncientSilhouette } from './PortraitPromptModal';
+import { AncientSilhouette, PortraitLightbox } from './PortraitPromptModal';
 
 interface Props {
   open: boolean;
@@ -53,6 +53,7 @@ export const AttributesDrawer: React.FC<Props> = ({
   const [draft, setDraft] = useState<CharacterState>(state);
   const [newSkillName, setNewSkillName] = useState('');
   const [newKarmaTitle, setNewKarmaTitle] = useState('');
+  const [portraitLightboxOpen, setPortraitLightboxOpen] = useState(false);
 
   if (!open) return null;
 
@@ -156,9 +157,11 @@ export const AttributesDrawer: React.FC<Props> = ({
               {protagonistPortraitUrl ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenProtagonistPortrait();
+                  data-testid="attr-protagonist-portrait-img-btn"
+                  aria-label="查看主角立绘大图"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPortraitLightboxOpen(true);
                   }}
                   className="shrink-0 w-14 h-[72px] rounded-xl overflow-hidden border border-[var(--accent-gold-border)]"
                 >
@@ -669,6 +672,11 @@ export const AttributesDrawer: React.FC<Props> = ({
           )}
         </div>
       </div>
+      <PortraitLightbox
+        src={portraitLightboxOpen && protagonistPortraitUrl ? protagonistPortraitUrl : null}
+        title={`第 ${s.lifeNumber} 世 · ${s.identity.name}`}
+        onClose={() => setPortraitLightboxOpen(false)}
+      />
     </div>
   );
 };

@@ -7,8 +7,22 @@ export const DEFAULT_IMAGE_GEN_CONFIG: ImageGenConfig = {
   apiKey: '',
   model: 'Kwai-Kolors/Kolors',
   size: '768x1024',
-  stylePrompt: '东方古典暗黑仙侠水墨厚涂立绘，精致古风服饰，氛围光影，无文字水印',
+  stylePrompt: '东方古典仙侠水墨厚涂立绘，精致古风服饰，清冷仙侠光影，五官清晰，柔和轮廓光，无文字水印',
 };
+
+/** 旧版默认画风前缀（含「暗黑」，易导致 NAI 欠曝发黑），加载时自动迁移为新默认 */
+export const LEGACY_DEFAULT_STYLE_PROMPT = '东方古典暗黑仙侠水墨厚涂立绘，精致古风服饰，氛围光影，无文字水印';
+
+export function migrateStylePrompt(stylePrompt: string | undefined | null): string {
+  if (typeof stylePrompt !== 'string' || !stylePrompt.trim()) return DEFAULT_IMAGE_GEN_CONFIG.stylePrompt;
+  if (stylePrompt.trim() === LEGACY_DEFAULT_STYLE_PROMPT) return DEFAULT_IMAGE_GEN_CONFIG.stylePrompt;
+  return stylePrompt;
+}
+
+/** 判定是否为 Tag 风格生图模型（NovelAI / FLUX 等），此类模型优先使用英文 Tag 提示词 */
+export function isTagStyleImageModel(model: string | undefined | null): boolean {
+  return /nai|novelai|flux/i.test(model || '');
+}
 
 export const IMAGE_GEN_MODEL_PRESETS = [
   'Kwai-Kolors/Kolors',
@@ -25,6 +39,7 @@ export function resolveImageGenConfig(apiConfig: ApiConfig): ResolvedImageGenCon
     ...DEFAULT_IMAGE_GEN_CONFIG,
     ...(apiConfig.imageGen ?? {}),
   };
+  cfg.stylePrompt = migrateStylePrompt(cfg.stylePrompt);
   let baseUrl = cfg.baseUrl;
   let apiKey = cfg.apiKey;
   if (cfg.keySource === 'chat') {
@@ -306,7 +321,9 @@ export async function testImageGenConnection(apiConfig: ApiConfig): Promise<{
 }> {
   try {
     const resolved = resolveImageGenConfig(apiConfig);
-    const prompt = `${resolved.stylePrompt}，青年剑客半身像，青衫负剑`;
+    const prompt = isTagStyleImageModel(resolved.model)
+      ? '1boy, male focus, solo, young man, upper body portrait, clear face, detailed eyes, traditional ancient chinese xianxia hanfu robe, holding sword, ink wash illustration style, soft rim lighting, cinematic lighting, misty mountain background, masterpiece, best quality, very aesthetic, no text, no watermark'
+      : `${migrateStylePrompt(resolved.stylePrompt)}，青年剑客半身像，青衫负剑，五官清晰`;
     const result = await generatePortraitImage(apiConfig, prompt);
     const sec = (result.durationMs / 1000).toFixed(1);
     const sizeTip = result.isExternalUrl

@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import React, { useEffect, useState } from 'react';
 import { Image as ImageIcon, Loader2, Palette, Settings, Sparkles, X } from 'lucide-react';
 import {
@@ -108,7 +109,10 @@ export const PortraitPromptModal: React.FC<PromptModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      onClick={() => !generating && onClose()}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (!generating) onClose();
+      }}
     >
       <div
         className="scroll-card modal-pop-in w-full max-w-md rounded-t-2xl sm:rounded-2xl border-[var(--accent-gold-border)] overflow-hidden font-sans-ui"
@@ -233,22 +237,30 @@ export const PortraitLightbox: React.FC<{
   title: string;
   onClose: () => void;
 }> = ({ src, title, onClose }) => {
-  if (!src) return null;
-  return (
+  if (!src || typeof document === 'undefined') return null;
+  // 通过 Portal 挂到 body：彻底脱离抽屉遮罩的 React 事件冒泡链，关闭灯箱绝不误关侧边栏
+  return createPortal(
     <div
       data-testid="portrait-lightbox"
-      className="fixed inset-0 z-[75] flex flex-col items-center justify-center bg-black/85 modal-backdrop-blur p-4"
+      className="fixed inset-0 z-[80] flex flex-col items-center justify-center bg-black/85 modal-backdrop-blur p-4"
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      onClick={onClose}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClose();
+      }}
     >
       <div className="relative max-w-sm w-full" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-2 px-1 font-sans-ui">
           <span className="text-sm font-bold text-white/95 truncate">{title}</span>
           <button
             type="button"
-            onClick={onClose}
+            data-testid="portrait-lightbox-close"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClose();
+            }}
             className="p-1.5 rounded-lg bg-white/10 text-white hover:bg-white/20"
             aria-label="关闭大图预览"
           >
@@ -261,6 +273,7 @@ export const PortraitLightbox: React.FC<{
           className="w-full max-h-[75dvh] object-contain rounded-2xl border border-[var(--accent-gold-border)] shadow-2xl bg-[var(--bg-surface)]"
         />
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

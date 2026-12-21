@@ -1,5 +1,5 @@
 import { DEFAULT_EMBEDDING_CONFIG } from './memoryRag';
-import { DEFAULT_IMAGE_GEN_CONFIG } from './imageGenClient';
+import { DEFAULT_IMAGE_GEN_CONFIG, migrateStylePrompt } from './imageGenClient';
 import { stripPortraitsForExport } from './npcBook';
 import { sanitizeMemoryItem } from './memoryDb';
 import type { ApiConfig, MemoryItem, SaveSlot, ThemeMode } from '../types/game';
@@ -58,6 +58,7 @@ export function loadApiConfig(): ApiConfig {
       imageGen: {
         ...DEFAULT_IMAGE_GEN_CONFIG,
         ...(parsed?.imageGen ?? {}),
+        stylePrompt: migrateStylePrompt(parsed?.imageGen?.stylePrompt ?? DEFAULT_IMAGE_GEN_CONFIG.stylePrompt),
       },
     };
   } catch {

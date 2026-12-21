@@ -1,3 +1,11 @@
+/** 判定是否为 Tag 风格生图模型（NovelAI / FLUX 等） */
+export function isTagStyleImageModel(model: string | undefined | null): boolean {
+  return /nai|novelai|flux/i.test(model || '');
+}
+
+const DEFAULT_STYLE_PROMPT_FOR_TAGS = '东方古典仙侠水墨厚涂立绘，精致古风服饰，清冷仙侠光影，五官清晰，柔和轮廓光，无文字水印';
+const LEGACY_STYLE_PROMPT_FOR_TAGS = '东方古典暗黑仙侠水墨厚涂立绘，精致古风服饰，氛围光影，无文字水印';
+
 import type {
   CharacterState,
   NpcChangePill,
@@ -354,7 +362,19 @@ export function buildNpcsContext(npcs: NpcProfile[] | undefined, lifeNumber: num
 }
 
 /** 自动拼接主角古风立绘中文 Prompt */
-export function buildProtagonistPortraitPrompt(state: CharacterState, stylePrompt: string): string {
+export interface PortraitPromptOptions {
+  /** 当前生图模型 ID：匹配 nai / novelai / flux 时输出英文 Tag 版提示词 */
+  model?: string;
+}
+
+export function buildProtagonistPortraitPrompt(
+  state: CharacterState,
+  stylePrompt: string,
+  options?: PortraitPromptOptions
+): string {
+  if (isTagStyleImageModel(options?.model)) {
+    return buildProtagonistTagPrompt(state, stylePrompt);
+  }
   const gender = state.identity.gender || '男';
   const ageDesc =
     state.age < 22 ? '少年/青年容貌' : state.age < 40 ? '青壮年容貌' : state.age < 60 ? '中年沉稳容貌' : '苍老仙风道骨';
@@ -364,7 +384,7 @@ export function buildProtagonistPortraitPrompt(state: CharacterState, stylePromp
     .map((k) => k.name)
     .join('、');
   const parts = [
-    stylePrompt.trim() || '东方古典暗黑仙侠水墨厚涂立绘，精致古风服饰，氛围光影，无文字水印',
+    stylePrompt.trim() || '东方古典仙侠水墨厚涂立绘，精致古风服饰，清冷仙侠光影，五官清晰，柔和轮廓光，无文字水印',
     `单人半身或全身肖像，${gender}性修仙者，约${state.age}岁（${ageDesc}）`,
     `境界气质：${state.realm}`,
     state.identity.origin ? `出身背景：${state.identity.origin}` : '',
@@ -376,10 +396,17 @@ export function buildProtagonistPortraitPrompt(state: CharacterState, stylePromp
 }
 
 /** 自动拼接 NPC 古风立绘中文 Prompt */
-export function buildNpcPortraitPrompt(npc: NpcProfile, stylePrompt: string): string {
+export function buildNpcPortraitPrompt(
+  npc: NpcProfile,
+  stylePrompt: string,
+  options?: PortraitPromptOptions
+): string {
+  if (isTagStyleImageModel(options?.model)) {
+    return buildNpcTagPrompt(npc, stylePrompt);
+  }
   const tier = getAffinityTier(npc.affinity);
   const parts = [
-    stylePrompt.trim() || '东方古典暗黑仙侠水墨厚涂立绘，精致古风服饰，氛围光影，无文字水印',
+    stylePrompt.trim() || '东方古典仙侠水墨厚涂立绘，精致古风服饰，清冷仙侠光影，五官清晰，柔和轮廓光，无文字水印',
     `单人半身或全身肖像，角色「${npc.name}」`,
     npc.gender && npc.gender !== '未知' ? `${npc.gender}性` : '',
     npc.title ? `身份：${npc.title}` : '',
@@ -407,4 +434,119 @@ export function stripPortraitsForExport(slot: SaveSlot): SaveSlot {
     ...slot,
     npcs: cleanNpcs,
   };
+}
+
+// ── Tag 风格（NovelAI / FLUX）英文提示词拼装 ──
+const TAG_QUALITY_SUFFIX =
+  'ink wash illustration style, soft rim lighting, cinematic lighting, misty mountain background, masterpiece, best quality, very aesthetic, no text, no watermark';
+
+function genderTags(gender: string | undefined): { gender: string; kind: 'm' | 'f' | 'u' } {
+  const g = (gender || '').trim();
+  if (g.includes('女')) return { gender: '1girl, female focus', kind: 'f' };
+  if (g.includes('男')) return { gender: '1boy, male focus', kind: 'm' };
+  return { gender: '1person', kind: 'u' };
+}
+
+function ageTagByNumber(age: number, kind: 'm' | 'f' | 'u'): string {
+  if (age < 16) return kind === 'f' ? 'young girl' : kind === 'm' ? 'teenage boy' : 'teenager';
+  if (age < 30) return kind === 'f' ? 'young woman' : kind === 'm' ? 'young man' : 'young adult';
+  if (age < 55) return kind === 'f' ? 'mature female' : kind === 'm' ? 'mature male' : 'mature';
+  return kind === 'f' ? 'elderly woman' : kind === 'm' ? 'elderly man' : 'elderly';
+}
+
+function ageTagByText(text: string, kind: 'm' | 'f' | 'u'): string {
+  if (/老|白发|花白|苍苍|鹤发/.test(text)) return ageTagByNumber(70, kind);
+  if (/中年/.test(text)) return ageTagByNumber(45, kind);
+  if (/孩童|幼|少年|少女|稚/.test(text)) return ageTagByNumber(14, kind);
+  return ageTagByNumber(24, kind);
+}
+
+function outfitTag(text: string): string {
+  const martial = /武者|武夫|镖师|武士|侠客|劲装|护卫|杀手|刺客/.test(text);
+  const taoist = /道士|道人|道长|道姑|道袍|观主/.test(text);
+  const monk = /僧|和尚|尼姑/.test(text);
+  const sect = /宗|门|修士|仙子|仙|修/.test(text);
+  const common = /掌柜|商|铁匠|农夫|药童|伙计|村|猎户|樵夫|凡人|郎中|大夫/.test(text);
+  if (martial) return 'martial artist tunic, traditional ancient chinese clothing';
+  if (taoist) return 'taoist robe, traditional ancient chinese clothing';
+  if (monk) return 'monk robe, traditional ancient chinese clothing';
+  if (common && !sect) return 'traditional ancient chinese clothing, simple hanfu';
+  return 'traditional ancient chinese xianxia hanfu robe';
+}
+
+function realmAuraTag(realm: string | undefined): string {
+  const r = realm || '';
+  if (/仙人|真仙|飞升/.test(r)) return 'immortal aura, radiant ethereal glow, divine presence';
+  if (/化神|炼虚|合体|大乘|渡劫/.test(r)) return 'transcendent aura, ethereal glow, majestic presence';
+  if (/元婴|玄丹|结丹|金丹/.test(r)) return 'powerful cultivator aura, faint spiritual glow, dignified presence';
+  if (/灵台|筑基|通灵|聚气|炼气|引气/.test(r)) return 'cultivator aura, faint spiritual qi, calm composed expression';
+  return 'mortal, calm natural expression';
+}
+
+function heldItemTag(text: string): string {
+  if (/剑/.test(text)) return 'holding sword';
+  if (/刀/.test(text)) return 'holding blade';
+  if (/扇/.test(text)) return 'holding folding fan';
+  if (/拂尘/.test(text)) return 'holding horsetail whisk';
+  if (/笛|箫|琴|琵琶/.test(text)) return 'holding musical instrument';
+  if (/法器|法宝|镜|珠|印|符|铃|幡|葫芦|鼎|玉佩|令牌/.test(text)) return 'spirit artifact';
+  return '';
+}
+
+function styleTagFromUser(stylePrompt: string): string {
+  const s = (stylePrompt || '').trim();
+  if (!s || s === DEFAULT_STYLE_PROMPT_FOR_TAGS || s === LEGACY_STYLE_PROMPT_FOR_TAGS) return '';
+  return s.replace(/暗黑/g, '');
+}
+
+function buildProtagonistTagPrompt(state: CharacterState, stylePrompt: string): string {
+  const { gender, kind } = genderTags(state.identity.gender);
+  const items = (state.skills ?? []).filter((k) => k.category === '随身物').slice(0, 2);
+  const itemNames = items.map((k) => k.name).filter(Boolean);
+  const id = state.identity;
+  const contextText = [id.origin, id.faction, state.realm, ...itemNames].filter(Boolean).join(' ');
+  const tags = [
+    gender,
+    'solo',
+    ageTagByNumber(Number.isFinite(state.age) ? state.age : 20, kind),
+    'upper body portrait, clear face, detailed eyes',
+    outfitTag(contextText),
+    realmAuraTag(state.realm),
+    heldItemTag(itemNames.join(' ')),
+    TAG_QUALITY_SUFFIX,
+    styleTagFromUser(stylePrompt),
+  ].filter(Boolean);
+  const extras = [
+    id.name ? '主角「' + id.name + '」' : '',
+    state.realm ? '境界：' + state.realm : '',
+    id.origin ? '出身：' + id.origin : '',
+    id.faction && id.faction !== '无门无派' ? '势力：' + id.faction : '',
+    itemNames.length ? '随身物：' + itemNames.join('、') : '',
+  ].filter(Boolean);
+  return tags.join(', ') + (extras.length ? ', ' + extras.join('，') : '');
+}
+
+function buildNpcTagPrompt(npc: NpcProfile, stylePrompt: string): string {
+  const { gender, kind } = genderTags(npc.gender);
+  const text = [npc.title, npc.realm, npc.appearance, npc.personality].filter(Boolean).join(' ');
+  const lookText = [npc.appearance, npc.title].filter(Boolean).join(' ');
+  const tags = [
+    gender,
+    'solo',
+    ageTagByText(lookText, kind),
+    'upper body portrait, clear face, detailed eyes',
+    outfitTag(text),
+    realmAuraTag(npc.realm),
+    heldItemTag(lookText),
+    TAG_QUALITY_SUFFIX,
+    styleTagFromUser(stylePrompt),
+  ].filter(Boolean);
+  const extras = [
+    npc.name ? '角色「' + npc.name + '」' : '',
+    npc.title ? '身份：' + npc.title : '',
+    npc.realm ? '境界：' + npc.realm : '',
+    npc.appearance ? '外貌与衣着：' + npc.appearance : '',
+    npc.personality ? '神态性格：' + npc.personality : '',
+  ].filter(Boolean);
+  return tags.join(', ') + (extras.length ? ', ' + extras.join('，') : '');
 }

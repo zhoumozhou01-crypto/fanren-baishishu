@@ -286,5 +286,41 @@ for (const open of ['<game_state>', '[game_state]', '【game_state】', '[GAME_S
   check('导出存档默认剥离立绘二进制 dataURL，保留人物元数据与轻量 imageKey', stripped.npcs[0].name === '李老倌' && stripped.npcs[0].imageKey === 'save-1:npc:1' && stripped.npcs[0].portraitDataUrl === undefined);
 }
 
+
+// ── NovelAI / FLUX 英文 Tag 提示词 & 默认画风前缀去「暗黑」迁移 ──
+{
+  const N = await import('../src/services/npcBook.ts');
+  const I = await import('../src/services/imageGenClient.ts');
+  const OLD = '东方古典暗黑仙侠水墨厚涂立绘，精致古风服饰，氛围光影，无文字水印';
+  const NEW = I.DEFAULT_IMAGE_GEN_CONFIG.stylePrompt;
+  check('新默认画风前缀不含「暗黑」且含清冷仙侠光影/五官清晰/柔和轮廓光', !NEW.includes('暗黑') && NEW.includes('清冷仙侠光影') && NEW.includes('五官清晰') && NEW.includes('柔和轮廓光'));
+
+  const fs = await import('node:fs');
+  const storageSrc = fs.readFileSync(new URL('../src/services/storage.ts', import.meta.url), 'utf8');
+  check('storage.ts 的 loadApiConfig 对 localStorage 中的 stylePrompt 调用迁移函数', /stylePrompt: migrateStylePrompt\(parsed\?\.imageGen\?\.stylePrompt/.test(storageSrc));
+  check('旧默认画风前缀加载时自动迁移为新默认', I.migrateStylePrompt(OLD) === NEW && I.migrateStylePrompt('  ' + OLD + ' ') === NEW);
+  check('用户自定义画风前缀加载时保留不动', I.migrateStylePrompt('赛博水墨，霓虹古风') === '赛博水墨，霓虹古风' && I.migrateStylePrompt('') === NEW && I.migrateStylePrompt(undefined) === NEW);
+  check('resolveImageGenConfig 同样迁移旧默认前缀', I.resolveImageGenConfig({ imageGen: { stylePrompt: OLD } }).stylePrompt === NEW && I.resolveImageGenConfig({ imageGen: { stylePrompt: '我的画风' } }).stylePrompt === '我的画风');
+
+  check('Tag 模型判定不区分大小写匹配 nai/novelai/flux', I.isTagStyleImageModel('nai-diffusion-4.5-full') && I.isTagStyleImageModel('NovelAI-V4.5') && I.isTagStyleImageModel('black-forest-labs/FLUX.1-schnell') && !I.isTagStyleImageModel('Kwai-Kolors/Kolors') && !I.isTagStyleImageModel('gpt-image-1'));
+
+  const hero = { lifeNumber: 1, age: 18, realm: '凡人', identity: { name: '周尘', gender: '男', origin: '落魄药童', faction: '散修', region: '青阳镇' }, skills: [{ id: 's1', category: '随身物', name: '青锋剑', level: '凡品' }] };
+  const npcF = { id: 'n2', name: '林青婉', title: '青云宗外门弟子', gender: '女', realm: '通灵一重·初入', appearance: '青色道袍，眉目清冷，背负古朴木剑', personality: '外冷内热', affinity: 10, status: 'alive', metLife: 1, summary: 's', updatedAt: 0 };
+  const npcM = { id: 'n1', name: '李老倌', title: '回春堂掌柜', gender: '男', realm: '凡人', appearance: '花白胡须，灰布长衫', personality: '世故', affinity: 20, status: 'alive', metLife: 1, summary: 's', updatedAt: 0 };
+  const reqTags = ['upper body portrait, clear face, detailed eyes', 'soft rim lighting', 'masterpiece, best quality, very aesthetic, no text, no watermark'];
+  for (const m of ['nai-diffusion-4.5-full', 'NovelAI-V4.5', 'black-forest-labs/FLUX.1-schnell']) {
+    const hp = N.buildProtagonistPortraitPrompt(hero, NEW, { model: m });
+    const np = N.buildNpcPortraitPrompt(npcF, NEW, { model: m });
+    const nm = N.buildNpcPortraitPrompt(npcM, NEW, { model: m });
+    check('Tag 模型 ' + m + '：主角拼词为英文 Tag（1boy/质量词）且不含暗黑', hp.includes('1boy, male focus') && reqTags.every((t) => hp.includes(t)) && !hp.includes('暗黑') && !/\bdark\b/i.test(hp) && hp.includes('holding sword'), hp);
+    check('Tag 模型 ' + m + '：NPC 拼词为英文 Tag 并附带中文外貌特征', np.includes('1girl, female focus') && reqTags.every((t) => np.includes(t)) && np.includes('外貌与衣着：青色道袍，眉目清冷，背负古朴木剑') && !np.includes('暗黑') && nm.includes('elderly man'), np + ' || ' + nm);
+  }
+  const hk = N.buildProtagonistPortraitPrompt(hero, NEW, { model: 'Kwai-Kolors/Kolors' });
+  const nk = N.buildNpcPortraitPrompt(npcF, NEW, { model: 'Kwai-Kolors/Kolors' });
+  check('Kolors 继续输出无「暗黑」中文立绘提示词', hk.includes(NEW) && hk.includes('18岁') && !hk.includes('暗黑') && !hk.includes('1boy') && nk.includes('回春堂') === false ? nk.includes('青云宗外门弟子') && !nk.includes('暗黑') : nk.includes('青云宗外门弟子') && !nk.includes('暗黑'), hk + ' || ' + nk);
+  const legacyHero = N.buildProtagonistPortraitPrompt(hero, OLD);
+  check('无模型参数时保持中文拼词（兼容旧调用）', legacyHero.includes('18岁'));
+}
+
 console.log('\nSUMMARY: ' + pass + '/' + (pass + fail) + ' passed');
 process.exit(fail ? 1 : 0);
