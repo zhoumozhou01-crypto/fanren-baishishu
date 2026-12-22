@@ -375,52 +375,25 @@ export function applyGameStatePayload(
     });
   }
 
-  if (Array.isArray(payload.addSkills)) {
-    for (const rawSkill of payload.addSkills) {
-      const sk = normalizeSkill(rawSkill);
-      const baseNew = extractSkillBaseName(sk.name);
-      const matchKey = baseNew || sk.name;
-      const existsIdx = next.skills.findIndex((x) => {
-        const baseX = extractSkillBaseName(x.name);
-        return (baseX || x.name) === matchKey;
-      });
-
-      if (isDepletedSkill(sk)) {
-        if (existsIdx >= 0) {
-          const removed = next.skills[existsIdx];
-          next.skills.splice(existsIdx, 1);
-          deltas.push({ label: `耗尽：${extractSkillBaseName(removed.name) || removed.name}`, tone: 'neutral' });
+  const nonDepletedAddBases = new Set<string>();
+  const normalizedAdds = Array.isArray(payload.addSkills)
+    ? payload.addSkills.map((rawSkill) => {
+        const sk = normalizeSkill(rawSkill);
+        const matchKey = extractSkillBaseName(sk.name) || sk.name;
+        if (!isDepletedSkill(sk)) {
+          nonDepletedAddBases.add(matchKey);
         }
-        continue;
-      }
+        return { sk, matchKey };
+      })
+    : [];
 
-      if (existsIdx >= 0) {
-        const prevSk = next.skills[existsIdx];
-        const prevQty = extractSkillQuantityInfo(prevSk.name)?.qty ?? null;
-        const newQty = extractSkillQuantityInfo(sk.name)?.qty ?? null;
-        next.skills[existsIdx] = {
-          ...prevSk,
-          ...sk,
-          rank: sk.rank ?? prevSk.rank,
-          note: sk.note ?? prevSk.note,
-          isPastLifeMemory: false,
-        };
-        if (prevQty !== null && newQty !== null && newQty < prevQty) {
-          deltas.push({ label: `更新：${sk.name}`, tone: 'neutral' });
-        } else {
-          deltas.push({ label: `获得：${sk.name}`, tone: 'gold' });
-        }
-      } else {
-        next.skills.push(sk);
-        deltas.push({ label: `获得：${sk.name}`, tone: 'gold' });
-      }
-    }
-  }
   if (Array.isArray(payload.removeSkills)) {
     for (const rawRemove of payload.removeSkills) {
       const remStr = String(rawRemove || '').trim();
       if (!remStr) continue;
       const remBase = extractSkillBaseName(remStr) || remStr;
+      // 若本回合非耗尽 addSkills 已包含该基础名，直接以 addSkills 中的最新数量就地更新（保留原有 rank/note）
+      if (nonDepletedAddBases.has(remBase)) continue;
       const remQtyInfo = extractSkillQuantityInfo(remStr);
 
       if (remQtyInfo && remQtyInfo.qty > 0) {
@@ -454,6 +427,43 @@ export function applyGameStatePayload(
           return s.name !== remStr && skBase !== remBase;
         });
       }
+    }
+  }
+
+  for (const { sk, matchKey } of normalizedAdds) {
+    const existsIdx = next.skills.findIndex((x) => {
+      const baseX = extractSkillBaseName(x.name);
+      return (baseX || x.name) === matchKey;
+    });
+
+    if (isDepletedSkill(sk)) {
+      if (existsIdx >= 0) {
+        const removed = next.skills[existsIdx];
+        next.skills.splice(existsIdx, 1);
+        deltas.push({ label: `耗尽：${extractSkillBaseName(removed.name) || removed.name}`, tone: 'neutral' });
+      }
+      continue;
+    }
+
+    if (existsIdx >= 0) {
+      const prevSk = next.skills[existsIdx];
+      const prevQty = extractSkillQuantityInfo(prevSk.name)?.qty ?? null;
+      const newQty = extractSkillQuantityInfo(sk.name)?.qty ?? null;
+      next.skills[existsIdx] = {
+        ...prevSk,
+        ...sk,
+        rank: sk.rank ?? prevSk.rank,
+        note: sk.note ?? prevSk.note,
+        isPastLifeMemory: false,
+      };
+      if (prevQty !== null && newQty !== null && newQty < prevQty) {
+        deltas.push({ label: `更新：${sk.name}`, tone: 'neutral' });
+      } else {
+        deltas.push({ label: `获得：${sk.name}`, tone: 'gold' });
+      }
+    } else {
+      next.skills.push(sk);
+      deltas.push({ label: `获得：${sk.name}`, tone: 'gold' });
     }
   }
 
