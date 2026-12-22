@@ -27,13 +27,20 @@ import {
 import {
   DEFAULT_EMBEDDING_CONFIG,
   EMBEDDING_PRESETS,
+  resolveEmbeddingCredentials,
   testEmbeddingConnection,
 } from '../services/memoryRag';
 import {
   DEFAULT_IMAGE_GEN_CONFIG,
   IMAGE_GEN_MODEL_PRESETS,
+  resolveImageGenConfig,
   testImageGenConnection,
 } from '../services/imageGenClient';
+import {
+  FetchedModelsPanel,
+  FetchModelsButton,
+  useModelFetcher,
+} from './ModelPickerControl';
 import type {
   AmbientSoundMode,
   ApiConfig,
@@ -124,6 +131,10 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
     message: string;
   } | null>(null);
 
+  const chatModelFetcher = useModelFetcher('chat');
+  const embModelFetcher = useModelFetcher('embedding');
+  const imgModelFetcher = useModelFetcher('image');
+
   useEffect(() => {
     if (!open) return;
     const hydrated = hydrateConfig(config);
@@ -131,6 +142,9 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
     setTestResult(null);
     setEmbTestResult(null);
     setImgTestResult(null);
+    chatModelFetcher.reset();
+    embModelFetcher.reset();
+    imgModelFetcher.reset();
     setEmbExpanded(Boolean(hydrated.embedding.enabled));
     const shouldExpandImg = initialSection === 'imageGen' || Boolean(hydrated.imageGen?.apiKey?.trim());
     setImgExpanded(shouldExpandImg);
@@ -203,6 +217,7 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
       ...(p.id === 'deepseek' ? { temperature: 0.7 } : {}),
     }));
     setTestResult(null);
+    chatModelFetcher.reset();
   };
 
   const handleSelectEmbPreset = (presetId: string) => {
@@ -215,6 +230,7 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
       model: p.models[0] || emb.model,
     });
     setEmbTestResult(null);
+    embModelFetcher.reset();
   };
 
   const handleTest = async () => {
@@ -429,15 +445,35 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
 
           {/* Model */}
           <div>
-            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-              Model 模型名称（可点选常用或手动输入任意模型 ID）
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="min-w-0 text-xs font-medium text-[var(--text-secondary)] truncate">
+                Model 模型名称（可选常用或手填）
+              </label>
+              <FetchModelsButton
+                controller={chatModelFetcher}
+                testId="fetch-chat-models-btn"
+                onFetch={() => {
+                  void chatModelFetcher.fetchModels({
+                    protocol: draft.protocol,
+                    baseUrl: draft.baseUrl,
+                    apiKey: draft.apiKey,
+                  });
+                }}
+              />
+            </div>
             <input
               type="text"
+              data-testid="chat-model-input"
               value={draft.model}
               onChange={(e) => setDraft((prev) => ({ ...prev, model: e.target.value }))}
               placeholder="例如 grok-3-mini / deepseek-chat / gemini-2.5-flash"
               className="w-full rounded-xl px-3 py-2.5 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-gold)] text-xs"
+            />
+            <FetchedModelsPanel
+              controller={chatModelFetcher}
+              testId="chat-models-panel"
+              selectedModel={draft.model}
+              onSelect={(m) => setDraft((prev) => ({ ...prev, model: m }))}
             />
             <div className="flex flex-wrap gap-1.5 mt-2">
               {activePreset.models.map((m) => (
@@ -859,15 +895,36 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
 
                 {/* Embedding Model */}
                 <div>
-                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
-                    向量模型名称
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="min-w-0 text-[11px] text-[var(--text-secondary)] truncate">
+                      向量模型名称
+                    </label>
+                    <FetchModelsButton
+                      controller={embModelFetcher}
+                      testId="fetch-emb-models-btn"
+                      onFetch={() => {
+                        const creds = resolveEmbeddingCredentials(draft);
+                        void embModelFetcher.fetchModels({
+                          protocol: creds.protocol,
+                          baseUrl: creds.baseUrl,
+                          apiKey: creds.apiKey,
+                        });
+                      }}
+                    />
+                  </div>
                   <input
                     type="text"
+                    data-testid="emb-model-input"
                     value={emb.model}
                     onChange={(e) => updateEmb({ model: e.target.value })}
                     placeholder="如 BAAI/bge-m3 / text-embedding-3-small / text-embedding-004"
                     className="w-full rounded-xl px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs"
+                  />
+                  <FetchedModelsPanel
+                    controller={embModelFetcher}
+                    testId="emb-models-panel"
+                    selectedModel={emb.model}
+                    onSelect={(m) => updateEmb({ model: m })}
                   />
                   <div className="flex flex-wrap gap-1.5 mt-1.5">
                     {activeEmbPreset.models.map((m) => (
@@ -1071,9 +1128,26 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
 
                 {/* Model ID + presets */}
                 <div>
-                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
-                    生图模型 ID
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="min-w-0 text-[11px] text-[var(--text-secondary)] truncate">
+                      生图模型 ID
+                    </label>
+                    <FetchModelsButton
+                      controller={imgModelFetcher}
+                      testId="fetch-img-models-btn"
+                      onFetch={() => {
+                        const creds = resolveImageGenConfig(draft);
+                        const protocol: ApiProtocol = /generativelanguage\.googleapis\.com/i.test(creds.baseUrl)
+                          ? 'gemini'
+                          : 'openai';
+                        void imgModelFetcher.fetchModels({
+                          protocol,
+                          baseUrl: creds.baseUrl,
+                          apiKey: creds.apiKey,
+                        });
+                      }}
+                    />
+                  </div>
                   <div className="flex flex-wrap gap-1.5 mb-1.5">
                     {IMAGE_GEN_MODEL_PRESETS.map((preset) => (
                       <button
@@ -1098,6 +1172,12 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
                     onChange={(e) => updateImageGen({ model: e.target.value })}
                     placeholder="Kwai-Kolors/Kolors"
                     className="w-full rounded-xl px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-gold)]"
+                  />
+                  <FetchedModelsPanel
+                    controller={imgModelFetcher}
+                    testId="img-models-panel"
+                    selectedModel={imgCfg.model}
+                    onSelect={(m) => updateImageGen({ model: m })}
                   />
                 </div>
 

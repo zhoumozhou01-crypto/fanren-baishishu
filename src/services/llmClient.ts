@@ -640,3 +640,237 @@ function extractRepairContent(text: string, isGemini: boolean): string {
   if (c && typeof c === 'object') return JSON.stringify(c);
   return '';
 }
+
+export type ModelListPurpose = 'chat' | 'embedding' | 'image';
+
+export interface FetchModelsParams {
+  protocol: ApiProtocol;
+  baseUrl: string;
+  apiKey: string;
+  purpose: ModelListPurpose;
+}
+
+export interface FetchModelsResult {
+  ok: boolean;
+  models: string[];
+  error?: string;
+}
+
+const PURE_NON_CHAT_MODEL_RE =
+  /(?:^|[-_/])(text-embedding|embedding|embed|bge|gte|rerank|tts|whisper|asr|moderation)(?:$|[-_/])/i;
+
+const CHAT_PREFERRED_MODEL_RE =
+  /(deepseek|gemini|grok|gpt-4|gpt-5|claude|qwen|glm|kimi|moonshot|o1|o3|o4|llama|mistral|doubao|yi-)/i;
+
+const EMBEDDING_PREFERRED_MODEL_RE =
+  /(embed|bge|m3|gte|text-embedding|jina-embeddings|voyage)/i;
+
+const IMAGE_PREFERRED_MODEL_RE =
+  /(image|flux|kolors|nai|diffusion|dall|imagen|sdxl|sd[-_]|midjourney|playground|ideogram|recraft|wanx|seedream|cogview)/i;
+
+function normalizeModelsBaseUrl(rawUrl: string, protocol: ApiProtocol): string {
+  let clean = trimSlash(rawUrl || '');
+  if (!clean && protocol === 'gemini') {
+    return 'https://generativelanguage.googleapis.com/v1beta';
+  }
+  clean = clean.replace(/\/(?:chat\/completions|embeddings|images\/generations|models)$/i, '');
+  return trimSlash(clean);
+}
+
+function sortModelsByPurpose(models: string[], purpose: ModelListPurpose): string[] {
+  const unique = Array.from(new Set(models.map((m) => m.trim()).filter(Boolean)));
+  if (unique.length === 0) return [];
+
+  if (purpose === 'chat') {
+    const chatFiltered = unique.filter((id) => !PURE_NON_CHAT_MODEL_RE.test(id));
+    const pool = chatFiltered.length > 0 ? chatFiltered : unique;
+    return pool.sort((a, b) => {
+      const pa = CHAT_PREFERRED_MODEL_RE.test(a) ? 0 : 1;
+      const pb = CHAT_PREFERRED_MODEL_RE.test(b) ? 0 : 1;
+      if (pa !== pb) return pa - pb;
+      return a.localeCompare(b, 'en');
+    });
+  }
+
+  if (purpose === 'embedding') {
+    return unique.sort((a, b) => {
+      const pa = EMBEDDING_PREFERRED_MODEL_RE.test(a) ? 0 : 1;
+      const pb = EMBEDDING_PREFERRED_MODEL_RE.test(b) ? 0 : 1;
+      if (pa !== pb) return pa - pb;
+      return a.localeCompare(b, 'en');
+    });
+  }
+
+  // image
+  return unique.sort((a, b) => {
+    const pa = IMAGE_PREFERRED_MODEL_RE.test(a) ? 0 : 1;
+    const pb = IMAGE_PREFERRED_MODEL_RE.test(b) ? 0 : 1;
+    if (pa !== pb) return pa - pb;
+    return a.localeCompare(b, 'en');
+  });
+}
+
+function extractModelsFromPayload(payload: unknown, protocol: ApiProtocol, purpose: ModelListPurpose): string[] {
+  const collected: string[] = [];
+
+  const pushId = (val: unknown) => {
+    if (typeof val === 'string' && val.trim()) {
+      collected.push(val.trim().replace(/^models\//, ''));
+    }
+  };
+
+  if (Array.isArray(payload)) {
+    for (const item of payload) {
+      if (typeof item === 'string') pushId(item);
+      else if (item && typeof item === 'object') {
+        const obj = item as Record<string, unknown>;
+        pushId(obj.id ?? obj.name);
+      }
+    }
+    return sortModelsByPurpose(collected, purpose);
+  }
+
+  if (!payload || typeof payload !== 'object') return [];
+  const root = payload as Record<string, unknown>;
+
+  if (protocol === 'gemini' && Array.isArray(root.models)) {
+    const preferred: string[] = [];
+    const fallback: string[] = [];
+    for (const raw of root.models) {
+      if (!raw || typeof raw !== 'object') continue;
+      const m = raw as Record<string, unknown>;
+      const rawName = typeof m.name === 'string' ? m.name : typeof m.id === 'string' ? m.id : '';
+      const id = rawName.trim().replace(/^models\//, '');
+      if (!id) continue;
+      const methods = Array.isArray(m.supportedGenerationMethods)
+        ? m.supportedGenerationMethods.filter((x): x is string => typeof x === 'string')
+        : [];
+      if (purpose === 'chat') {
+        if (methods.length === 0 || methods.includes('generateContent')) preferred.push(id);
+        else fallback.push(id);
+      } else if (purpose === 'embedding') {
+        if (methods.includes('embedContent') || EMBEDDING_PREFERRED_MODEL_RE.test(id)) preferred.push(id);
+        else fallback.push(id);
+      } else {
+        if (IMAGE_PREFERRED_MODEL_RE.test(id) || methods.includes('predict')) preferred.push(id);
+        else fallback.push(id);
+      }
+    }
+    return sortModelsByPurpose(preferred.length > 0 ? preferred : fallback, purpose);
+  }
+
+  if (Array.isArray(root.data)) {
+    for (const item of root.data) {
+      if (typeof item === 'string') pushId(item);
+      else if (item && typeof item === 'object') {
+        const obj = item as Record<string, unknown>;
+        pushId(obj.id ?? obj.name);
+      }
+    }
+    return sortModelsByPurpose(collected, purpose);
+  }
+
+  if (Array.isArray(root.models)) {
+    for (const item of root.models) {
+      if (typeof item === 'string') pushId(item);
+      else if (item && typeof item === 'object') {
+        const obj = item as Record<string, unknown>;
+        pushId(obj.name ?? obj.id);
+      }
+    }
+    return sortModelsByPurpose(collected, purpose);
+  }
+
+  return [];
+}
+
+/** 一键拉取当前 API 支持的可用模型列表（支持 OpenAI 兼容与 Google Gemini 原生格式） */
+export async function fetchAvailableModels(params: FetchModelsParams): Promise<FetchModelsResult> {
+  const apiKey = (params.apiKey || '').trim();
+  if (!apiKey) {
+    return { ok: false, models: [], error: '请先填写 API Key，再拉取可用模型列表。' };
+  }
+  const base = normalizeModelsBaseUrl(params.baseUrl, params.protocol);
+  if (!base) {
+    return { ok: false, models: [], error: '请先填写 Base URL 接口地址。' };
+  }
+
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 12000);
+
+  try {
+    const isGemini = params.protocol === 'gemini';
+    const url = isGemini
+      ? `${base}/models?key=${encodeURIComponent(apiKey)}`
+      : `${base}/models`;
+    const headers: Record<string, string> = isGemini
+      ? {}
+      : { Authorization: `Bearer ${apiKey}` };
+
+    const res = await fetch(url, {
+      method: 'GET',
+      headers,
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      if (res.status === 401 || res.status === 403) {
+        return {
+          ok: false,
+          models: [],
+          error: `拉取失败（HTTP ${res.status}）：API Key 无效或无权限，请核对后重试或直接手动输入。`,
+        };
+      }
+      if (res.status === 404 || res.status === 405) {
+        return {
+          ok: false,
+          models: [],
+          error: '该接口暂不支持拉取模型列表，请直接手动填写模型 ID。',
+        };
+      }
+      return {
+        ok: false,
+        models: [],
+        error: `拉取失败（HTTP ${res.status}），该接口可能不支持 /models，请直接手动填写模型 ID。`,
+      };
+    }
+
+    const text = await res.text();
+    let json: unknown = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      return {
+        ok: false,
+        models: [],
+        error: '接口返回了非 JSON 内容，暂不支持自动拉取，请直接手动填写模型 ID。',
+      };
+    }
+
+    const models = extractModelsFromPayload(json, params.protocol, params.purpose);
+    if (models.length === 0) {
+      return {
+        ok: false,
+        models: [],
+        error: '接口未返回可用模型列表，请直接手动填写模型 ID。',
+      };
+    }
+
+    return { ok: true, models };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return {
+        ok: false,
+        models: [],
+        error: '拉取超时，请检查网络或直接手动填写模型 ID。',
+      };
+    }
+    return {
+      ok: false,
+      models: [],
+      error: '该接口暂不支持拉取模型列表（可能受跨域限制或网络异常），请直接手动填写模型 ID。',
+    };
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
