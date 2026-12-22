@@ -277,28 +277,31 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 modal-backdrop-blur p-0 sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 modal-backdrop-blur p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="模型与 API 配置中心"
     >
-      <div className="scroll-card modal-pop-in w-full max-w-lg max-h-[92dvh] flex flex-col rounded-t-2xl sm:rounded-2xl overflow-hidden border-[var(--accent-gold-border)]">
+      <div className="glass-sheet modal-pop-in w-full max-w-lg max-h-[92dvh] flex flex-col rounded-t-[24px] sm:rounded-[22px] overflow-hidden border border-[var(--glass-border)]">
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)]">
-          <div className="flex items-center gap-2">
-            <Sliders className="w-4 h-4 text-[var(--accent-gold)]" />
-            <h2 className="text-base font-bold tracking-wide text-[var(--text-primary)]">
-              模型与 API 配置中心
-            </h2>
+        <div className="glass-bar px-4 pt-2 pb-3 border-b border-[var(--glass-border)] flex flex-col gap-2">
+          <div className="ios-drag-handle" aria-hidden="true" />
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Sliders className="w-4 h-4 text-[var(--accent-gold)]" />
+              <h2 className="text-base font-bold tracking-wide text-[var(--text-primary)]">
+                模型与 API 配置中心
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-white/5"
+              aria-label="关闭设置"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-white/5"
-            aria-label="关闭设置"
-          >
-            <X className="w-5 h-5" />
-          </button>
         </div>
 
         {/* Body */}

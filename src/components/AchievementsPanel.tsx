@@ -43,7 +43,7 @@ export const AchievementsPanel: React.FC<PanelProps> = ({ store }) => {
         </div>
         <div className="h-2 rounded-full bar-track overflow-hidden">
           <div
-            className="h-full rounded-full bar-lifespan transition-all duration-300"
+            className="h-full rounded-full bar-fill-elastic bar-lifespan"
             style={{ width: `${pct}%` }}
           />
         </div>
@@ -62,10 +62,10 @@ export const AchievementsPanel: React.FC<PanelProps> = ({ store }) => {
               key={cat}
               type="button"
               onClick={() => setFilter(cat)}
-              className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-medium border transition ${
+              className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-medium border ${
                 active
                   ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] font-bold'
-                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
+                  : 'border-[var(--glass-border)] bg-[var(--bg-surface-2)]/80 text-[var(--text-secondary)]'
               }`}
             >
               {label}
@@ -76,7 +76,7 @@ export const AchievementsPanel: React.FC<PanelProps> = ({ store }) => {
 
       {/* Achievement List */}
       <div className="space-y-2">
-        {visibleList.map((ach) => {
+        {visibleList.map((ach, idx) => {
           const rec = store.unlocked[ach.id];
           const isUnlocked = Boolean(rec);
           const isMasked = Boolean(ach.hidden && !isUnlocked);
@@ -85,14 +85,15 @@ export const AchievementsPanel: React.FC<PanelProps> = ({ store }) => {
               key={ach.id}
               data-testid={`achievement-item-${ach.id}`}
               data-unlocked={isUnlocked ? 'true' : 'false'}
-              className={`rounded-xl px-3 py-2.5 border flex items-start gap-2.5 transition ${
+              style={{ '--stagger-idx': idx } as React.CSSProperties}
+              className={`stagger-item rounded-[18px] px-3 py-2.5 border flex items-start gap-2.5 ${
                 isUnlocked
                   ? 'border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)]/60'
-                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/70 opacity-75'
+                  : 'border-[var(--glass-border)] bg-[var(--bg-surface-2)]/70 opacity-75'
               }`}
             >
               <div
-                className={`shrink-0 w-8 h-8 rounded-[4px] border flex items-center justify-center font-serif text-sm font-bold ${
+                className={`shrink-0 w-8 h-8 rounded-[6px] border flex items-center justify-center font-serif text-sm font-bold ${
                   isUnlocked
                     ? 'border-[var(--accent-gold)] bg-[var(--bg-surface)] text-[var(--accent-gold)]'
                     : 'border-[var(--border-subtle)] bg-[var(--bg-page)] text-[var(--text-muted)]'
@@ -155,29 +156,32 @@ export const AchievementsModal: React.FC<ModalProps> = ({ open, store, onClose }
   if (!open) return null;
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/65 modal-backdrop-blur"
+      className="fixed inset-0 z-50 flex justify-end bg-black/45 modal-backdrop-blur"
       role="dialog"
       aria-modal="true"
       aria-label="百世问道录"
       onClick={onClose}
     >
       <div
-        className="scroll-card drawer-slide-in w-full max-w-md h-full flex flex-col border-l border-[var(--accent-gold-border)]"
+        className="glass-drawer drawer-slide-in w-full max-w-md h-full flex flex-col border-l border-[var(--glass-border)] rounded-l-[22px] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="safe-top px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)] flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Award className="w-4 h-4 text-[var(--accent-gold)]" />
-            <h2 className="text-base font-bold text-[var(--text-primary)]">百世问道录</h2>
+        <div className="safe-top glass-bar px-4 pt-2 pb-3 border-b border-[var(--glass-border)] flex flex-col gap-2">
+          <div className="ios-drag-handle" aria-hidden="true" />
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Award className="w-4 h-4 text-[var(--accent-gold)]" />
+              <h2 className="text-base font-bold text-[var(--text-primary)]">百世问道录</h2>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              aria-label="关闭百世问道录"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            aria-label="关闭百世问道录"
-          >
-            <X className="w-5 h-5" />
-          </button>
         </div>
         <div className="flex-1 overflow-y-auto px-4 py-4">
           <AchievementsPanel store={store} />

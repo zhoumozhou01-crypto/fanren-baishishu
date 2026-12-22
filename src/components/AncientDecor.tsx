@@ -33,7 +33,7 @@ export const AncientCorners: React.FC<{ className?: string }> = ({ className = '
   );
 };
 
-/** 首页封面水墨远山与云纹剪影（极淡背景层，双主题分别调色） */
+/** 首页封面水墨远山与云纹剪影（极淡背景层，双主题分别调色，带极缓呼吸漂浮） */
 export const InkMountainBackdrop: React.FC = () => (
   <svg
     className="pointer-events-none absolute inset-x-0 bottom-0 w-full h-36 select-none"
@@ -45,16 +45,19 @@ export const InkMountainBackdrop: React.FC = () => (
   >
     {/* Distant mountain silhouette */}
     <path
+      className="ink-mountain-far"
       d="M0 150V108C34 94 66 72 104 78C136 83 162 52 204 46C244 40 278 66 318 58C358 50 392 28 432 42C454 50 468 62 480 68V150H0Z"
       fill="var(--mountain-far)"
     />
     {/* Closer mountain ridge */}
     <path
+      className="ink-mountain-near"
       d="M0 150V122C46 112 88 92 138 102C182 110 220 84 268 88C314 92 350 74 402 84C438 91 462 100 480 106V150H0Z"
       fill="var(--mountain-near)"
     />
     {/* Minimal cloud scroll lines */}
     <path
+      className="ink-cloud-drift"
       d="M28 52C44 46 62 46 76 52C86 56 98 55 106 50M352 34C368 28 386 28 400 34C412 39 426 38 438 33"
       stroke="var(--cloud-stroke)"
       strokeWidth="1.2"

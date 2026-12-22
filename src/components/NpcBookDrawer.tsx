@@ -136,7 +136,7 @@ export const NpcBookDrawer: React.FC<Props> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/65 modal-backdrop-blur"
+      className="fixed inset-0 z-50 flex justify-end bg-black/45 modal-backdrop-blur"
       role="dialog"
       aria-modal="true"
       aria-label="人物志"
@@ -144,26 +144,29 @@ export const NpcBookDrawer: React.FC<Props> = ({
       onClick={onClose}
     >
       <div
-        className="scroll-card drawer-slide-in w-full max-w-md h-full flex flex-col border-l border-[var(--accent-gold-border)]"
+        className="glass-drawer drawer-slide-in w-full max-w-md h-full flex flex-col border-l border-[var(--glass-border)] rounded-l-[22px] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="safe-top px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)] flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <Users className="w-4 h-4 text-[var(--accent-gold)] shrink-0" />
-            <h2 className="text-base font-bold text-[var(--text-primary)] truncate">人物志</h2>
-            <span className="text-[10px] text-[var(--text-muted)] font-sans-ui truncate">
-              红尘羁绊 · 丹青画卷
-            </span>
+        <div className="safe-top glass-bar px-4 pt-2 pb-3 border-b border-[var(--glass-border)] flex flex-col gap-2">
+          <div className="ios-drag-handle" aria-hidden="true" />
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Users className="w-4 h-4 text-[var(--accent-gold)] shrink-0" />
+              <h2 className="text-base font-bold text-[var(--text-primary)] truncate">人物志</h2>
+              <span className="text-[10px] text-[var(--text-muted)] font-sans-ui truncate">
+                红尘羁绊 · 丹青画卷
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0"
+              aria-label="关闭人物志"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0"
-            aria-label="关闭人物志"
-          >
-            <X className="w-5 h-5" />
-          </button>
         </div>
 
         {/* Main Tabs: 主角形象 / 当世与故人 */}
@@ -404,7 +407,7 @@ export const NpcBookDrawer: React.FC<Props> = ({
                             </div>
                             <div className="h-1.5 rounded-full bar-track overflow-hidden">
                               <div
-                                className={`h-full rounded-full transition-all ${tier.barCls}`}
+                                className={`h-full rounded-full bar-fill-elastic ${tier.barCls}`}
                                 style={{ width: `${pct}%` }}
                               />
                             </div>

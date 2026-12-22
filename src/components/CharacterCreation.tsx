@@ -180,7 +180,7 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
   return (
     <div className="min-h-dvh ink-bg flex flex-col">
       {/* Header */}
-      <header className="safe-top sticky top-0 z-20 px-4 py-3 flex items-center justify-between backdrop-blur-md bg-[var(--bg-page)]/85 border-b border-[var(--border-subtle)]">
+      <header className="safe-top sticky top-0 z-20 px-4 py-3 flex items-center justify-between glass-bar border-b border-[var(--glass-border)]">
         <button
           type="button"
           onClick={step === 1 ? onCancel : () => setStep(1)}
@@ -262,14 +262,15 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
             </div>
           )}
 
-          {/* 6 Background Cards */}
+          {/* 6 Background Cards (45ms staggered entrance) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {cards.map((card) => (
+            {cards.map((card, idx) => (
               <button
                 key={card.id}
                 type="button"
                 onClick={() => handleSelectCard(card)}
-                className="scroll-card rounded-2xl p-4 text-left flex flex-col justify-between hover:border-[var(--accent-gold)] active:scale-[0.99] transition group"
+                style={{ '--stagger-idx': idx } as React.CSSProperties}
+                className="stagger-item scroll-card rounded-[20px] p-4 text-left flex flex-col justify-between hover:border-[var(--accent-gold)] group"
               >
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-2">

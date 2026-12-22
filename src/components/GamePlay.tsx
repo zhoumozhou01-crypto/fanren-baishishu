@@ -825,6 +825,9 @@ export const GamePlay: React.FC<Props> = ({
   const hpPct = Math.min(100, Math.max(0, (s.hp / Math.max(1, s.maxHp)) * 100));
   const isLowHp = s.maxHp > 0 && s.hp / s.maxHp < 0.3;
 
+  const anyOverlayOpen =
+    drawerOpen || memoryDrawerOpen || eventsDrawerOpen || npcDrawerOpen || settlementModalOpen;
+
   return (
     <div className="h-dvh ink-bg flex flex-col overflow-hidden">
       {/* Top Achievement Gold-Banner Toast (2.5s auto-fade) */}
@@ -834,9 +837,9 @@ export const GamePlay: React.FC<Props> = ({
           data-testid="achievement-toast"
           role="status"
           aria-live="polite"
-          className="achievement-toast pointer-events-none fixed top-3 left-1/2 z-[80] w-[calc(100%-2rem)] max-w-sm rounded-2xl border border-[var(--accent-gold)] bg-[var(--bg-surface)]/95 backdrop-blur-md shadow-xl px-3.5 py-2.5 flex items-center gap-2.5"
+          className="achievement-toast pointer-events-none fixed top-3 left-1/2 z-[80] w-[calc(100%-2rem)] max-w-sm rounded-2xl border border-[var(--accent-gold)] glass-sheet px-3.5 py-2.5 flex items-center gap-2.5"
         >
-          <div className="shrink-0 w-8 h-8 rounded-[4px] border border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] flex items-center justify-center">
+          <div className="shrink-0 w-8 h-8 rounded-[6px] border border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] flex items-center justify-center">
             <Award className="w-4 h-4" />
           </div>
           <div className="min-w-0 flex-1 font-sans-ui">
@@ -857,8 +860,13 @@ export const GamePlay: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Top Sticky Status Bar · 2-Row Compact Layout (Full Realm Display + Quick Theme & Audio Toggle) */}
-      <header className="safe-top shrink-0 z-20 bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-subtle)] px-3 py-2">
+      <div
+        className="app-stage flex-1 flex flex-col overflow-hidden min-h-0"
+        data-modal-open={anyOverlayOpen ? 'true' : 'false'}
+      >
+
+      {/* Top Sticky Status Bar · 2-Row Compact Frosted Liquid Glass */}
+      <header className="safe-top shrink-0 z-20 glass-bar border-b border-[var(--glass-border)] px-3 py-2">
         <div className="max-w-2xl mx-auto space-y-2">
           {/* Row 1: Home + Life Seal (with subtle worldYear sub-line) + Full Realm Name (Never Truncated) + Theme + 28px Sound Icon */}
           <div className="flex items-center justify-between gap-1.5">
@@ -1013,7 +1021,7 @@ export const GamePlay: React.FC<Props> = ({
               </div>
               <div className="h-2 rounded-full bar-track overflow-hidden">
                 <div
-                  className="h-full rounded-full bar-lifespan transition-all duration-300"
+                  className="h-full rounded-full bar-lifespan bar-fill-elastic"
                   style={{ width: `${agePct}%` }}
                 />
               </div>
@@ -1033,7 +1041,7 @@ export const GamePlay: React.FC<Props> = ({
               <div className="h-2 rounded-full bar-track overflow-hidden">
                 <div
                   data-testid="hp-bar-fill"
-                  className={`h-full rounded-full transition-all duration-300 ${isLowHp ? 'bar-hp-critical low-hp-pulse' : 'bar-hp'}`}
+                  className={`h-full rounded-full bar-fill-elastic ${isLowHp ? 'bar-hp-critical low-hp-pulse' : 'bar-hp'}`}
                   style={{ width: `${hpPct}%` }}
                 />
               </div>
@@ -1159,7 +1167,7 @@ export const GamePlay: React.FC<Props> = ({
                     <div
                       data-testid="highlight-event-card"
                       data-highlight-type={msg.highlightEvent.type}
-                      className={`fade-in-up ancient-card rounded-xl px-3.5 py-2.5 flex items-start gap-2.5 border ${hm.accentCls}`}
+                      className={`highlight-glow ancient-card rounded-[20px] px-3.5 py-2.5 flex items-start gap-2.5 border ${hm.accentCls}`}
                     >
                       <span
                         className={`shrink-0 w-7 h-7 rounded-[4px] border-[1.5px] flex items-center justify-center text-xs font-bold mt-0.5 shadow-xs ${hm.sealCls}`}
@@ -1449,7 +1457,7 @@ export const GamePlay: React.FC<Props> = ({
                 ) : (
                   <div
                     data-testid="streaming-wait-hint"
-                    className="flex items-center gap-2.5 py-1 text-xs font-sans-ui text-[var(--accent-gold)]"
+                    className="stream-wait-wave flex items-center gap-2.5 py-1 text-xs font-sans-ui text-[var(--accent-gold)]"
                   >
                     <span className="inline-flex items-center gap-1" aria-hidden="true">
                       <span className="ink-dot" />
@@ -1515,7 +1523,7 @@ export const GamePlay: React.FC<Props> = ({
 
       {/* Bottom Interactive Area */}
       {!save.isEnded && (
-        <footer className="shrink-0 safe-bottom bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-subtle)] px-3 pt-2 pb-2 font-sans-ui">
+        <footer className="shrink-0 safe-bottom glass-bar-bottom border-t border-[var(--glass-border)] px-3 pt-2 pb-2 font-sans-ui">
           <div className="max-w-2xl mx-auto space-y-2">
             {save.pendingSettlement && !streaming ? (
               <div
@@ -1577,9 +1585,10 @@ export const GamePlay: React.FC<Props> = ({
                           data-testid="choice-action-btn"
                           data-choice-risk={risk ?? 'normal'}
                           onClick={() => handleSend(choice)}
-                          className={`w-full text-left px-3 py-2 rounded-xl border text-xs text-[var(--text-primary)] leading-snug flex items-start gap-2 active:scale-[0.98] transition ${
+                          style={{ '--stagger-idx': idx } as React.CSSProperties}
+                          className={`stagger-item w-full text-left px-3 py-2 rounded-[18px] border text-xs text-[var(--text-primary)] leading-snug flex items-start gap-2 ${
                             risk
-                              ? 'bg-[var(--accent-seal-soft)]/50 border-[var(--accent-seal)]/40 hover:border-[var(--accent-seal)]'
+                              ? 'bg-[var(--accent-seal-soft)]/50 border-[var(--accent-seal)]/35 hover:border-[var(--accent-seal)]'
                               : 'bg-[var(--bg-surface-2)] border-[var(--ancient-border-outer)] hover:border-[var(--accent-gold)]'
                           }`}
                         >
@@ -1651,6 +1660,7 @@ export const GamePlay: React.FC<Props> = ({
           </div>
         </footer>
       )}
+      </div>
 
       {/* Memory Vault Drawer */}
       <WorldEventsDrawer

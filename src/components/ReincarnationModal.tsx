@@ -128,14 +128,16 @@ export const ReincarnationModal: React.FC<Props> = ({
 
   return (
     <div
-      className={`fixed inset-0 z-50 bg-black/80 modal-backdrop-blur flex flex-col ${open ? '' : 'hidden'}`}
+      className={`fixed inset-0 z-50 bg-black/55 modal-backdrop-blur flex flex-col ${open ? '' : 'hidden'}`}
       aria-hidden={!open}
       role="dialog"
       aria-modal="true"
       aria-label="百世书轮回结算阁"
     >
       {/* Header */}
-      <div className="safe-top px-3.5 py-3 border-b border-[var(--accent-gold-border)] bg-[var(--bg-surface)] flex items-center justify-between gap-2">
+      <div className="safe-top glass-bar px-3.5 pt-2 pb-3 border-b border-[var(--glass-border)] flex flex-col gap-2">
+        <div className="ios-drag-handle" aria-hidden="true" />
+        <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 className="text-[15px] font-bold tracking-wider text-[var(--accent-gold)] whitespace-nowrap">
             百世书 · 轮回结算阁
@@ -154,7 +156,7 @@ export const ReincarnationModal: React.FC<Props> = ({
               type="button"
               data-testid="review-story-btn"
               onClick={onReviewStory}
-              className="shrink-0 px-2.5 py-1.5 rounded-xl border border-[var(--accent-gold-border)] bg-[var(--bg-surface-2)] text-[11px] font-sans-ui font-medium text-[var(--text-primary)] hover:border-[var(--accent-gold)] flex items-center gap-1"
+              className="shrink-0 px-2.5 py-1.5 rounded-xl border border-[var(--accent-gold-border)] bg-[var(--bg-surface-2)]/80 text-[11px] font-sans-ui font-medium text-[var(--text-primary)] hover:border-[var(--accent-gold)] flex items-center gap-1"
               aria-label="回看剧情，暂缓结算"
               title="暂缓结算，回看剧情"
             >
@@ -162,6 +164,7 @@ export const ReincarnationModal: React.FC<Props> = ({
               回看剧情
             </button>
           )}
+        </div>
         </div>
       </div>
 
@@ -481,7 +484,7 @@ export const ReincarnationModal: React.FC<Props> = ({
       </div>
 
       {/* Bottom Confirm CTA */}
-      <div className="fixed bottom-0 inset-x-0 safe-bottom px-4 pt-3 pb-3 bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--accent-gold-border)] font-sans-ui">
+      <div className="fixed bottom-0 inset-x-0 safe-bottom px-4 pt-3 pb-3 glass-bar-bottom border-t border-[var(--accent-gold-border)] font-sans-ui">
         <div className="max-w-2xl mx-auto flex items-center justify-between gap-3">
           <div className="text-xs text-[var(--text-secondary)]">
             已耗 <strong className="text-[var(--accent-gold)]">{spent}</strong> 点 · 结余{' '}

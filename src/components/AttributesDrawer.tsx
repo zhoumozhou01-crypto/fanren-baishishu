@@ -106,14 +106,16 @@ export const AttributesDrawer: React.FC<Props> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/65 modal-backdrop-blur"
+      className="fixed inset-0 z-50 flex justify-end bg-black/45 modal-backdrop-blur"
       role="dialog"
       aria-modal="true"
       aria-label="八大核心属性面板"
     >
-      <div className="scroll-card drawer-slide-in w-full max-w-md h-full flex flex-col border-l border-[var(--accent-gold-border)]">
+      <div className="glass-drawer drawer-slide-in w-full max-w-md h-full flex flex-col border-l border-[var(--glass-border)] rounded-l-[22px] overflow-hidden">
         {/* Header */}
-        <div className="safe-top px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)] flex items-center justify-between gap-2">
+        <div className="safe-top glass-bar px-4 pt-2 pb-3 border-b border-[var(--glass-border)] flex flex-col gap-2">
+          <div className="ios-drag-handle" aria-hidden="true" />
+          <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <BookMarked className="w-4 h-4 text-[var(--accent-gold)] shrink-0" />
             <div className="min-w-0">
@@ -158,6 +160,7 @@ export const AttributesDrawer: React.FC<Props> = ({
             >
               <X className="w-5 h-5" />
             </button>
+          </div>
           </div>
         </div>
 
@@ -374,9 +377,9 @@ export const AttributesDrawer: React.FC<Props> = ({
                   {s.age} / {s.maxAge} 岁（丹毒 {s.pillToxicity}/100）
                 </span>
               </div>
-              <div className="h-2 rounded-full bg-[var(--bg-surface-2)] overflow-hidden">
+              <div className="h-2 rounded-full bar-track overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-[var(--accent-gold)] transition-all"
+                  className="h-full rounded-full bar-fill-elastic bar-lifespan"
                   style={{ width: `${agePct}%` }}
                 />
               </div>
@@ -427,9 +430,9 @@ export const AttributesDrawer: React.FC<Props> = ({
                   {s.hp} / {s.maxHp}
                 </span>
               </div>
-              <div className="h-2 rounded-full bg-[var(--bg-surface-2)] overflow-hidden">
+              <div className="h-2 rounded-full bar-track overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-[var(--accent-seal)] transition-all"
+                  className={`h-full rounded-full bar-fill-elastic ${s.maxHp > 0 && s.hp / s.maxHp < 0.3 ? 'bar-hp-critical low-hp-pulse' : 'bar-hp'}`}
                   style={{ width: `${hpPct}%` }}
                 />
               </div>

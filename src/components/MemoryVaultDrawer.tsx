@@ -357,14 +357,16 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/65 modal-backdrop-blur"
+      className="fixed inset-0 z-50 flex justify-end bg-black/45 modal-backdrop-blur"
       role="dialog"
       aria-modal="true"
       aria-label="百世记忆阁"
     >
-      <div className="scroll-card drawer-slide-in w-full max-w-md h-full flex flex-col border-l border-[var(--accent-gold-border)]">
+      <div className="glass-drawer drawer-slide-in w-full max-w-md h-full flex flex-col border-l border-[var(--glass-border)] rounded-l-[22px] overflow-hidden">
         {/* Header */}
-        <div className="safe-top px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)] flex items-center justify-between gap-2">
+        <div className="safe-top glass-bar px-4 pt-2 pb-3 border-b border-[var(--glass-border)] flex flex-col gap-2">
+          <div className="ios-drag-handle" aria-hidden="true" />
+          <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <Brain className="w-4 h-4 text-[var(--accent-gold)] shrink-0" />
             <h2 className="text-base font-bold text-[var(--text-primary)] truncate">百世记忆阁</h2>
@@ -386,6 +388,7 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
           >
             <X className="w-5 h-5" />
           </button>
+          </div>
         </div>
 
         {/* Top Overview & Rebuild Bar */}
@@ -562,7 +565,7 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
               </p>
             </div>
           ) : (
-            displayedMemories.map((item) => {
+            displayedMemories.map((item, idx) => {
               const score = searchScores?.get(item.id);
               const hasVec = Array.isArray(item.embedding) && item.embedding.length > 0;
               const isOutdated =
@@ -573,7 +576,8 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
                 <div
                   key={item.id}
                   data-testid="memory-card"
-                  className={`scroll-card rounded-2xl p-3 space-y-2 transition ${
+                  style={{ '--stagger-idx': idx } as React.CSSProperties}
+                  className={`stagger-item scroll-card rounded-[18px] p-3 space-y-2 ${
                     item.pinned
                       ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)]/40'
                       : ''

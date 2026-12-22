@@ -118,6 +118,10 @@ export function App() {
 
   return (
     <>
+      <div
+        className="app-stage min-h-dvh"
+        data-modal-open={settingsOpen ? 'true' : 'false'}
+      >
       {view === 'lobby' && (
         <HomeLobby
           saves={saves}
@@ -166,6 +170,7 @@ export function App() {
           }}
         />
       )}
+      </div>
 
       <ApiSettingsModal
         open={settingsOpen}

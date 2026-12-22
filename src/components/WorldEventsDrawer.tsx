@@ -33,7 +33,7 @@ export const WorldEventsDrawer: React.FC<Props> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/65 modal-backdrop-blur"
+      className="fixed inset-0 z-50 flex justify-end bg-black/45 modal-backdrop-blur"
       role="dialog"
       aria-modal="true"
       aria-label="随机事件板"
@@ -41,23 +41,26 @@ export const WorldEventsDrawer: React.FC<Props> = ({
       onClick={onClose}
     >
       <div
-        className="scroll-card drawer-slide-in w-full max-w-md h-full flex flex-col border-l border-[var(--accent-gold-border)]"
+        className="glass-drawer drawer-slide-in w-full max-w-md h-full flex flex-col border-l border-[var(--glass-border)] rounded-l-[22px] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="safe-top px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)] flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <Compass className="w-4 h-4 text-[var(--accent-gold)] shrink-0" />
-            <h2 className="text-base font-bold text-[var(--text-primary)] truncate">随机事件板</h2>
-            <span className="text-[10px] text-[var(--text-muted)] font-sans-ui truncate">世间奇遇 · 江湖传闻</span>
+        <div className="safe-top glass-bar px-4 pt-2 pb-3 border-b border-[var(--glass-border)] flex flex-col gap-2">
+          <div className="ios-drag-handle" aria-hidden="true" />
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Compass className="w-4 h-4 text-[var(--accent-gold)] shrink-0" />
+              <h2 className="text-base font-bold text-[var(--text-primary)] truncate">随机事件板</h2>
+              <span className="text-[10px] text-[var(--text-muted)] font-sans-ui truncate">世间奇遇 · 江湖传闻</span>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              aria-label="关闭事件板"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            aria-label="关闭事件板"
-          >
-            <X className="w-5 h-5" />
-          </button>
         </div>
 
         <div className="px-4 pt-3 pb-2 grid grid-cols-2 gap-1.5 font-sans-ui">
@@ -73,10 +76,10 @@ export const WorldEventsDrawer: React.FC<Props> = ({
               data-testid={'events-tab-' + t.id}
               onClick={() => setTab(t.id)}
               className={
-                'py-1.5 rounded-xl border text-xs font-bold transition ' +
+                'py-1.5 rounded-xl border text-xs font-bold ' +
                 (tab === t.id
                   ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
-                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]')
+                  : 'border-[var(--glass-border)] bg-[var(--bg-surface-2)]/80 text-[var(--text-secondary)]')
               }
             >
               {t.label}
@@ -95,14 +98,15 @@ export const WorldEventsDrawer: React.FC<Props> = ({
               {tab === 'active' ? '暂时没有待处理的事件，随着剧情推进会刷出新的奇遇和传闻。' : '还没有已了结的事件。'}
             </div>
           )}
-          {shown.map((ev) => {
+          {shown.map((ev, idx) => {
             const cat = isDangerWorldEvent(ev) ? WORLD_EVENT_CATEGORY_META.danger : (WORLD_EVENT_CATEGORY_META[ev.category] ?? WORLD_EVENT_CATEGORY_META.rumor);
             return (
               <article
                 key={ev.id}
                 data-testid="world-event-card"
                 data-event-title={ev.title}
-                className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3.5 py-3 space-y-2"
+                style={{ '--stagger-idx': idx } as React.CSSProperties}
+                className="stagger-item rounded-[18px] border border-[var(--glass-border)] bg-[var(--bg-surface-2)]/80 px-3.5 py-3 space-y-2 shadow-sm"
               >
                 <div className="flex items-center gap-1.5 flex-wrap font-sans-ui text-[10px]">
                   <span className={'px-1.5 py-0.5 rounded-md border font-bold ' + cat.cls}>{cat.label}</span>

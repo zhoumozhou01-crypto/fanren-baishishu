@@ -115,8 +115,12 @@ export const HomeLobby: React.FC<Props> = ({
 
   return (
     <div className="min-h-dvh ink-bg flex flex-col">
+      <div
+        className="app-stage flex-1 flex flex-col min-h-dvh"
+        data-modal-open={achievementsOpen || Boolean(deleteTarget) ? 'true' : 'false'}
+      >
       {/* Top Bar */}
-      <header className="safe-top sticky top-0 z-20 px-4 py-3 flex items-center justify-between backdrop-blur-md bg-[var(--bg-page)]/80 border-b border-[var(--border-subtle)]">
+      <header className="safe-top sticky top-0 z-20 px-4 py-3 flex items-center justify-between glass-bar border-b border-[var(--glass-border)]">
         <div className="flex items-center gap-2">
           <span className="seal-stamp px-1.5 py-0.5 rounded text-[11px] font-bold">百世</span>
           <span className="text-xs font-sans-ui text-[var(--text-secondary)]">
@@ -127,7 +131,7 @@ export const HomeLobby: React.FC<Props> = ({
           <button
             type="button"
             onClick={onToggleTheme}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             aria-label="切换主题模式"
           >
             {theme === 'ink' ? <Sun className="w-3.5 h-3.5 text-[var(--accent-gold)]" /> : <Moon className="w-3.5 h-3.5 text-[var(--accent-gold)]" />}
@@ -149,7 +153,7 @@ export const HomeLobby: React.FC<Props> = ({
         {/* Hero Title · Ancient Book Scroll Cover */}
         <section
           data-testid="home-cover-card"
-          className="scroll-card ancient-card rounded-2xl px-5 pt-7 pb-8 text-center mb-7 overflow-hidden"
+          className="scroll-card ancient-card shimmer-sweep rounded-[22px] px-5 pt-7 pb-8 text-center mb-7 overflow-hidden"
         >
           <InkMountainBackdrop />
           <AncientCorners />
@@ -165,7 +169,7 @@ export const HomeLobby: React.FC<Props> = ({
                   onPlayPageTurn?.();
                   setAchievementsOpen(true);
                 }}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[var(--accent-gold-border)] bg-[var(--bg-surface-2)] text-[11px] font-semibold text-[var(--accent-gold)] hover:bg-[var(--accent-gold-soft)] active:scale-95 transition"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[var(--accent-gold-border)] bg-[var(--bg-surface-2)] text-[11px] font-semibold text-[var(--accent-gold)] hover:bg-[var(--accent-gold-soft)]"
               >
                 <Award className="w-3 h-3 shrink-0" />
                 <span>问道成就 {unlockedAchCount}/{ACHIEVEMENTS.length}</span>
@@ -198,7 +202,7 @@ export const HomeLobby: React.FC<Props> = ({
           <button
             type="button"
             onClick={onStartNew}
-            className="sm:col-span-2 py-3.5 px-5 rounded-2xl bg-[var(--accent-gold)] text-[#14100b] font-bold text-base flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition"
+            className="shimmer-sweep-cta sm:col-span-2 py-3.5 px-5 rounded-[18px] bg-[var(--accent-gold)] text-[#14100b] font-bold text-base flex items-center justify-center gap-2 shadow-lg"
           >
             <Plus className="w-5 h-5" />
             开启新轮回
@@ -207,7 +211,7 @@ export const HomeLobby: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="py-3.5 px-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] font-medium text-sm flex items-center justify-center gap-1.5 hover:border-[var(--accent-gold-border)] transition"
+            className="py-3.5 px-4 rounded-[18px] border border-[var(--glass-border)] bg-[var(--bg-surface)] text-[var(--text-primary)] font-medium text-sm flex items-center justify-center gap-1.5 hover:border-[var(--accent-gold-border)]"
           >
             <Upload className="w-4 h-4 text-[var(--accent-gold)]" />
             导入存档
@@ -372,6 +376,7 @@ export const HomeLobby: React.FC<Props> = ({
           )}
         </section>
       </main>
+      </div>
 
       <AchievementsModal
         open={achievementsOpen}
@@ -381,16 +386,17 @@ export const HomeLobby: React.FC<Props> = ({
 
       {deleteTarget && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 modal-backdrop-blur p-5"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 modal-backdrop-blur p-5"
           role="dialog"
           aria-modal="true"
           aria-label="删除存档确认"
           onClick={() => setDeleteTargetId(null)}
         >
           <div
-            className="scroll-card ancient-card gold-frame modal-pop-in w-full max-w-sm rounded-2xl p-5 text-center"
+            className="glass-sheet gold-frame modal-pop-in w-full max-w-sm rounded-[22px] p-5 text-center"
             onClick={(e) => e.stopPropagation()}
           >
+            <div className="ios-drag-handle mb-3" aria-hidden="true" />
             <div className="mx-auto mb-3 seal-stamp w-11 h-11 rounded-md flex items-center justify-center text-lg font-bold">
               焚
             </div>
