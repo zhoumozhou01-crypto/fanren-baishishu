@@ -362,7 +362,7 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
       aria-modal="true"
       aria-label="百世记忆阁"
     >
-      <div className="glass-drawer drawer-slide-in w-full max-w-md h-full flex flex-col border-l border-[var(--glass-border)] rounded-l-[22px] overflow-hidden">
+      <div className="glass-drawer drawer-slide-in w-full max-w-md h-full flex flex-col border-l-0 sm:border-l border-[var(--glass-border)] rounded-none sm:rounded-l-3xl overflow-hidden">
         {/* Header */}
         <div className="safe-top glass-bar px-4 pt-2 pb-3 border-b border-[var(--glass-border)] flex flex-col gap-2">
           <div className="ios-drag-handle" aria-hidden="true" />
@@ -782,7 +782,7 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
             aria-modal="true"
             aria-label={editorForm.id ? '编辑记忆' : '手动铭刻记忆'}
           >
-            <div className="scroll-card w-full max-w-md rounded-t-2xl sm:rounded-2xl border-[var(--accent-gold-border)] p-4 space-y-3 font-sans-ui text-xs">
+            <div className="glass-sheet w-full max-w-md rounded-t-3xl rounded-b-none sm:rounded-3xl border border-[var(--accent-gold-border)] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-3 font-sans-ui text-xs">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-[var(--accent-gold)]">
                   {editorForm.id ? '修订记忆条目' : '手动铭刻新记忆'}

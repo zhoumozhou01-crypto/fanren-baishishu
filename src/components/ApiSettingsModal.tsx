@@ -282,7 +282,7 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
       aria-modal="true"
       aria-label="模型与 API 配置中心"
     >
-      <div className="glass-sheet modal-pop-in w-full max-w-lg max-h-[92dvh] flex flex-col rounded-t-[24px] sm:rounded-[22px] overflow-hidden border border-[var(--glass-border)]">
+      <div className="glass-sheet modal-pop-in w-full max-w-lg max-h-[92dvh] flex flex-col rounded-t-3xl rounded-b-none sm:rounded-3xl overflow-hidden border border-[var(--glass-border)]">
         {/* Header */}
         <div className="glass-bar px-4 pt-2 pb-3 border-b border-[var(--glass-border)] flex flex-col gap-2">
           <div className="ios-drag-handle" aria-hidden="true" />

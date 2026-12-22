@@ -41,7 +41,7 @@ export const WorldEventsDrawer: React.FC<Props> = ({
       onClick={onClose}
     >
       <div
-        className="glass-drawer drawer-slide-in w-full max-w-md h-full flex flex-col border-l border-[var(--glass-border)] rounded-l-[22px] overflow-hidden"
+        className="glass-drawer drawer-slide-in w-full max-w-md h-full flex flex-col border-l-0 sm:border-l border-[var(--glass-border)] rounded-none sm:rounded-l-3xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="safe-top glass-bar px-4 pt-2 pb-3 border-b border-[var(--glass-border)] flex flex-col gap-2">

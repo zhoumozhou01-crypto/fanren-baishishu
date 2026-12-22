@@ -115,7 +115,7 @@ export const PortraitPromptModal: React.FC<PromptModalProps> = ({
       }}
     >
       <div
-        className="scroll-card modal-pop-in w-full max-w-md rounded-t-2xl sm:rounded-2xl border-[var(--accent-gold-border)] overflow-hidden font-sans-ui"
+        className="glass-sheet modal-pop-in w-full max-w-md rounded-t-3xl rounded-b-none sm:rounded-3xl border border-[var(--accent-gold-border)] overflow-hidden font-sans-ui"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)] flex items-center justify-between">

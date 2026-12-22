@@ -111,7 +111,7 @@ export const AttributesDrawer: React.FC<Props> = ({
       aria-modal="true"
       aria-label="八大核心属性面板"
     >
-      <div className="glass-drawer drawer-slide-in w-full max-w-md h-full flex flex-col border-l border-[var(--glass-border)] rounded-l-[22px] overflow-hidden">
+      <div className="glass-drawer drawer-slide-in w-full max-w-md h-full flex flex-col border-l-0 sm:border-l border-[var(--glass-border)] rounded-none sm:rounded-l-3xl overflow-hidden">
         {/* Header */}
         <div className="safe-top glass-bar px-4 pt-2 pb-3 border-b border-[var(--glass-border)] flex flex-col gap-2">
           <div className="ios-drag-handle" aria-hidden="true" />
