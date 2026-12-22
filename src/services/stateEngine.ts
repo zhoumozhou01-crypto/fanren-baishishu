@@ -15,19 +15,160 @@ import type {
 
 const VALID_RATINGS: RatingGrade[] = ['凡庸', '坚韧', '惊鸿', '逆命', '传世', '绝巅'];
 
+const DEPLETED_SKILL_RE =
+  /(?:[×xX＊*]\s*0(?![0-9])|剩(?:余)?\s*0(?![0-9])|已耗尽|已用完|已消耗|已损毁|已交付|已上交|已遗失)/;
+
+const UNIT_PATTERN = '[张枚颗粒瓶道把柄件株朵份套块根滴只盒匣坛副支发页卷]';
+
+const STATUS_PAREN_CONTENT_RE = new RegExp(
+  `^(?:(?:剩(?:余)?|仅剩|尚余|余|共|存)?\\s*[0-9零一二两三四五六七八九十百千]+\\s*${UNIT_PATTERN}?|[×xX＊*]\\s*\\d+|半[瓶张颗枚份]|残)$`
+);
+
+const STATUS_PAREN_KEYWORD_RE =
+  /(?:已耗尽|已用完|已消耗|已损毁|已交付|已上交|已遗失|已售出|已赠出|已服完|用尽|耗尽|残篇|残卷|残本|残页|残缺|不全|破损|受损|待重修|前世记忆)/;
+
+const TRAILING_PAREN_RE = /[（(]([^（）()]+)[）)]\s*$/;
+const TRAILING_MULTIPLY_RE = new RegExp(`\\s*[×xX＊*]\\s*\\d+\\s*${UNIT_PATTERN}?\\s*$`);
+const TRAILING_REMAIN_RE = new RegExp(
+  `\\s*剩(?:余)?\\s*[0-9零一二两三四五六七八九十百千]+\\s*${UNIT_PATTERN}?\\s*$`
+);
+const TRAILING_SPACED_QTY_RE = new RegExp(`\\s+\\d+\\s*${UNIT_PATTERN}\\s*$`);
+const WRAPPING_BRACKET_RE = /^[《「『【\[〈<]+|[》」』】\]〉>]+$/g;
+
+const EXPLICIT_QTY_RE = new RegExp(
+  `(?:[×xX＊*]\\s*\\d+|[（(]\\s*(?:剩(?:余)?|仅剩|尚余|余|共)?\\s*[0-9零一二两三四五六七八九十]+\\s*${UNIT_PATTERN}?\\s*[）)])`
+);
+
+const ALWAYS_ITEM_RE =
+  /(?:丹药|灵丹|药丸|散剂|药散|符箓|灵符|神符|令牌|木牌|铁牌|玉牌|腰牌|身份牌|玉简|法器|灵器|法宝|符宝|储物袋|储物戒|丹炉|药炉|符笔|阵盘|阵旗|残图|地图|藏宝图|地契|账本|信物|钥匙|手札|密信|书信|银两|铜钱|灵石)/;
+
+const ITEM_NOUN_SUFFIX_RE =
+  /(?:丹|丸|散|膏|药|符|牌|简|器|宝|剑|刀|枪|戟|斧|锤|盾|甲|袍|衣|靴|镜|铃|钟|鼎|炉|瓶|壶|罐|坛|盒|匣|袋|囊|戒|镯|佩|珠|印|伞|扇|笔|针|镖|箭|弓|绳|索|鞭|草|花|果|根|叶|液|血|骨|皮|角|鳞|核|石|玉|矿|香|烛|粮|水|契)$/;
+
+const CRAFT_OR_METHOD_RE =
+  /(?:术|诀|功|法|经|典|录|谱|方|篇|解|要|论|心得|技艺|百艺|炼丹|制符|画符|炼器|布阵|御兽|鉴宝|采药|种田|医术|毒术|吐纳|身法|步法|剑法|刀法|拳法|掌法|指法|腿法|秘法|神通|阵图)/;
+
+export function extractSkillBaseName(raw: string): string {
+  let s = String(raw || '').trim();
+  if (!s) return '';
+
+  for (let i = 0; i < 6; i++) {
+    const prev = s;
+    s = s.replace(WRAPPING_BRACKET_RE, '').trim();
+    s = s.replace(TRAILING_MULTIPLY_RE, '').trim();
+    s = s.replace(TRAILING_REMAIN_RE, '').trim();
+    s = s.replace(TRAILING_SPACED_QTY_RE, '').trim();
+    const parenMatch = s.match(TRAILING_PAREN_RE);
+    if (parenMatch) {
+      const inner = parenMatch[1].trim();
+      if (STATUS_PAREN_CONTENT_RE.test(inner) || STATUS_PAREN_KEYWORD_RE.test(inner)) {
+        s = s.slice(0, parenMatch.index).trim();
+      }
+    }
+    if (s === prev) break;
+  }
+
+  return s.replace(WRAPPING_BRACKET_RE, '').trim();
+}
+
+function extractSkillQuantityInfo(raw: string): { qty: number; style: 'mult' | 'remain'; unit?: string } | null {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+
+  const multMatch = s.match(/[×xX＊*]\s*(\d+)/);
+  if (multMatch) {
+    return { qty: Number(multMatch[1]), style: 'mult' };
+  }
+
+  const remainParenMatch = s.match(
+    new RegExp(`[（(]\\s*(?:剩(?:余)?|仅剩|尚余|余|共|存)?\\s*(\\d+)\\s*(${UNIT_PATTERN})?\\s*[）)]`)
+  );
+  if (remainParenMatch) {
+    return {
+      qty: Number(remainParenMatch[1]),
+      style: 'remain',
+      unit: remainParenMatch[2] || undefined,
+    };
+  }
+
+  const remainBareMatch = s.match(new RegExp(`剩(?:余)?\\s*(\\d+)\\s*(${UNIT_PATTERN})?`));
+  if (remainBareMatch) {
+    return {
+      qty: Number(remainBareMatch[1]),
+      style: 'remain',
+      unit: remainBareMatch[2] || undefined,
+    };
+  }
+
+  const spacedMatch = s.match(new RegExp(`\\s+(\\d+)\\s*(${UNIT_PATTERN})\\s*$`));
+  if (spacedMatch) {
+    return { qty: Number(spacedMatch[1]), style: 'mult', unit: spacedMatch[2] };
+  }
+
+  return null;
+}
+
+function formatSkillWithQuantity(
+  existingName: string,
+  newQty: number,
+  info: { style: 'mult' | 'remain'; unit?: string }
+): string {
+  const base = extractSkillBaseName(existingName) || existingName.trim();
+  if (info.style === 'remain') {
+    return `${base}（剩${newQty}${info.unit ?? ''}）`;
+  }
+  return `${base}×${newQty}`;
+}
+
+function isDepletedSkill(sk: SkillEntry): boolean {
+  const combined = [sk.name, sk.rank ?? '', sk.note ?? ''].join(' ');
+  return DEPLETED_SKILL_RE.test(combined);
+}
+
+function isClearlyCarryItem(name: string): boolean {
+  const raw = String(name || '').trim();
+  if (!raw) return false;
+  if (EXPLICIT_QTY_RE.test(raw)) return true;
+  const base = extractSkillBaseName(raw);
+  if (ALWAYS_ITEM_RE.test(base)) return true;
+  if (ITEM_NOUN_SUFFIX_RE.test(base) && !CRAFT_OR_METHOD_RE.test(base)) return true;
+  return false;
+}
+
+function normalizeKarmaTitle(raw: string): string {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/[\s\p{P}\p{S}]/gu, '');
+}
+
+function karmaTitleMatches(existingTitle: string, queryTitle: string): boolean {
+  const a = normalizeKarmaTitle(existingTitle);
+  const b = normalizeKarmaTitle(queryTitle);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) >= 3 && (a.includes(b) || b.includes(a))) {
+    return true;
+  }
+  return false;
+}
+
 function normalizeSkill(item: SkillEntry | string): SkillEntry {
   if (typeof item === 'string') {
     return { name: item.trim(), category: '随身物' };
   }
-  const cat =
+  const name = String(item.name || '无名秘法').trim();
+  let cat: SkillEntry['category'] =
     item.category === '功法' ||
     item.category === '秘术' ||
     item.category === '百艺' ||
     item.category === '随身物'
       ? item.category
       : '功法';
+  if ((cat === '功法' || cat === '百艺') && isClearlyCarryItem(name)) {
+    cat = '随身物';
+  }
   return {
-    name: String(item.name || '无名秘法').trim(),
+    name,
     category: cat,
     rank: item.rank ? String(item.rank) : undefined,
     isPastLifeMemory: Boolean(item.isPastLifeMemory),
@@ -237,32 +378,123 @@ export function applyGameStatePayload(
   if (Array.isArray(payload.addSkills)) {
     for (const rawSkill of payload.addSkills) {
       const sk = normalizeSkill(rawSkill);
-      const existsIdx = next.skills.findIndex((x) => x.name === sk.name);
+      const baseNew = extractSkillBaseName(sk.name);
+      const matchKey = baseNew || sk.name;
+      const existsIdx = next.skills.findIndex((x) => {
+        const baseX = extractSkillBaseName(x.name);
+        return (baseX || x.name) === matchKey;
+      });
+
+      if (isDepletedSkill(sk)) {
+        if (existsIdx >= 0) {
+          const removed = next.skills[existsIdx];
+          next.skills.splice(existsIdx, 1);
+          deltas.push({ label: `耗尽：${extractSkillBaseName(removed.name) || removed.name}`, tone: 'neutral' });
+        }
+        continue;
+      }
+
       if (existsIdx >= 0) {
-        next.skills[existsIdx] = { ...next.skills[existsIdx], ...sk, isPastLifeMemory: false };
+        const prevSk = next.skills[existsIdx];
+        const prevQty = extractSkillQuantityInfo(prevSk.name)?.qty ?? null;
+        const newQty = extractSkillQuantityInfo(sk.name)?.qty ?? null;
+        next.skills[existsIdx] = {
+          ...prevSk,
+          ...sk,
+          rank: sk.rank ?? prevSk.rank,
+          note: sk.note ?? prevSk.note,
+          isPastLifeMemory: false,
+        };
+        if (prevQty !== null && newQty !== null && newQty < prevQty) {
+          deltas.push({ label: `更新：${sk.name}`, tone: 'neutral' });
+        } else {
+          deltas.push({ label: `获得：${sk.name}`, tone: 'gold' });
+        }
       } else {
         next.skills.push(sk);
+        deltas.push({ label: `获得：${sk.name}`, tone: 'gold' });
       }
-      deltas.push({ label: `获得：${sk.name}`, tone: 'gold' });
     }
   }
   if (Array.isArray(payload.removeSkills)) {
-    next.skills = next.skills.filter((s) => !payload.removeSkills?.includes(s.name));
+    for (const rawRemove of payload.removeSkills) {
+      const remStr = String(rawRemove || '').trim();
+      if (!remStr) continue;
+      const remBase = extractSkillBaseName(remStr) || remStr;
+      const remQtyInfo = extractSkillQuantityInfo(remStr);
+
+      if (remQtyInfo && remQtyInfo.qty > 0) {
+        let remainingToSubtract = remQtyInfo.qty;
+        const updatedSkills: SkillEntry[] = [];
+        for (const sk of next.skills) {
+          const skBase = extractSkillBaseName(sk.name) || sk.name;
+          if (remainingToSubtract > 0 && (sk.name === remStr || skBase === remBase)) {
+            const existingInfo = extractSkillQuantityInfo(sk.name);
+            if (existingInfo !== null) {
+              const left = existingInfo.qty - remainingToSubtract;
+              remainingToSubtract = Math.max(0, remainingToSubtract - existingInfo.qty);
+              if (left > 0) {
+                updatedSkills.push({
+                  ...sk,
+                  name: formatSkillWithQuantity(sk.name, left, existingInfo),
+                });
+              }
+              continue;
+            } else {
+              remainingToSubtract = Math.max(0, remainingToSubtract - 1);
+              continue;
+            }
+          }
+          updatedSkills.push(sk);
+        }
+        next.skills = updatedSkills;
+      } else {
+        next.skills = next.skills.filter((s) => {
+          const skBase = extractSkillBaseName(s.name) || s.name;
+          return s.name !== remStr && skBase !== remBase;
+        });
+      }
+    }
   }
 
   if (Array.isArray(payload.addKarma)) {
     for (const rawK of payload.addKarma) {
       const k = normalizeKarma(rawK, next.lifeNumber);
-      if (!next.karma.some((x) => x.title === k.title)) {
+      const normNew = normalizeKarmaTitle(k.title);
+      const existIdx = normNew
+        ? next.karma.findIndex((x) => normalizeKarmaTitle(x.title) === normNew)
+        : -1;
+      if (existIdx >= 0) {
+        const prevK = next.karma[existIdx];
+        const nextDetail = k.detail && k.detail.trim() ? k.detail.trim() : prevK.detail;
+        const detailChanged = nextDetail !== prevK.detail;
+        next.karma[existIdx] = {
+          ...prevK,
+          detail: nextDetail,
+          resolved: k.resolved ? true : prevK.resolved,
+        };
+        if (detailChanged) {
+          deltas.push({ label: `因果推进：${prevK.title}`, tone: 'gold' });
+        }
+      } else {
         next.karma.push(k);
         deltas.push({ label: `因果：${k.title}`, tone: 'gold' });
       }
     }
   }
-  if (Array.isArray(payload.resolveKarma)) {
-    next.karma = next.karma.map((k) =>
-      payload.resolveKarma?.includes(k.title) ? { ...k, resolved: true } : k
-    );
+  if (Array.isArray(payload.resolveKarma) && payload.resolveKarma.length > 0) {
+    const queries = payload.resolveKarma
+      .map((q) => String(q || '').trim())
+      .filter(Boolean);
+    next.karma = next.karma.map((k) => {
+      if (k.resolved) return k;
+      const hit = queries.some((q) => karmaTitleMatches(k.title, q));
+      if (hit) {
+        deltas.push({ label: `因果了结：${k.title}`, tone: 'positive' });
+        return { ...k, resolved: true };
+      }
+      return k;
+    });
   }
 
   const ascended = Boolean(payload.ascended) || next.realm.includes('仙人');

@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import {
   BookMarked,
   Check,
+  ChevronDown,
+  ChevronUp,
   Edit3,
   Flame,
   Heart,
@@ -9,6 +11,7 @@ import {
   MapPin,
   Palette,
   Plus,
+  RotateCcw,
   Shield,
   Sparkles,
   Trash2,
@@ -53,11 +56,14 @@ export const AttributesDrawer: React.FC<Props> = ({
   const [draft, setDraft] = useState<CharacterState>(state);
   const [newSkillName, setNewSkillName] = useState('');
   const [newKarmaTitle, setNewKarmaTitle] = useState('');
+  const [showResolvedKarma, setShowResolvedKarma] = useState(false);
   const [portraitLightboxOpen, setPortraitLightboxOpen] = useState(false);
 
   if (!open) return null;
 
   const s = editing ? draft : state;
+  const activeKarma = s.karma.filter((k) => !k.resolved);
+  const resolvedKarma = s.karma.filter((k) => k.resolved);
   const apt = APTITUDE_TIERS[s.heritage.aptitudeIndex]?.name ?? '凡品下';
   const comp = COMPREHENSION_TIERS[s.heritage.comprehensionIndex]?.name ?? '平庸';
   const blood = BLOODLINE_TIERS[s.heritage.bloodlineIndex]?.name ?? '凡胎';
@@ -588,23 +594,146 @@ export const AttributesDrawer: React.FC<Props> = ({
 
           {/* 8. 跨世因果与伏笔 */}
           <div className="scroll-card rounded-2xl p-3.5 space-y-2">
-            <div className="font-semibold text-[var(--accent-gold)] flex items-center gap-1.5">
-              <History className="w-3.5 h-3.5" />
-              八、跨世因果与伏笔
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-semibold text-[var(--accent-gold)] flex items-center gap-1.5">
+                <History className="w-3.5 h-3.5" />
+                八、跨世因果与伏笔
+              </div>
+              {s.karma.length > 0 && (
+                <span className="text-[11px] text-[var(--text-muted)]">
+                  未了 {activeKarma.length} 条
+                </span>
+              )}
             </div>
             {s.karma.length === 0 ? (
               <div className="text-[var(--text-muted)]">尚无跨世伏笔（藏宝洞府、家族产业、仇敌与器灵羁绊将记录于此）</div>
+            ) : activeKarma.length === 0 ? (
+              <div className="text-[var(--text-muted)]">当前无未了因果（已了结条目已折叠在下方）</div>
             ) : (
               <div className="space-y-1.5">
-                {s.karma.map((k) => (
+                {activeKarma.map((k) => (
                   <div key={k.id} className="px-2.5 py-2 rounded-xl bg-[var(--bg-surface-2)]">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-medium text-[var(--text-primary)]">{k.title}</span>
-                      <span className="text-[10px] text-[var(--text-muted)]">第{k.lifeCreated}世</span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="text-[10px] text-[var(--text-muted)]">第{k.lifeCreated}世</span>
+                        {editing && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraft({
+                                  ...draft,
+                                  karma: draft.karma.map((item) =>
+                                    item.id === k.id ? { ...item, resolved: true } : item
+                                  ),
+                                })
+                              }
+                              className="px-1.5 py-0.5 rounded bg-[var(--accent-jade-soft)] text-[var(--accent-jade)] text-[10px] flex items-center gap-0.5"
+                              title="标记为已了结"
+                            >
+                              <Check className="w-3 h-3" />
+                              标记已了结
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraft({
+                                  ...draft,
+                                  karma: draft.karma.filter((item) => item.id !== k.id),
+                                })
+                              }
+                              className="p-1 text-[var(--accent-seal)]"
+                              aria-label={`删除因果 ${k.title}`}
+                              title="删除"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
                     <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">{k.detail}</p>
                   </div>
                 ))}
+              </div>
+            )}
+            {resolvedKarma.length > 0 && (
+              <div className="pt-1 space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowResolvedKarma((v) => !v)}
+                  className="w-full px-2.5 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)] hover:text-[var(--text-secondary)] flex items-center justify-between transition"
+                  aria-expanded={showResolvedKarma}
+                >
+                  <span>已了结因果（{resolvedKarma.length} 条）</span>
+                  {showResolvedKarma ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                {showResolvedKarma && (
+                  <div className="space-y-1.5">
+                    {resolvedKarma.map((k) => (
+                      <div
+                        key={k.id}
+                        className="px-2.5 py-2 rounded-xl bg-[var(--bg-surface-2)]/70 border border-[var(--border-subtle)]"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="font-medium text-[var(--text-muted)] line-through truncate">
+                              {k.title}
+                            </span>
+                            <span className="shrink-0 px-1.5 py-0.5 rounded text-[10px] bg-[var(--bg-page)] text-[var(--text-muted)]">
+                              已了结
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="text-[10px] text-[var(--text-muted)]">第{k.lifeCreated}世</span>
+                            {editing && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setDraft({
+                                      ...draft,
+                                      karma: draft.karma.map((item) =>
+                                        item.id === k.id ? { ...item, resolved: false } : item
+                                      ),
+                                    })
+                                  }
+                                  className="px-1.5 py-0.5 rounded bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] text-[10px] flex items-center gap-0.5"
+                                  title="恢复为未了因果"
+                                >
+                                  <RotateCcw className="w-3 h-3" />
+                                  恢复未了
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setDraft({
+                                      ...draft,
+                                      karma: draft.karma.filter((item) => item.id !== k.id),
+                                    })
+                                  }
+                                  className="p-1 text-[var(--accent-seal)]"
+                                  aria-label={`删除因果 ${k.title}`}
+                                  title="删除"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-[var(--text-muted)] line-through mt-0.5">
+                          {k.detail}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
             {editing && (
@@ -625,10 +754,11 @@ export const AttributesDrawer: React.FC<Props> = ({
                       karma: [
                         ...draft.karma,
                         {
-                          id: 'karma-' + Date.now(),
+                          id: 'karma-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
                           title: newKarmaTitle.trim(),
                           detail: newKarmaTitle.trim(),
                           lifeCreated: draft.lifeNumber,
+                          resolved: false,
                         },
                       ],
                     });
