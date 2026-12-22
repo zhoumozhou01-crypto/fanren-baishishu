@@ -87,7 +87,7 @@ export const WorldEventsDrawer: React.FC<Props> = ({
           ))}
         </div>
 
-        <div className="flex-1 overflow-y-auto overflow-x-hidden px-4 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-2.5">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-2.5">
           {tab === 'active' && (
             <p className="text-[11px] text-[var(--text-muted)] font-sans-ui leading-relaxed">
               没处理的事件会一直留在这里，不会自己消失。点「前往处理」会直接把剧情带进这件事。
@@ -158,7 +158,7 @@ export const WorldEventsDrawer: React.FC<Props> = ({
                       type="button"
                       disabled={busy}
                       onClick={() => onGoHandle(ev)}
-                      className={(isDangerWorldEvent(ev) ? 'w-full' : 'flex-1') + ' py-2 rounded-xl bg-[var(--accent-gold)] text-[#14100b] text-xs font-bold disabled:opacity-40 active:scale-[0.98] transition'}
+                      className={(isDangerWorldEvent(ev) ? 'w-full' : 'flex-1') + ' py-2 rounded-xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] text-xs font-bold disabled:opacity-40 active:scale-[0.98] transition'}
                     >
                       前往处理
                     </button>

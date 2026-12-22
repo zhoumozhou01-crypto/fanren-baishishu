@@ -202,7 +202,7 @@ export const NpcBookDrawer: React.FC<Props> = ({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-4 pt-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-3">
+        <div className="flex-1 overflow-y-auto overscroll-contain px-4 pt-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-3">
           {tab === 'protagonist' ? (
             <div className="scroll-card ancient-card rounded-2xl p-4 space-y-3.5 overflow-hidden">
               <AncientCorners />
@@ -257,7 +257,7 @@ export const NpcBookDrawer: React.FC<Props> = ({
                   type="button"
                   data-testid="draw-protagonist-btn"
                   onClick={openHeroPrompt}
-                  className="mt-4 w-full py-2.5 px-4 rounded-xl bg-[var(--accent-gold)] text-[#14100b] font-sans-ui font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition"
+                  className="mt-4 w-full py-2.5 px-4 rounded-xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-sans-ui font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition"
                 >
                   {heroPortrait ? (
                     <>
@@ -502,7 +502,7 @@ export const NpcBookDrawer: React.FC<Props> = ({
                               type="button"
                               data-testid="save-npc-edit-btn"
                               onClick={() => saveEdit(npc)}
-                              className="flex-1 py-1.5 rounded-lg bg-[var(--accent-gold)] text-[#14100b] font-bold text-xs flex items-center justify-center gap-1"
+                              className="flex-1 py-1.5 rounded-lg bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold text-xs flex items-center justify-center gap-1"
                             >
                               <Check className="w-3.5 h-3.5" />
                               保存微调
@@ -525,7 +525,7 @@ export const NpcBookDrawer: React.FC<Props> = ({
                             data-testid="visit-npc-btn"
                             disabled={busy || npc.status === 'dead'}
                             onClick={() => onVisitNpc(npc)}
-                            className="flex-1 py-1.5 px-2.5 rounded-xl bg-[var(--accent-gold)] text-[#14100b] text-[11px] font-bold flex items-center justify-center gap-1 disabled:opacity-40 active:scale-[0.98] transition"
+                            className="flex-1 py-1.5 px-2.5 rounded-xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] text-[11px] font-bold flex items-center justify-center gap-1 disabled:opacity-40 active:scale-[0.98] transition"
                           >
                             <MessageSquare className="w-3 h-3" />
                             主动寻访 / 互动

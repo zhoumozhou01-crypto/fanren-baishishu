@@ -183,7 +183,7 @@ export const AchievementsModal: React.FC<ModalProps> = ({ open, store, onClose }
             </button>
           </div>
         </div>
-        <div className="flex-1 overflow-y-auto px-4 py-4">
+        <div className="flex-1 overflow-y-auto overscroll-contain px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           <AchievementsPanel store={store} />
         </div>
       </div>

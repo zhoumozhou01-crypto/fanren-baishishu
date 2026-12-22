@@ -202,7 +202,7 @@ export const HomeLobby: React.FC<Props> = ({
           <button
             type="button"
             onClick={onStartNew}
-            className="shimmer-sweep-cta sm:col-span-2 py-3.5 px-5 rounded-[18px] bg-[var(--accent-gold)] text-[#14100b] font-bold text-base flex items-center justify-center gap-2 shadow-lg"
+            className="shimmer-sweep-cta sm:col-span-2 py-3.5 px-5 rounded-[18px] bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold text-base flex items-center justify-center gap-2 shadow-lg"
           >
             <Plus className="w-5 h-5" />
             开启新轮回
@@ -295,7 +295,7 @@ export const HomeLobby: React.FC<Props> = ({
                                 if (renameText.trim()) onRenameSave(slot.id, renameText.trim());
                                 setRenamingId(null);
                               }}
-                              className="px-2.5 py-1 rounded-lg bg-[var(--accent-gold)] text-[#14100b] text-xs font-bold"
+                              className="px-2.5 py-1 rounded-lg bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] text-xs font-bold"
                             >
                               确定
                             </button>
@@ -338,7 +338,7 @@ export const HomeLobby: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={() => onContinueSave(slot.id)}
-                        className="flex-1 min-h-[38px] py-2 px-3 rounded-xl bg-[var(--accent-gold-soft)] border border-[var(--accent-gold-border)] text-[var(--accent-gold)] font-semibold text-xs hover:bg-[var(--accent-gold)] hover:text-[#14100b] active:scale-[0.98] transition"
+                        className="flex-1 min-h-[38px] py-2 px-3 rounded-xl bg-[var(--accent-gold-soft)] border border-[var(--accent-gold-border)] text-[var(--accent-gold)] font-semibold text-xs hover:bg-[var(--accent-gold)] hover:text-[var(--accent-gold-ink)] active:scale-[0.98] transition"
                       >
                         {slot.pendingSettlement ? '进入轮回结算阁' : '继续游玩'}
                       </button>

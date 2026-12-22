@@ -133,7 +133,7 @@ export const AttributesDrawer: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={saveEdit}
-                  className="h-8 px-2.5 rounded-lg bg-[var(--accent-gold)] text-[#14100b] text-xs font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
+                  className="h-8 px-2.5 rounded-lg bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] text-xs font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
                 >
                   <Check className="w-3.5 h-3.5 shrink-0" />
                   保存微调
@@ -217,7 +217,7 @@ export const AttributesDrawer: React.FC<Props> = ({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-4 font-sans-ui text-xs">
+        <div className="flex-1 overflow-y-auto overscroll-contain px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-4 font-sans-ui text-xs">
           {drawerTab === 'achievements' ? (
             <AchievementsPanel store={achievementStore} />
           ) : (

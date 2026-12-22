@@ -530,7 +530,7 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
               onClick={() => setCategoryFilter('all')}
               className={`px-2 py-0.5 rounded-full text-[11px] border transition ${
                 categoryFilter === 'all'
-                  ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)] text-[#14100b] font-bold'
+                  ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold'
                   : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
               }`}
             >
@@ -543,7 +543,7 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
                 onClick={() => setCategoryFilter(cat)}
                 className={`px-2 py-0.5 rounded-full text-[11px] border transition ${
                   categoryFilter === cat
-                    ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)] text-[#14100b] font-bold'
+                    ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold'
                     : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
                 }`}
               >
@@ -554,7 +554,7 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
         </div>
 
         {/* Memory List */}
-        <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-2.5 font-sans-ui text-xs">
+        <div className="flex-1 overflow-y-auto overscroll-contain px-3.5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-2.5 font-sans-ui text-xs">
           {loading ? (
             <div className="text-center py-8 text-[var(--text-muted)]">正在翻阅前尘记忆…</div>
           ) : displayedMemories.length === 0 ? (
@@ -593,7 +593,7 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
                         {MEMORY_CATEGORY_META[item.category]?.label ?? '记事'}
                       </span>
                       {item.pinned && (
-                        <span className="px-1.5 py-0.5 rounded bg-[var(--accent-gold)] text-[#14100b] text-[10px] font-bold">
+                        <span className="px-1.5 py-0.5 rounded bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] text-[10px] font-bold">
                           常驻置顶
                         </span>
                       )}
@@ -767,7 +767,7 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
           <button
             type="button"
             onClick={openCreateEditor}
-            className="w-full py-2.5 px-4 rounded-xl bg-[var(--accent-gold)] text-[#14100b] font-bold text-sm flex items-center justify-center gap-1.5 shadow-sm"
+            className="w-full py-2.5 px-4 rounded-xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold text-sm flex items-center justify-center gap-1.5 shadow-sm"
           >
             <Plus className="w-4 h-4" />
             手动铭刻记忆
@@ -890,7 +890,7 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
                   type="button"
                   disabled={!editorForm.title.trim() || !editorForm.content.trim()}
                   onClick={handleSaveEditor}
-                  className="py-2.5 rounded-xl bg-[var(--accent-gold)] text-[#14100b] font-bold disabled:opacity-40"
+                  className="py-2.5 rounded-xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold disabled:opacity-40"
                 >
                   保存铭刻
                 </button>

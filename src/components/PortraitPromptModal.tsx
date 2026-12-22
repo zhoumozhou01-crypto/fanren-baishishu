@@ -160,7 +160,7 @@ export const PortraitPromptModal: React.FC<PromptModalProps> = ({
                   onClose();
                   onOpenSettings();
                 }}
-                className="flex-1 py-2.5 px-3 rounded-xl bg-[var(--accent-gold)] text-[#14100b] text-xs font-bold flex items-center justify-center gap-1.5"
+                className="flex-1 py-2.5 px-3 rounded-xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] text-xs font-bold flex items-center justify-center gap-1.5"
               >
                 <Settings className="w-3.5 h-3.5" />
                 前往模型设置 → 立绘生图配置
@@ -210,7 +210,7 @@ export const PortraitPromptModal: React.FC<PromptModalProps> = ({
                 data-testid="start-generate-portrait-btn"
                 disabled={generating || !prompt.trim()}
                 onClick={handleGenerate}
-                className="flex-1 py-2.5 px-3 rounded-xl bg-[var(--accent-gold)] text-[#14100b] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                className="flex-1 py-2.5 px-3 rounded-xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
                 {generating ? (
                   <>

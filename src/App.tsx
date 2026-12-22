@@ -39,7 +39,7 @@ export function App() {
     document.documentElement.setAttribute('data-theme', theme);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', theme === 'ink' ? '#0d0b0a' : '#f2eadb');
+      metaTheme.setAttribute('content', theme === 'ink' ? '#0c0a09' : '#f2eadb');
     }
     saveTheme(theme);
   }, [theme]);

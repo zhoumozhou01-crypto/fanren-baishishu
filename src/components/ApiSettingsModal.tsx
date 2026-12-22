@@ -307,7 +307,7 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
         {/* Body */}
         <div
           ref={scrollBodyRef}
-          className="flex-1 overflow-y-auto px-4 pt-4 pb-8 space-y-4 font-sans-ui text-sm"
+          className="flex-1 overflow-y-auto overscroll-contain px-4 pt-4 pb-8 space-y-4 font-sans-ui text-sm"
         >
           {/* Privacy note */}
           <div className="flex items-start gap-2 rounded-xl px-3 py-2.5 bg-[var(--accent-gold-soft)] border border-[var(--accent-gold-border)] text-xs text-[var(--text-secondary)]">
@@ -1265,7 +1265,7 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
           <button
             type="button"
             onClick={handleSave}
-            className="flex-1 py-2.5 rounded-xl bg-[var(--accent-gold)] text-[#14100b] text-sm font-bold flex items-center justify-center gap-1.5 shadow-sm"
+            className="flex-1 py-2.5 rounded-xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] text-sm font-bold flex items-center justify-center gap-1.5 shadow-sm"
           >
             <Sparkles className="w-4 h-4" />
             保存配置

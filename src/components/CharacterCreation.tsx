@@ -194,7 +194,7 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
           <span
             className={`px-2 py-0.5 rounded-full ${
               step === 1
-                ? 'bg-[var(--accent-gold)] text-[#14100b] font-bold'
+                ? 'bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold'
                 : 'bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
             }`}
           >
@@ -204,7 +204,7 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
           <span
             className={`px-2 py-0.5 rounded-full ${
               step === 2
-                ? 'bg-[var(--accent-gold)] text-[#14100b] font-bold'
+                ? 'bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold'
                 : 'bg-[var(--bg-surface-2)] text-[var(--text-muted)]'
             }`}
           >
@@ -519,7 +519,7 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
               <button
                 type="button"
                 onClick={handleStartAdventure}
-                className="flex-1 py-3 px-5 rounded-2xl bg-[var(--accent-gold)] text-[#14100b] font-bold text-sm flex items-center justify-center gap-2 shadow-md"
+                className="flex-1 py-3 px-5 rounded-2xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold text-sm flex items-center justify-center gap-2 shadow-md"
               >
                 <ScrollText className="w-4 h-4" />
                 启卷入世 · 开启第一世

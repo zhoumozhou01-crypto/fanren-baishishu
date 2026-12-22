@@ -169,7 +169,7 @@ export const ReincarnationModal: React.FC<Props> = ({
       </div>
 
       {/* Scrollable Content */}
-      <div className="flex-1 overflow-y-auto px-4 py-4 max-w-2xl w-full mx-auto space-y-5 pb-28">
+      <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-4 max-w-2xl w-full mx-auto space-y-5 pb-28">
         {/* Summary & Engraved Cinnabar Seal */}
         <section className="gold-frame ancient-card rounded-2xl p-5 overflow-hidden">
           <AncientCorners />
@@ -503,7 +503,7 @@ export const ReincarnationModal: React.FC<Props> = ({
                 remainingPoints: remaining,
               })
             }
-            className="py-3 px-4 rounded-2xl bg-[var(--accent-gold)] text-[#14100b] font-bold text-[13px] whitespace-nowrap flex items-center gap-1.5 shadow-md active:scale-[0.98] transition shrink-0"
+            className="py-3 px-4 rounded-2xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold text-[13px] whitespace-nowrap flex items-center gap-1.5 shadow-md active:scale-[0.98] transition shrink-0"
           >
             <BookOpenCheck className="w-4 h-4" />
             {isHundredth

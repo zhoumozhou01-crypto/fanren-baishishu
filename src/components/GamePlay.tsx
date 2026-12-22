@@ -971,7 +971,7 @@ export const GamePlay: React.FC<Props> = ({
               {npcCount > 0 && (
                 <span
                   data-testid="npcs-badge"
-                  className="absolute top-0.5 right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[var(--accent-gold)] text-[#14100b] text-[8.5px] font-bold leading-[14px] text-center shadow-sm pointer-events-none"
+                  className="absolute top-0.5 right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] text-[8.5px] font-bold leading-[14px] text-center shadow-sm pointer-events-none"
                 >
                   {npcCount > 99 ? '99+' : npcCount}
                 </span>
@@ -1055,12 +1055,12 @@ export const GamePlay: React.FC<Props> = ({
         <div className="shrink-0 bg-[var(--accent-gold-soft)] border-b border-[var(--accent-gold-border)] px-3 py-1.5 font-sans-ui">
           <div className="max-w-2xl mx-auto flex items-center justify-between gap-2 text-[11px]">
             <span className="text-[var(--text-secondary)] truncate">
-              当前为<strong>离线演示试玩模式</strong>，填入 API Key 可无缝切换真实大模型推演
+              当前为<strong>离线演示模式</strong>，填 API Key 可启用真实大模型
             </span>
             <button
               type="button"
               onClick={() => onOpenSettings()}
-              className="shrink-0 px-2 py-0.5 rounded bg-[var(--accent-gold)] text-[#14100b] font-bold"
+              className="shrink-0 px-2 py-0.5 rounded bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold"
             >
               配置 Key
             </button>
@@ -1088,7 +1088,7 @@ export const GamePlay: React.FC<Props> = ({
       )}
 
       {/* Main Narrative Stream */}
-      <main className="flex-1 overflow-y-auto px-3.5 py-4">
+      <main className="flex-1 overflow-y-auto overscroll-contain px-3.5 py-4">
         <div className="max-w-2xl mx-auto space-y-4 pb-4">
           {latestChronicle && (
             <div
@@ -1177,7 +1177,7 @@ export const GamePlay: React.FC<Props> = ({
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-[10px] font-sans-ui px-1.5 py-0.5 rounded bg-[var(--accent-gold)] text-[#14100b] font-bold">
+                          <span className="text-[10px] font-sans-ui px-1.5 py-0.5 rounded bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold">
                             {hm.label}
                           </span>
                           <span className="text-sm font-bold text-[var(--text-primary)] tracking-wide">
@@ -1300,7 +1300,7 @@ export const GamePlay: React.FC<Props> = ({
                       type="button"
                       onClick={handleRegenerate}
                       disabled={streaming}
-                      className="shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--accent-gold)] text-[#14100b] text-xs font-bold shadow-sm active:scale-95 transition"
+                      className="shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] text-xs font-bold shadow-sm active:scale-95 transition"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
                       重新生成
@@ -1510,7 +1510,7 @@ export const GamePlay: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={onBackHome}
-                className="mt-2 px-4 py-2 rounded-xl bg-[var(--accent-gold)] text-[#14100b] font-sans-ui text-xs font-bold"
+                className="mt-2 px-4 py-2 rounded-xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-sans-ui text-xs font-bold"
               >
                 返回首页大厅
               </button>
@@ -1550,7 +1550,7 @@ export const GamePlay: React.FC<Props> = ({
                     audioEngine.playSealStamp(sfxEnabled);
                     setSettlementModalOpen(true);
                   }}
-                  className="w-full py-3 px-4 rounded-xl bg-[var(--accent-gold)] text-[#14100b] font-bold text-sm flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition"
+                  className="w-full py-3 px-4 rounded-xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold text-sm flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition"
                 >
                   <BookOpenCheck className="w-4 h-4" />
                   【翻开百世书 · 进入轮回结算】
@@ -1574,7 +1574,7 @@ export const GamePlay: React.FC<Props> = ({
                   )}
                 </button>
                 {choicesExpanded && (
-                  <div className="grid grid-cols-1 gap-1.5 max-h-44 overflow-y-auto pr-0.5">
+                  <div className="grid grid-cols-1 gap-1.5 max-h-60 overflow-y-auto overscroll-contain pr-0.5">
                     {activeChoices.map((choice, idx) => {
                       const risk = detectChoiceRisk(choice);
                       const cnNum = CHOICE_CN_NUMERALS[idx] ?? String(idx + 1);
@@ -1629,6 +1629,7 @@ export const GamePlay: React.FC<Props> = ({
               <input
                 ref={inputRef}
                 type="text"
+                enterKeyHint="send"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 disabled={streaming || Boolean(save.pendingSettlement)}
@@ -1648,7 +1649,7 @@ export const GamePlay: React.FC<Props> = ({
                 <button
                   type="submit"
                   disabled={!input.trim() || Boolean(save.pendingSettlement)}
-                  className="shrink-0 h-10 px-4 rounded-xl bg-[var(--accent-gold)] text-[#14100b] font-bold text-xs flex items-center gap-1 disabled:opacity-40"
+                  className="shrink-0 h-10 px-4 rounded-xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold text-xs flex items-center gap-1 disabled:opacity-40"
                 >
                   <Send className="w-3.5 h-3.5" />
                   发送
