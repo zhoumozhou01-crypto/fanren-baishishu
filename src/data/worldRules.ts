@@ -1,4 +1,4 @@
-import type { RatingGrade } from '../types/game';
+import type { BackgroundQuality, RatingGrade } from '../types/game';
 
 export interface ShopTier {
   name: string;
@@ -325,4 +325,29 @@ export function clampCardLifespan(
   age = Math.max(10, age);
   if (age >= maxAge) age = Math.max(10, maxAge - 1);
   return { initialAge: age, initialMaxAge: maxAge };
+}
+
+/**
+ * 统一「境界 → 背景卡品质」硬映射：
+ * - 普通：凡人、武者·三流/三流武者、武者·二流/二流武者
+ * - 精良：武者·一流/一流武者、小后天、大后天、小先天、大先天
+ * - 稀有：通灵一重·入门（含所有通灵一重开局）
+ * - 传世：通灵二重·初窥 及以上更高修仙境界（如通灵二重、通灵三重、灵台等）
+ */
+export function deriveQualityByRealm(realm: string): BackgroundQuality {
+  const r = (realm || '').trim();
+  if (
+    /仙人|羽化|逆天|知命|信命|改命|法相|金身|金丹|灵台|神通|神识|凝神|初窥|十重|九重|八重|七重|六重|五重|四重|三重|二重/.test(
+      r
+    )
+  ) {
+    return '传世';
+  }
+  if (r.includes('通灵')) {
+    return '稀有';
+  }
+  if (/一流|小后天|大后天|后天|小先天|大先天|先天/.test(r)) {
+    return '精良';
+  }
+  return '普通';
 }

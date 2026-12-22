@@ -1,7 +1,7 @@
 /** 主对话单次输出上限：避免长剧情把末尾 <game_state> 截断 */
 export const MAIN_CHAT_MAX_OUTPUT_TOKENS = 4096;
 
-import { clampCardLifespan } from '../data/worldRules';
+import { clampCardLifespan, deriveQualityByRealm } from '../data/worldRules';
 import type { ApiConfig, ApiProtocol, BackgroundCard } from '../types/game';
 import type { ChatMessage } from '../data/systemPrompt';
 
@@ -401,6 +401,11 @@ export async function generateBackgroundsWithAI(config: ApiConfig): Promise<Back
 1. ${personRule}
 2. ${styleRule}
 3. 角色寿元上限 initialMaxAge 与初始年龄 initialAge 必须严格符合《凡人百世书》境界寿元体系：凡人/武者境寿元上限 80~100 岁（凡人约 80，三流至一流武者约 80~90，后天约 92，先天约 100）；通灵一重·入门 150 岁；二重·初窥 180 岁；三重·凝神 220 岁；更高境界按对应寿元上限。initialAge 必须小于 initialMaxAge，且通常在 14~45 岁之间。
+4. 品质标签 quality 必须严格按 initialRealm 对应填写，严禁倒挂或看身世故事乱标：
+   - 「普通」：凡人、武者·三流/三流武者、武者·二流/二流武者
+   - 「精良」：武者·一流/一流武者、小后天、大后天、小先天、大先天
+   - 「稀有」：通灵一重·入门（含所有通灵一重开局）
+   - 「传世」：通灵二重·初窥 及以上更高修仙境界（如通灵二重、通灵三重、灵台等）
 每项字段：
 {"title":"标题","quality":"普通"|"精良"|"稀有"|"传世","initialRealm":"凡人或武者境或通灵一二重","initialAge":16到45的整数,"initialMaxAge":80到165的整数,"gender":"男"|"女","suggestedName":"古风姓名","origin":"出身","faction":"势力","region":"地域(青州/北疆镇妖关/中州/坊市等)","wealth":"初始财物","items":["随身物1","随身物2"],"skills":["初始技艺或功法"],"summary":"45字左右背景简介（交代身份、处境、优势或麻烦）","openingHook":"35字左右开篇画面"}`;
 
@@ -434,7 +439,7 @@ export async function generateBackgroundsWithAI(config: ApiConfig): Promise<Back
       return {
       id: `ai-bg-${Date.now()}-${idx}`,
       title: String(item.title || '无名游子'),
-      quality: (['普通', '精良', '稀有', '传世'].includes(item.quality) ? item.quality : '精良') as BackgroundCard['quality'],
+      quality: deriveQualityByRealm(realm),
       initialRealm: realm,
       initialAge: clamped.initialAge,
       initialMaxAge: clamped.initialMaxAge,

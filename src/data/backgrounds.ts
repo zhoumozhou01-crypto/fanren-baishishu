@@ -58,7 +58,7 @@ export const BACKGROUND_POOL: BackgroundCard[] = [
   {
     id: 'bg-04',
     title: '坊市炼丹学徒',
-    quality: '精良',
+    quality: '普通',
     initialRealm: '凡人',
     initialAge: 18,
     initialMaxAge: 80,
@@ -76,7 +76,7 @@ export const BACKGROUND_POOL: BackgroundCard[] = [
   {
     id: 'bg-05',
     title: '镇妖关新卒斥候',
-    quality: '精良',
+    quality: '普通',
     initialRealm: '武者·二流',
     initialAge: 21,
     initialMaxAge: 85,
@@ -112,7 +112,7 @@ export const BACKGROUND_POOL: BackgroundCard[] = [
   {
     id: 'bg-07',
     title: '破落符箓铺东家',
-    quality: '精良',
+    quality: '稀有',
     initialRealm: '通灵一重·入门',
     initialAge: 26,
     initialMaxAge: 150,
@@ -166,7 +166,7 @@ export const BACKGROUND_POOL: BackgroundCard[] = [
   {
     id: 'bg-10',
     title: '佛圣明王宗外院行脚僧',
-    quality: '稀有',
+    quality: '传世',
     initialRealm: '通灵二重·初窥',
     initialAge: 25,
     initialMaxAge: 160,
@@ -184,7 +184,7 @@ export const BACKGROUND_POOL: BackgroundCard[] = [
   {
     id: 'bg-11',
     title: '刀祖古墓摸金遗孤',
-    quality: '稀有',
+    quality: '精良',
     initialRealm: '武者·大后天',
     initialAge: 22,
     initialMaxAge: 95,
@@ -292,7 +292,7 @@ export const BACKGROUND_POOL: BackgroundCard[] = [
   {
     id: 'bg-17',
     title: '御兽山庄训兽童',
-    quality: '精良',
+    quality: '稀有',
     initialRealm: '通灵一重·入门',
     initialAge: 18,
     initialMaxAge: 150,
@@ -346,7 +346,7 @@ export const BACKGROUND_POOL: BackgroundCard[] = [
   {
     id: 'bg-20',
     title: '傀儡坊机关学徒',
-    quality: '精良',
+    quality: '稀有',
     initialRealm: '通灵一重·入门',
     initialAge: 21,
     initialMaxAge: 150,
@@ -382,7 +382,7 @@ export const BACKGROUND_POOL: BackgroundCard[] = [
   {
     id: 'bg-22',
     title: '焚天炎脉散修锻师',
-    quality: '稀有',
+    quality: '传世',
     initialRealm: '通灵二重·初窥',
     initialAge: 29,
     initialMaxAge: 160,
@@ -418,7 +418,7 @@ export const BACKGROUND_POOL: BackgroundCard[] = [
   {
     id: 'bg-24',
     title: '古宝器灵寄宿者',
-    quality: '传世',
+    quality: '普通',
     initialRealm: '凡人',
     initialAge: 17,
     initialMaxAge: 85,
@@ -436,7 +436,7 @@ export const BACKGROUND_POOL: BackgroundCard[] = [
   {
     id: 'bg-25',
     title: '太虚古墟外围拾荒修',
-    quality: '精良',
+    quality: '稀有',
     initialRealm: '通灵一重·入门',
     initialAge: 27,
     initialMaxAge: 150,
@@ -454,7 +454,7 @@ export const BACKGROUND_POOL: BackgroundCard[] = [
   {
     id: 'bg-26',
     title: '江湖大先天老剑客',
-    quality: '传世',
+    quality: '精良',
     initialRealm: '武者·大先天',
     initialAge: 52,
     initialMaxAge: 100,
