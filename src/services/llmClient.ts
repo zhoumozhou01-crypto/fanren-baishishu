@@ -379,12 +379,38 @@ export async function testApiConnection(
 export async function generateBackgroundsWithAI(config: ApiConfig): Promise<BackgroundCard[] | null> {
   if (!config.apiKey.trim()) return null;
 
+  const isClassical = config.writingStyle === 'classical';
+  const personMode =
+    config.narrativePerson === 'first'
+      ? 'first'
+      : config.narrativePerson === 'third'
+        ? 'third'
+        : 'second';
+  const personRule =
+    personMode === 'first'
+      ? '所有背景卡的 summary 与 openingHook 必须统一使用第一人称「我」来叙述主角，不得混用「你」或第三人称旁白。'
+      : personMode === 'third'
+        ? '所有背景卡的 summary 与 openingHook 统一使用第三人称（「他/她」或角色姓名）来叙述主角。'
+        : '所有背景卡的 summary 与 openingHook 必须统一使用第二人称「你」来叙述主角，不得使用第三人称「他/她」或角色姓名作旁白主语。';
+  const styleRule = isClassical
+    ? '文风要求（典雅古风模式）：使用冷峻克制、凝练传神的古风白描写 summary 与 openingHook，保留凡人修仙世界的苍凉底色，同时把主角身份、眼下处境和开局看点交代清楚，不要堆砌空洞辞藻。'
+    : '文风要求（通俗大白话网文模式）：summary 与 openingHook 必须用直白接地气、一口气能读懂的现代网文大白话，一眼交代清楚“你是谁、现在什么处境、手里有什么优势或眼下面临什么麻烦”。严禁半文言、省略主语和装腔作势的文艺腔（例如不要写“寒暑不辍”“孤剑气”“暮色苍茫”“风起青萍”之类）。示例：「你练了半辈子武功，已经是凡人里的顶尖高手，可一直缺一门修仙功法跨不过通灵门槛，眼看寿元就快见底了。」';
+
   const sys = `你是东方暗黑仙侠文游《凡人百世书》的创角背景生成器。请生成 6 张风格迥异的第一世背景卡，严格返回 JSON 数组，不要输出任何额外解释。
 硬性要求：
-1. 所有背景卡的 summary 与 openingHook 必须统一使用第二人称「你」来叙述主角，不得使用第三人称「他/她」或角色姓名作旁白主语。
-2. 角色寿元上限 initialMaxAge 与初始年龄 initialAge 必须严格符合《凡人百世书》境界寿元体系：凡人/武者境寿元上限 80~100 岁（凡人约 80，三流至一流武者约 80~90，后天约 92，先天约 100）；通灵一重·入门 150 岁；二重·初窥 180 岁；三重·凝神 220 岁；更高境界按对应寿元上限。initialAge 必须小于 initialMaxAge，且通常在 14~45 岁之间。
+1. ${personRule}
+2. ${styleRule}
+3. 角色寿元上限 initialMaxAge 与初始年龄 initialAge 必须严格符合《凡人百世书》境界寿元体系：凡人/武者境寿元上限 80~100 岁（凡人约 80，三流至一流武者约 80~90，后天约 92，先天约 100）；通灵一重·入门 150 岁；二重·初窥 180 岁；三重·凝神 220 岁；更高境界按对应寿元上限。initialAge 必须小于 initialMaxAge，且通常在 14~45 岁之间。
 每项字段：
-{"title":"标题","quality":"普通"|"精良"|"稀有"|"传世","initialRealm":"凡人或武者境或通灵一二重","initialAge":16到45的整数,"initialMaxAge":80到165的整数,"gender":"男"|"女","suggestedName":"古风姓名","origin":"出身","faction":"势力","region":"地域(青州/北疆镇妖关/中州/坊市等)","wealth":"初始财物","items":["随身物1","随身物2"],"skills":["初始技艺或功法"],"summary":"40字左右背景简介","openingHook":"35字左右开篇画面"}`;
+{"title":"标题","quality":"普通"|"精良"|"稀有"|"传世","initialRealm":"凡人或武者境或通灵一二重","initialAge":16到45的整数,"initialMaxAge":80到165的整数,"gender":"男"|"女","suggestedName":"古风姓名","origin":"出身","faction":"势力","region":"地域(青州/北疆镇妖关/中州/坊市等)","wealth":"初始财物","items":["随身物1","随身物2"],"skills":["初始技艺或功法"],"summary":"45字左右背景简介（交代身份、处境、优势或麻烦）","openingHook":"35字左右开篇画面"}`;
+
+  const fallbackSubject = personMode === 'first' ? '我' : personMode === 'third' ? '他' : '你';
+  const fallbackSummary = isClassical
+    ? `${fallbackSubject}生于乱世微末，偶得《凡人百世书》，由此踏入仙凡隔绝的苍凉长生路。`
+    : `${fallbackSubject}出生在普通穷苦人家，日子过得紧巴巴，意外捡到一本无字黑书，从此有机会踏上修仙路。`;
+  const fallbackHook = isClassical
+    ? `天色将暮，山风渐紧，${fallbackSubject}怀揣黑书踏入青州地界。`
+    : `天快黑了，山里刮起冷风，${fallbackSubject}揣着黑书走进镇口，眼看一场变故正要找上门。`;
 
   try {
     let raw = '';
@@ -420,8 +446,8 @@ export async function generateBackgroundsWithAI(config: ApiConfig): Promise<Back
       wealth: String(item.wealth || '碎银数两'),
       items: Array.isArray(item.items) ? item.items.map(String) : ['粗布行囊'],
       skills: Array.isArray(item.skills) ? item.skills.map(String) : ['粗浅吐纳'],
-      summary: String(item.summary || '生于乱世微末，偶得《凡人百世书》。'),
-      openingHook: String(item.openingHook || '暮色苍茫，风起青萍之末。'),
+      summary: String(item.summary || fallbackSummary),
+      openingHook: String(item.openingHook || fallbackHook),
       };
     });
   } catch {
