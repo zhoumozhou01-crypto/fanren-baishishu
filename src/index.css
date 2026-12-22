@@ -137,9 +137,18 @@ body,
   -webkit-text-size-adjust: 100%;
   background-color: var(--bg-page);
   color: var(--text-primary);
-  font-family: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  font-family: var(--font-body, "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif);
   -webkit-font-smoothing: antialiased;
   transition: background-color 350ms ease, color 350ms ease;
+}
+
+:root,
+[data-font="serif"] {
+  --font-body: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+}
+
+[data-font="sans"] {
+  --font-body: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
 }
 
 /* Theme browser surfaces (selection, caret, focus ring, balanced headings) */
@@ -154,11 +163,14 @@ select {
   caret-color: var(--accent-gold);
 }
 
-@media (pointer: coarse) {
-  input,
-  textarea,
-  select {
-    font-size: 16px !important;
+/* 仅针对 iOS Safari 防止聚焦自动放大，避免 Android Chrome 输入框字体偏大 */
+@supports (-webkit-touch-callout: none) {
+  @media (pointer: coarse) {
+    input,
+    textarea,
+    select {
+      font-size: 16px !important;
+    }
   }
 }
 
@@ -725,6 +737,10 @@ button:not(:disabled):active {
 .story-dialogue {
   font-family: "Kaiti SC", "STKaiti", "KaiTi", "LXGW WenKai", "FangSong", Georgia, serif;
   color: var(--story-dialogue);
+}
+
+[data-font="sans"] .story-dialogue {
+  font-family: var(--font-body);
 }
 
 .story-emphasis {

@@ -64,6 +64,7 @@ function hydrateConfig(config: ApiConfig): ApiConfig {
         : 'second',
     ...config,
     writingStyle: config.writingStyle === 'classical' ? 'classical' : 'plain',
+    bodyFont: config.bodyFont === 'sans' ? 'sans' : 'serif',
     embedding: {
       ...DEFAULT_EMBEDDING_CONFIG,
       ...(config.embedding ?? {}),
@@ -566,6 +567,57 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
                     }`}
                   >
                     <div className="pointer-events-none text-[11px] font-bold leading-tight truncate">{opt.label}</div>
+                    <div className="pointer-events-none text-[10px] leading-tight opacity-85 truncate">{opt.sub}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Body font */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs font-medium text-[var(--text-secondary)]">正文字体</label>
+              <span className="text-[10px] text-[var(--text-muted)]">仅切换阅读字体，不影响玩法</span>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="正文字体"
+              data-testid="body-font-group"
+              className="grid grid-cols-2 gap-1.5"
+            >
+              {(
+                [
+                  { id: 'serif', label: '古风宋体（默认）', sub: '古典沉浸，韵味悠长' },
+                  { id: 'sans', label: '清爽黑体', sub: '清晰利落，护眼易读' },
+                ] as const
+              ).map((opt) => {
+                const active = (draft.bodyFont ?? 'serif') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    data-font={opt.id}
+                    onClick={() => setDraft((prev) => ({ ...prev, bodyFont: opt.id }))}
+                    className={`min-w-0 px-2 py-2 rounded-xl border text-center cursor-pointer touch-manipulation select-none transition ${
+                      active
+                        ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    <div
+                      className="pointer-events-none text-[11px] font-bold leading-tight truncate"
+                      style={{
+                        fontFamily:
+                          opt.id === 'sans'
+                            ? '-apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif'
+                            : '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", Georgia, serif',
+                      }}
+                    >
+                      {opt.label}
+                    </div>
                     <div className="pointer-events-none text-[10px] leading-tight opacity-85 truncate">{opt.sub}</div>
                   </button>
                 );

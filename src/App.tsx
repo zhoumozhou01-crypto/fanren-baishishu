@@ -53,6 +53,10 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
+    document.documentElement.setAttribute('data-font', apiConfig.bodyFont === 'sans' ? 'sans' : 'serif');
+  }, [apiConfig.bodyFont]);
+
+  useEffect(() => {
     saveSaveSlots(saves);
   }, [saves]);
 

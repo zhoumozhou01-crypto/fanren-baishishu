@@ -32,6 +32,7 @@ export interface ImageGenConfig {
 
 export type NarrativePerson = 'second' | 'third' | 'first';
 export type WritingStyle = 'plain' | 'classical';
+export type BodyFontMode = 'serif' | 'sans';
 
 export type AmbientSoundMode = 'off' | 'rain' | 'wind' | 'furnace';
 
@@ -52,6 +53,8 @@ export interface ApiConfig {
   narrativePerson?: NarrativePerson;
   /** 正文文风：plain 通俗大白话（默认）/ classical 典雅古风 */
   writingStyle?: WritingStyle;
+  /** 正文字体：serif 古风宋体（默认）/ sans 清爽黑体 */
+  bodyFont?: BodyFontMode;
   embedding: EmbeddingConfig;
   imageGen?: ImageGenConfig;
   audio?: AudioConfig;

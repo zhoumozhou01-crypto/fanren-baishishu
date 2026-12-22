@@ -28,6 +28,7 @@ export const DEFAULT_API_CONFIG: ApiConfig = {
   temperature: 0.7,
   narrativePerson: 'second',
   writingStyle: 'plain',
+  bodyFont: 'serif',
   embedding: { ...DEFAULT_EMBEDDING_CONFIG },
   imageGen: { ...DEFAULT_IMAGE_GEN_CONFIG },
   audio: { ...DEFAULT_AUDIO_CONFIG },
@@ -194,6 +195,7 @@ export function loadApiConfig(): ApiConfig {
           ? parsed.narrativePerson
           : 'second',
       writingStyle: parsed?.writingStyle === 'classical' ? 'classical' : 'plain',
+      bodyFont: parsed?.bodyFont === 'sans' ? 'sans' : 'serif',
       embedding: {
         ...DEFAULT_EMBEDDING_CONFIG,
         ...(parsed?.embedding ?? {}),
