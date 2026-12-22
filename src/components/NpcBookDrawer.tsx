@@ -161,7 +161,7 @@ export const NpcBookDrawer: React.FC<Props> = ({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0"
+              className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0"
               aria-label="关闭人物志"
             >
               <X className="w-5 h-5" />
@@ -202,7 +202,7 @@ export const NpcBookDrawer: React.FC<Props> = ({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-4 py-3.5 space-y-3 safe-bottom">
+        <div className="flex-1 overflow-y-auto px-4 pt-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-3">
           {tab === 'protagonist' ? (
             <div className="scroll-card ancient-card rounded-2xl p-4 space-y-3.5 overflow-hidden">
               <AncientCorners />

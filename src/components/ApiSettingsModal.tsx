@@ -286,17 +286,17 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
         {/* Header */}
         <div className="glass-bar px-4 pt-2 pb-3 border-b border-[var(--glass-border)] flex flex-col gap-2">
           <div className="ios-drag-handle" aria-hidden="true" />
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Sliders className="w-4 h-4 text-[var(--accent-gold)]" />
-              <h2 className="text-base font-bold tracking-wide text-[var(--text-primary)]">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Sliders className="w-4 h-4 text-[var(--accent-gold)] shrink-0" />
+              <h2 className="text-base font-bold tracking-wide text-[var(--text-primary)] truncate">
                 模型与 API 配置中心
               </h2>
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-white/5"
+              className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-white/5 shrink-0"
               aria-label="关闭设置"
             >
               <X className="w-5 h-5" />
@@ -1250,7 +1250,7 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
         </div>
 
         {/* Footer */}
-        <div className="safe-bottom px-4 pt-3 pb-3 border-t border-[var(--border-subtle)] bg-[var(--bg-surface-2)] flex gap-2.5 font-sans-ui">
+        <div className="glass-bar-bottom px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-[var(--glass-border)] flex gap-2.5 font-sans-ui">
           <button
             type="button"
             onClick={() => {

@@ -868,36 +868,36 @@ export const GamePlay: React.FC<Props> = ({
       {/* Top Sticky Status Bar · 2-Row Compact Frosted Liquid Glass */}
       <header className="safe-top shrink-0 z-20 glass-bar border-b border-[var(--glass-border)] px-3 py-2">
         <div className="max-w-2xl mx-auto space-y-2">
-          {/* Row 1: Home + Life Seal (with subtle worldYear sub-line) + Full Realm Name (Never Truncated) + Theme + 28px Sound Icon */}
-          <div className="flex items-center justify-between gap-1.5">
+          {/* Row 1: Home + Life Seal (with subtle worldYear sub-line) + Full Realm Name (Never Truncated) + Theme + Sound Icon */}
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
               <button
                 type="button"
                 onClick={onBackHome}
-                className="p-1.5 -ml-1 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-2)] active:scale-95 transition shrink-0"
+                className="h-8 w-8 inline-flex items-center justify-center -ml-1 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-2)] shrink-0 whitespace-nowrap"
                 aria-label="返回大厅"
               >
-                <Home className="w-4 h-4" />
+                <Home className="w-4 h-4 shrink-0" />
               </button>
               <button
                 type="button"
                 onClick={() => setDrawerOpen(true)}
-                className="flex items-center gap-2 text-left group min-w-0"
+                className="h-8 inline-flex items-center gap-2 text-left group min-w-0 shrink-0 whitespace-nowrap"
               >
-                <span className="flex flex-col items-center shrink-0 leading-none">
-                  <span className="seal-stamp px-1.5 py-0.5 rounded text-[10px] font-bold whitespace-nowrap">
+                <span className="flex flex-col items-center justify-center shrink-0 leading-none">
+                  <span className="seal-stamp px-1.5 py-0.5 rounded text-[10px] font-bold whitespace-nowrap leading-none">
                     第 {s.lifeNumber} 世
                   </span>
                   <span
                     data-testid="gameplay-world-year"
-                    className="text-[9px] text-[var(--text-muted)] font-sans-ui mt-0.5 tabular-nums whitespace-nowrap"
+                    className="text-[9px] text-[var(--text-muted)] font-sans-ui mt-0.5 tabular-nums whitespace-nowrap leading-none"
                   >
                     {formatWorldYear(worldYear)}
                   </span>
                 </span>
                 <span
                   data-testid="gameplay-realm-label"
-                  className="text-[13px] font-bold text-[var(--accent-gold)] whitespace-nowrap tracking-wide"
+                  className="text-[13px] font-bold text-[var(--accent-gold)] whitespace-nowrap tracking-wide leading-none"
                 >
                   {s.realm}
                 </span>
@@ -909,14 +909,14 @@ export const GamePlay: React.FC<Props> = ({
                 type="button"
                 data-testid="gameplay-theme-toggle"
                 onClick={onToggleTheme}
-                className="shrink-0 flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[11px] font-sans-ui text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent-gold-border)] active:scale-95 transition"
+                className="h-8 shrink-0 whitespace-nowrap inline-flex items-center justify-center gap-1 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[11px] font-sans-ui text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent-gold-border)]"
                 aria-label="切换主题模式"
                 title={theme === 'ink' ? '切换为宣纸护眼主题' : '切换为玄墨暗金主题'}
               >
                 {theme === 'ink' ? (
-                  <Sun className="w-3.5 h-3.5 text-[var(--accent-gold)]" />
+                  <Sun className="w-3.5 h-3.5 text-[var(--accent-gold)] shrink-0" />
                 ) : (
-                  <Moon className="w-3.5 h-3.5 text-[var(--accent-gold)]" />
+                  <Moon className="w-3.5 h-3.5 text-[var(--accent-gold)] shrink-0" />
                 )}
                 <span>{theme === 'ink' ? '宣纸' : '玄墨'}</span>
               </button>
@@ -924,7 +924,7 @@ export const GamePlay: React.FC<Props> = ({
                 type="button"
                 data-testid="gameplay-audio-toggle"
                 onClick={onToggleAudio}
-                className={`w-7 h-7 shrink-0 flex items-center justify-center rounded-lg border active:scale-95 transition ${
+                className={`h-8 w-8 shrink-0 whitespace-nowrap inline-flex items-center justify-center rounded-lg border ${
                   audioOn
                     ? 'border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
                     : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
@@ -932,25 +932,25 @@ export const GamePlay: React.FC<Props> = ({
                 aria-label={audioOn ? '静音' : '开启古风音效'}
                 title={audioOn ? '点击静音（停止音效与环境声）' : '点击开启古风微音效'}
               >
-                {audioOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                {audioOn ? <Volume2 className="w-3.5 h-3.5 shrink-0" /> : <VolumeX className="w-3.5 h-3.5 shrink-0" />}
               </button>
             </div>
           </div>
 
-          {/* Row 2: 4 Compact Function Capsules */}
-          <div className="grid grid-cols-5 gap-1 font-sans-ui">
+          {/* Row 2: 5 Equal-Width Function Capsules */}
+          <div className="grid grid-cols-5 gap-1.5 font-sans-ui">
             <button
               type="button"
               data-testid="open-events-btn"
               onClick={() => setEventsDrawerOpen(true)}
-              className="relative py-1 px-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] hover:border-[var(--accent-gold-border)] text-[11px] font-medium flex items-center justify-center gap-0.5 active:scale-[0.98] transition"
+              className="relative h-8 px-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] hover:border-[var(--accent-gold-border)] text-[11px] font-medium inline-flex items-center justify-center gap-0.5 whitespace-nowrap"
             >
               <Compass className="w-3.5 h-3.5 text-[var(--accent-gold)] shrink-0" />
               <span>事件</span>
               {activeEventCount > 0 && (
                 <span
                   data-testid="events-badge"
-                  className="absolute -top-1.5 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[var(--accent-seal)] text-white text-[9px] font-bold leading-4 text-center shadow-sm"
+                  className="absolute top-0.5 right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[var(--accent-seal)] text-white text-[8.5px] font-bold leading-[14px] text-center shadow-sm pointer-events-none"
                 >
                   {activeEventCount > 99 ? '99+' : activeEventCount}
                 </span>
@@ -964,14 +964,14 @@ export const GamePlay: React.FC<Props> = ({
                 setNpcDrawerOpen(true);
               }}
               aria-label="人物志"
-              className="relative py-1 px-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] hover:border-[var(--accent-gold-border)] text-[11px] font-medium flex items-center justify-center gap-0.5 active:scale-[0.98] transition"
+              className="relative h-8 px-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] hover:border-[var(--accent-gold-border)] text-[11px] font-medium inline-flex items-center justify-center gap-0.5 whitespace-nowrap"
             >
               <Users className="w-3.5 h-3.5 text-[var(--accent-gold)] shrink-0" />
               <span>人物</span>
               {npcCount > 0 && (
                 <span
                   data-testid="npcs-badge"
-                  className="absolute -top-1.5 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[var(--accent-gold)] text-[#14100b] text-[9px] font-bold leading-4 text-center shadow-sm"
+                  className="absolute top-0.5 right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[var(--accent-gold)] text-[#14100b] text-[8.5px] font-bold leading-[14px] text-center shadow-sm pointer-events-none"
                 >
                   {npcCount > 99 ? '99+' : npcCount}
                 </span>
@@ -981,7 +981,7 @@ export const GamePlay: React.FC<Props> = ({
               type="button"
               onClick={() => setMemoryDrawerOpen(true)}
               aria-label="记忆阁"
-              className="py-1 px-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] hover:border-[var(--accent-gold-border)] text-[11px] font-medium flex items-center justify-center gap-0.5 active:scale-[0.98] transition"
+              className="h-8 px-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] hover:border-[var(--accent-gold-border)] text-[11px] font-medium inline-flex items-center justify-center gap-0.5 whitespace-nowrap"
             >
               <Brain className="w-3.5 h-3.5 text-[var(--accent-gold)] shrink-0" />
               <span>记忆</span>
@@ -990,7 +990,7 @@ export const GamePlay: React.FC<Props> = ({
               type="button"
               onClick={() => setDrawerOpen(true)}
               aria-label="八大面板"
-              className="py-1 px-1 rounded-lg border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] text-[11px] font-semibold flex items-center justify-center gap-0.5 active:scale-[0.98] transition"
+              className="h-8 px-1 rounded-lg border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] text-[11px] font-semibold inline-flex items-center justify-center gap-0.5 whitespace-nowrap"
             >
               <BookMarked className="w-3.5 h-3.5 shrink-0" />
               <span>面板</span>
@@ -999,7 +999,7 @@ export const GamePlay: React.FC<Props> = ({
               type="button"
               onClick={() => onOpenSettings()}
               aria-label="模型设置"
-              className="py-1 px-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)] hover:text-[var(--accent-gold)] hover:border-[var(--accent-gold-border)] text-[11px] font-medium flex items-center justify-center gap-1 active:scale-[0.98] transition"
+              className="h-8 px-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)] hover:text-[var(--accent-gold)] hover:border-[var(--accent-gold-border)] text-[11px] font-medium inline-flex items-center justify-center gap-0.5 whitespace-nowrap"
             >
               <Settings className="w-3.5 h-3.5 shrink-0" />
               <span>设置</span>
