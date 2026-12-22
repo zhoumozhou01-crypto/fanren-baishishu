@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import type { AchievementDef } from '../data/achievements';
 import { appendFormatReminder, buildChatMessages, buildSystemPrompt } from '../data/systemPrompt';
+import ClickSpark from './reactbits/ClickSpark';
 import {
   evaluateAchievements,
   type AchievementStore,
@@ -1543,18 +1544,28 @@ export const GamePlay: React.FC<Props> = ({
                     ，请阅毕残卷后开启轮回
                   </span>
                 </div>
-                <button
-                  type="button"
-                  data-testid="open-settlement-btn"
-                  onClick={() => {
-                    audioEngine.playSealStamp(sfxEnabled);
-                    setSettlementModalOpen(true);
-                  }}
-                  className="w-full py-3 px-4 rounded-xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold text-sm flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition"
+                <ClickSpark
+                  sparkColor={theme === 'ink' ? ['#cfa85f', '#f0cf84', '#e8cfa0'] : ['#845912', '#c89a45', '#9a6e22']}
+                  sparkCount={10}
+                  sparkRadius={30}
+                  sparkSize={8}
+                  shape="star"
+                  duration={450}
+                  glow={0.35}
                 >
-                  <BookOpenCheck className="w-4 h-4" />
-                  【翻开百世书 · 进入轮回结算】
-                </button>
+                  <button
+                    type="button"
+                    data-testid="open-settlement-btn"
+                    onClick={() => {
+                      audioEngine.playSealStamp(sfxEnabled);
+                      setSettlementModalOpen(true);
+                    }}
+                    className="w-full py-3 px-4 rounded-xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold text-sm flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition"
+                  >
+                    <BookOpenCheck className="w-4 h-4" />
+                    【翻开百世书 · 进入轮回结算】
+                  </button>
+                </ClickSpark>
               </div>
             ) : (
             <>

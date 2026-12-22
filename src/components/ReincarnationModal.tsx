@@ -19,6 +19,7 @@ import {
   SINGLE_LIFE_TOGGLES,
 } from '../data/worldRules';
 import { AncientCorners } from './AncientDecor';
+import ClickSpark from './reactbits/ClickSpark';
 import type { ReincarnationPurchasePlan } from '../services/stateEngine';
 import type { CharacterState, SettlementData } from '../types/game';
 
@@ -490,27 +491,38 @@ export const ReincarnationModal: React.FC<Props> = ({
             已耗 <strong className="text-[var(--accent-gold)]">{spent}</strong> 点 · 结余{' '}
             <strong>{remaining}</strong> 点
           </div>
-          <button
-            type="button"
-            onClick={() =>
-              onConfirmNextLife({
-                aptitudeIndex: aptIdx,
-                comprehensionIndex: compIdx,
-                bloodlineIndex: bloodIdx,
-                traits,
-                singleLifeOptions: singleOpts,
-                singleLifeNotes: singleNotes,
-                remainingPoints: remaining,
-              })
-            }
-            className="py-3 px-4 rounded-2xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold text-[13px] whitespace-nowrap flex items-center gap-1.5 shadow-md active:scale-[0.98] transition shrink-0"
+          <ClickSpark
+            sparkColor={['#cfa85f', '#f0cf84', '#e8cfa0']}
+            sparkCount={12}
+            sparkRadius={32}
+            sparkSize={8}
+            shape="star"
+            duration={480}
+            glow={0.4}
+            className="shrink-0"
           >
-            <BookOpenCheck className="w-4 h-4" />
-            {isHundredth
-              ? '合上终页 · 见证百世终局'
-              : `翻开下一页，开启第 ${state.lifeNumber + 1} 世`}
-            <ArrowRight className="w-4 h-4" />
-          </button>
+            <button
+              type="button"
+              onClick={() =>
+                onConfirmNextLife({
+                  aptitudeIndex: aptIdx,
+                  comprehensionIndex: compIdx,
+                  bloodlineIndex: bloodIdx,
+                  traits,
+                  singleLifeOptions: singleOpts,
+                  singleLifeNotes: singleNotes,
+                  remainingPoints: remaining,
+                })
+              }
+              className="py-3 px-4 rounded-2xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold text-[13px] whitespace-nowrap flex items-center gap-1.5 shadow-md active:scale-[0.98] transition"
+            >
+              <BookOpenCheck className="w-4 h-4" />
+              {isHundredth
+                ? '合上终页 · 见证百世终局'
+                : `翻开下一页，开启第 ${state.lifeNumber + 1} 世`}
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </ClickSpark>
         </div>
       </div>
     </div>

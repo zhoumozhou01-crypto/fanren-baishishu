@@ -14,6 +14,11 @@ import {
 import { ACHIEVEMENTS } from '../data/achievements';
 import { AchievementsModal } from './AchievementsPanel';
 import { AncientCorners, BookSpineBinding, InkMountainBackdrop, VerticalCinnabarSeal } from './AncientDecor';
+import ClickSpark from './reactbits/ClickSpark';
+import DarkVeil from './reactbits/DarkVeil';
+import HoldButton from './reactbits/HoldButton';
+import ShinyText from './reactbits/ShinyText';
+import SpotlightCard from './reactbits/SpotlightCard';
 import type { AchievementStore } from '../services/achievements';
 import { formatWorldYear, resolveWorldYear } from '../services/chronicle';
 import { getMemoriesBySaveId, putMemoriesBulk } from '../services/memoryDb';
@@ -155,6 +160,18 @@ export const HomeLobby: React.FC<Props> = ({
           data-testid="home-cover-card"
           className="scroll-card ancient-card shimmer-sweep rounded-[22px] px-5 pt-7 pb-8 text-center mb-7 overflow-hidden"
         >
+          <div className="pointer-events-none absolute inset-0 z-0" aria-hidden="true">
+            <DarkVeil
+              color={theme === 'ink' ? '#b88936' : '#c99f4c'}
+              lightMode={theme === 'paper'}
+              speed={0.28}
+              quality={0.55}
+              opacity={theme === 'ink' ? 0.34 : 0.22}
+              grain={0}
+              mouseInteraction={false}
+              className="w-full h-full"
+            />
+          </div>
           <InkMountainBackdrop />
           <AncientCorners />
           <div className="relative z-10">
@@ -178,7 +195,16 @@ export const HomeLobby: React.FC<Props> = ({
 
             <div className="flex items-center justify-center gap-2.5 mb-3">
               <h1 className="text-4xl sm:text-5xl font-bold tracking-[0.2em] text-[var(--text-primary)] pl-[0.15em]">
-                凡人百世书
+                <ShinyText
+                  text="凡人百世书"
+                  color={theme === 'ink' ? '#ece2d0' : '#251e18'}
+                  shineColor={theme === 'ink' ? '#f2cf7e' : '#a6721a'}
+                  speed={3.2}
+                  delay={4.2}
+                  shineWidth={28}
+                  softness={0.8}
+                  trigger="loop"
+                />
               </h1>
               <VerticalCinnabarSeal text="百世" className="shrink-0 mt-1" />
             </div>
@@ -199,14 +225,25 @@ export const HomeLobby: React.FC<Props> = ({
 
         {/* Primary Action Buttons */}
         <section className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-7 font-sans-ui">
-          <button
-            type="button"
-            onClick={onStartNew}
-            className="shimmer-sweep-cta sm:col-span-2 py-3.5 px-5 rounded-[18px] bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold text-base flex items-center justify-center gap-2 shadow-lg"
+          <ClickSpark
+            className="sm:col-span-2"
+            sparkColor={theme === 'ink' ? ['#cfa85f', '#f0cf84', '#e8cfa0'] : ['#845912', '#c89a45', '#9a6e22']}
+            sparkCount={10}
+            sparkRadius={30}
+            sparkSize={8}
+            shape="star"
+            duration={440}
+            glow={0.35}
           >
-            <Plus className="w-5 h-5" />
-            开启新轮回
-          </button>
+            <button
+              type="button"
+              onClick={onStartNew}
+              className="shimmer-sweep-cta w-full py-3.5 px-5 rounded-[18px] bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold text-base flex items-center justify-center gap-2 shadow-lg"
+            >
+              <Plus className="w-5 h-5" />
+              开启新轮回
+            </button>
+          </ClickSpark>
 
           <button
             type="button"
@@ -262,10 +299,21 @@ export const HomeLobby: React.FC<Props> = ({
                 const s = slot.state;
                 const isRenaming = renamingId === slot.id;
                 return (
-                  <div
+                  <SpotlightCard
                     key={slot.id}
                     data-testid="save-scroll-card"
-                    className="scroll-card ancient-card rounded-2xl pl-8 pr-4 py-4 overflow-hidden transition hover:border-[var(--accent-gold-border)]"
+                    spotlightColor="var(--accent-gold)"
+                    intensity={0.13}
+                    borderGlow={0.45}
+                    spotlightSize={240}
+                    style={
+                      {
+                        '--spotlight-card-surface': 'var(--bg-surface)',
+                        '--spotlight-card-border': 'var(--ancient-border-outer)',
+                        '--spotlight-card-shadow': 'var(--shadow-card)',
+                      } as React.CSSProperties
+                    }
+                    className="!rounded-2xl !pl-8 !pr-4 !py-4"
                   >
                     <BookSpineBinding />
                     <div className="flex items-start justify-between gap-2 mb-2.5">
@@ -373,7 +421,7 @@ export const HomeLobby: React.FC<Props> = ({
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
-                  </div>
+                  </SpotlightCard>
                 );
               })}
             </div>
@@ -417,26 +465,37 @@ export const HomeLobby: React.FC<Props> = ({
               </div>
             </div>
             <p className="text-xs font-sans-ui text-[var(--text-muted)] mb-4">
-              删除后无法恢复，如需保留可先导出 JSON 存档。
+              长按 1.4 秒「焚去此卷」彻底删除，提前松手自动取消；如需保留可先导出 JSON 存档。
             </p>
-            <div className="grid grid-cols-2 gap-2.5 font-sans-ui">
+            <div className="grid grid-cols-[1fr_1.6fr] gap-2.5 font-sans-ui items-center">
               <button
                 type="button"
                 onClick={() => setDeleteTargetId(null)}
-                className="py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] text-sm font-medium"
+                className="h-11 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] text-sm font-medium"
               >
                 取消
               </button>
-              <button
-                type="button"
-                onClick={() => {
+              <HoldButton
+                holdTime={1400}
+                releaseTime={240}
+                resetAfter={600}
+                doneLabel="已焚去"
+                backgroundColor="var(--accent-seal-soft)"
+                fillColor="var(--accent-seal)"
+                textColor="var(--accent-seal)"
+                fillTextColor="#ffffff"
+                size="md"
+                radius={12}
+                wave={true}
+                glow={true}
+                className="w-full justify-center font-bold border border-[var(--accent-seal)]/45"
+                onHold={() => {
                   onDeleteSave(deleteTarget.id);
                   setDeleteTargetId(null);
                 }}
-                className="py-2.5 rounded-xl bg-[var(--accent-seal)] text-white text-sm font-bold"
               >
-                确认删除
-              </button>
+                长按焚去此卷
+              </HoldButton>
             </div>
           </div>
         </div>

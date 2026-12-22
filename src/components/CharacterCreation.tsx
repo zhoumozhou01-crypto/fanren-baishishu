@@ -12,6 +12,8 @@ import {
 import { drawRandomBackgrounds } from '../data/backgrounds';
 import { ALL_REALMS, getRealmBaseMaxAge } from '../data/worldRules';
 import { generateBackgroundsWithAI } from '../services/llmClient';
+import ClickSpark from './reactbits/ClickSpark';
+import SpotlightCard from './reactbits/SpotlightCard';
 import type { ApiConfig, BackgroundCard, BackgroundQuality, CharacterState, SaveSlot } from '../types/game';
 
 interface Props {
@@ -262,55 +264,70 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
             </div>
           )}
 
-          {/* 6 Background Cards (45ms staggered entrance) */}
+          {/* 6 Background Cards (45ms staggered entrance + SpotlightCard glow) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {cards.map((card, idx) => (
-              <button
+              <SpotlightCard
                 key={card.id}
-                type="button"
-                onClick={() => handleSelectCard(card)}
-                style={{ '--stagger-idx': idx } as React.CSSProperties}
-                className="stagger-item scroll-card rounded-[20px] p-4 text-left flex flex-col justify-between hover:border-[var(--accent-gold)] group"
+                spotlightColor="var(--accent-gold)"
+                intensity={0.14}
+                borderGlow={0.48}
+                spotlightSize={220}
+                style={
+                  {
+                    '--stagger-idx': idx,
+                    '--spotlight-card-surface': 'var(--bg-surface)',
+                    '--spotlight-card-border': 'var(--ancient-border-outer)',
+                    '--spotlight-card-shadow': 'var(--shadow-card)',
+                  } as React.CSSProperties
+                }
+                className="stagger-item !p-0 !rounded-[20px] flex"
               >
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <h3 className="text-base font-bold text-[var(--text-primary)] group-hover:text-[var(--accent-gold)] transition">
-                      {card.title}
-                    </h3>
-                    <span
-                      className={`px-2 py-0.5 rounded-md text-[10px] font-sans-ui font-bold border shrink-0 ${QUALITY_STYLES[card.quality]}`}
-                    >
-                      {card.quality}
-                    </span>
+                <button
+                  type="button"
+                  onClick={() => handleSelectCard(card)}
+                  className="relative z-[2] w-full p-4 text-left flex flex-col justify-between group rounded-[20px]"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <h3 className="text-base font-bold text-[var(--text-primary)] group-hover:text-[var(--accent-gold)] transition">
+                        {card.title}
+                      </h3>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-sans-ui font-bold border shrink-0 ${QUALITY_STYLES[card.quality]}`}
+                      >
+                        {card.quality}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5 mb-2.5 font-sans-ui text-[11px]">
+                      <span className="px-2 py-0.5 rounded bg-[var(--bg-surface-2)] text-[var(--accent-gold)]">
+                        {card.initialRealm}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-[var(--bg-surface-2)] text-[var(--text-secondary)]">
+                        {card.initialAge}岁 / 寿{card.initialMaxAge}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-[var(--bg-surface-2)] text-[var(--text-secondary)]">
+                        {card.region}
+                      </span>
+                    </div>
+
+                    <p className="text-xs leading-relaxed text-[var(--text-secondary)] mb-3">
+                      {card.summary}
+                    </p>
                   </div>
 
-                  <div className="flex flex-wrap gap-1.5 mb-2.5 font-sans-ui text-[11px]">
-                    <span className="px-2 py-0.5 rounded bg-[var(--bg-surface-2)] text-[var(--accent-gold)]">
-                      {card.initialRealm}
+                  <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 font-sans-ui text-[11px]">
+                    <span className="text-[var(--text-muted)] truncate">
+                      随身物：{card.items.join('、')}
                     </span>
-                    <span className="px-2 py-0.5 rounded bg-[var(--bg-surface-2)] text-[var(--text-secondary)]">
-                      {card.initialAge}岁 / 寿{card.initialMaxAge}
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-[var(--bg-surface-2)] text-[var(--text-secondary)]">
-                      {card.region}
+                    <span className="text-[var(--accent-gold)] shrink-0 flex items-center gap-0.5 font-medium">
+                      择此入世
+                      <ArrowRight className="w-3.5 h-3.5" />
                     </span>
                   </div>
-
-                  <p className="text-xs leading-relaxed text-[var(--text-secondary)] mb-3">
-                    {card.summary}
-                  </p>
-                </div>
-
-                <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 font-sans-ui text-[11px]">
-                  <span className="text-[var(--text-muted)] truncate">
-                    随身物：{card.items.join('、')}
-                  </span>
-                  <span className="text-[var(--accent-gold)] shrink-0 flex items-center gap-0.5 font-medium">
-                    择此入世
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </span>
-                </div>
-              </button>
+                </button>
+              </SpotlightCard>
             ))}
           </div>
         </main>
@@ -516,15 +533,26 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
               >
                 返回重选
               </button>
-              <button
-                type="button"
-                onClick={handleStartAdventure}
-                className="flex-1 py-3 px-5 rounded-2xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold text-sm flex items-center justify-center gap-2 shadow-md"
+              <ClickSpark
+                className="flex-1"
+                sparkColor={['#cfa85f', '#f0cf84', '#e8cfa0']}
+                sparkCount={10}
+                sparkRadius={30}
+                sparkSize={8}
+                shape="star"
+                duration={440}
+                glow={0.35}
               >
-                <ScrollText className="w-4 h-4" />
-                启卷入世 · 开启第一世
-                <Check className="w-4 h-4" />
-              </button>
+                <button
+                  type="button"
+                  onClick={handleStartAdventure}
+                  className="w-full py-3 px-5 rounded-2xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold text-sm flex items-center justify-center gap-2 shadow-md"
+                >
+                  <ScrollText className="w-4 h-4" />
+                  启卷入世 · 开启第一世
+                  <Check className="w-4 h-4" />
+                </button>
+              </ClickSpark>
             </div>
           </div>
         </main>
