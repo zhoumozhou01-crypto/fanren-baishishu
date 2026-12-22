@@ -41,6 +41,8 @@ import {
   executeReincarnation,
   type ReincarnationPurchasePlan,
 } from '../services/stateEngine';
+import type { CodexStore } from '../services/codex';
+import { exportSaveToJson } from '../services/storage';
 import { parseGameResponse, parseRepairResponse, stripGameStateForDisplay } from '../services/streamParser';
 import type { ApiConfig, CharacterState, NpcProfile, SaveSlot, StoryMessage, ThemeMode } from '../types/game';
 import {
@@ -90,6 +92,7 @@ interface Props {
   apiConfig: ApiConfig;
   theme: ThemeMode;
   achievementStore: AchievementStore;
+  codexStore: CodexStore;
   onAchievementsChange: (next: AchievementStore) => void;
   onToggleTheme: () => void;
   onToggleAudio: () => void;
@@ -147,6 +150,7 @@ export const GamePlay: React.FC<Props> = ({
   apiConfig,
   theme,
   achievementStore,
+  codexStore,
   onAchievementsChange,
   onToggleTheme,
   onToggleAudio,
@@ -1738,11 +1742,16 @@ export const GamePlay: React.FC<Props> = ({
         pastLives={save.pastLives}
         worldYear={worldYear}
         achievementStore={achievementStore}
+        codexStore={codexStore}
         protagonistPortraitUrl={portraits[protagonistPortraitKey(save.id, save.state.lifeNumber)]?.dataUrl ?? null}
         npcCount={npcCount}
         onClose={() => setDrawerOpen(false)}
         onUpdateState={handleManualStateUpdate}
         onPlayPageTurn={() => audioEngine.playPageTurn(sfxEnabled)}
+        onTravelTo={(destinationName) => {
+          setInput(`动身启程前往「${destinationName}」，一路留心周边动静与机缘`);
+          requestAnimationFrame(() => inputRef.current?.focus());
+        }}
         onOpenNpcBook={() => {
           setNpcDrawerTab('npcs');
           setNpcDrawerOpen(true);
@@ -1795,6 +1804,10 @@ export const GamePlay: React.FC<Props> = ({
           settlement={save.pendingSettlement}
           onConfirmNextLife={handleConfirmNextLife}
           onReviewStory={() => setSettlementModalOpen(false)}
+          onExportBackup={async () => {
+            const mems = await getMemoriesBySaveId(save.id);
+            exportSaveToJson(save, mems);
+          }}
         />
       )}
     </div>

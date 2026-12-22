@@ -784,6 +784,27 @@ button:not(:disabled):active {
   }
 }
 
+@keyframes mapCurrentPulse {
+  0% {
+    opacity: 0.48;
+    transform: scale(0.7);
+  }
+  70% {
+    opacity: 0.08;
+    transform: scale(1.65);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.85);
+  }
+}
+
+.map-current-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mapCurrentPulse 2.2s ease-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html,
   body,
@@ -812,6 +833,7 @@ button:not(:disabled):active {
   .ink-mountain-far,
   .ink-mountain-near,
   .ink-cloud-drift,
+  .map-current-pulse,
   .shimmer-sweep-cta::after {
     animation: none !important;
   }

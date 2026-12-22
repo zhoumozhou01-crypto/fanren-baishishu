@@ -4,11 +4,20 @@ import { DEFAULT_AUDIO_CONFIG } from './audioEngine';
 import { resolveWorldYear } from './chronicle';
 import { stripPortraitsForExport } from './npcBook';
 import { sanitizeMemoryItem } from './memoryDb';
-import type { ApiConfig, EraChronicle, MemoryItem, SaveSlot, ThemeMode } from '../types/game';
+import {
+  extractSkillBaseName,
+  extractSkillQuantityInfo,
+  isClearlyCarryItem,
+  isDepletedSkill,
+  normalizeSkill,
+} from './stateEngine';
+import type { ApiConfig, EraChronicle, MemoryItem, SaveSlot, SkillEntry, ThemeMode } from '../types/game';
 
 const SAVES_KEY = 'fanren_baishishu_saves_v1';
 const API_KEY = 'fanren_baishishu_api_v1';
 const THEME_KEY = 'fanren_baishishu_theme_v1';
+
+const FRAGMENT_NAME_RE = /(?:残篇|残卷|残本|残页|残缺|不全)/;
 
 export const DEFAULT_API_CONFIG: ApiConfig = {
   presetId: 'grok',
@@ -46,6 +55,100 @@ function sanitizeEraChronicles(raw: unknown): EraChronicle[] {
     }
   }
   return out;
+}
+
+/** 比较同基础名的两条记录，选出更应当保留的那条（幂等、无损合并辅助信息） */
+function mergeDuplicateSkills(existing: SkillEntry, incoming: SkillEntry): SkillEntry {
+  const existingQty = extractSkillQuantityInfo(existing.name);
+  const incomingQty = extractSkillQuantityInfo(incoming.name);
+  const existingIsFragment = FRAGMENT_NAME_RE.test(existing.name);
+  const incomingIsFragment = FRAGMENT_NAME_RE.test(incoming.name);
+
+  let pickIncoming = true;
+  if (existingQty?.style === 'remain' && incomingQty?.style !== 'remain') {
+    // 带「剩X」的条目优先代表消耗后的最新数量
+    pickIncoming = false;
+  } else if (incomingQty?.style === 'remain' && existingQty?.style !== 'remain') {
+    pickIncoming = true;
+  } else if (!existingIsFragment && incomingIsFragment) {
+    // 完整版优先于残篇
+    pickIncoming = false;
+  } else if (existingIsFragment && !incomingIsFragment) {
+    pickIncoming = true;
+  } else if (existingQty && !incomingQty) {
+    // 带明确数量的随身物优先于无数量重复条目
+    pickIncoming = false;
+  } else if (!existingQty && incomingQty) {
+    pickIncoming = true;
+  } else {
+    // 同风格默认保留后者（通常为较新回合写入的剩余状态）
+    pickIncoming = true;
+  }
+
+  const primary = pickIncoming ? incoming : existing;
+  const secondary = pickIncoming ? existing : incoming;
+
+  let category = primary.category;
+  if (
+    (category === '功法' || category === '百艺') &&
+    (isClearlyCarryItem(primary.name) || secondary.category === '随身物')
+  ) {
+    category = '随身物';
+  }
+
+  return {
+    ...primary,
+    category,
+    rank: primary.rank || secondary.rank,
+    note: primary.note || secondary.note,
+    isPastLifeMemory: primary.isPastLifeMemory && secondary.isPastLifeMemory,
+  };
+}
+
+/**
+ * 老存档自动体检清理（幂等、无损）：
+ * 1. 自动矫正错标为功法/百艺的丹药、符箓、令牌、法器为随身物；
+ * 2. 自动清除已耗尽（×0 / 剩0 / 已耗尽等）的残留条目；
+ * 3. 按基础名合并历史重复条目（优先保留「剩X」最新余量或完整版）。
+ */
+export function sanitizeSaveSlot(save: SaveSlot): SaveSlot {
+  const rawSkills = Array.isArray(save?.state?.skills) ? save.state.skills : [];
+  const mergedMap = new Map<string, number>();
+  const cleanSkills: SkillEntry[] = [];
+
+  for (const raw of rawSkills) {
+    if (!raw || (typeof raw !== 'string' && typeof raw !== 'object')) continue;
+    const sk = normalizeSkill(raw as SkillEntry | string);
+    if (!sk.name || isDepletedSkill(sk)) continue;
+    const baseKey = extractSkillBaseName(sk.name) || sk.name;
+    const existingIdx = mergedMap.get(baseKey);
+    if (existingIdx !== undefined) {
+      cleanSkills[existingIdx] = mergeDuplicateSkills(cleanSkills[existingIdx], sk);
+    } else {
+      mergedMap.set(baseKey, cleanSkills.length);
+      cleanSkills.push(sk);
+    }
+  }
+
+  const nextState = save.state
+    ? {
+        ...save.state,
+        skills: cleanSkills,
+        karma: Array.isArray(save.state.karma) ? save.state.karma : [],
+      }
+    : save.state;
+
+  return {
+    ...save,
+    state: nextState,
+    worldEvents: Array.isArray(save?.worldEvents) ? save.worldEvents : [],
+    npcs: Array.isArray(save?.npcs) ? save.npcs : [],
+    worldYear: resolveWorldYear({ worldYear: save?.worldYear, state: nextState ?? { lifeNumber: 1 } }),
+    eraChronicles: sanitizeEraChronicles(save?.eraChronicles),
+    claimedAchievementIds: Array.isArray(save?.claimedAchievementIds)
+      ? save.claimedAchievementIds.filter((x: unknown): x is string => typeof x === 'string')
+      : [],
+  };
 }
 
 export function loadTheme(): ThemeMode {
@@ -121,16 +224,8 @@ export function loadSaveSlots(): SaveSlot[] {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed
-      .map((slot) => ({
-        ...slot,
-        worldEvents: Array.isArray(slot?.worldEvents) ? slot.worldEvents : [],
-        npcs: Array.isArray(slot?.npcs) ? slot.npcs : [],
-        worldYear: resolveWorldYear({ worldYear: slot?.worldYear, state: slot?.state ?? { lifeNumber: 1 } }),
-        eraChronicles: sanitizeEraChronicles(slot?.eraChronicles),
-        claimedAchievementIds: Array.isArray(slot?.claimedAchievementIds)
-          ? slot.claimedAchievementIds.filter((x: unknown): x is string => typeof x === 'string')
-          : [],
-      }))
+      .filter((slot) => slot && typeof slot === 'object')
+      .map((slot) => sanitizeSaveSlot(slot as SaveSlot))
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   } catch {
     return [];
@@ -260,7 +355,8 @@ export function parseImportedSaveJson(
       if (m) restoredMemories.push(m);
     }
 
-    return { ok: true, save: sanitized, memories: restoredMemories };
+    const cleaned = sanitizeSaveSlot(sanitized);
+    return { ok: true, save: cleaned, memories: restoredMemories };
   } catch {
     return { ok: false, error: '无法解析 JSON 文件，请确认选择的是有效的存档文件。' };
   }

@@ -8,6 +8,13 @@ import {
   saveAchievementStore,
   type AchievementStore,
 } from './services/achievements';
+import {
+  loadCodexStore,
+  saveCodexStore,
+  scanAndRecordCodexFromAllSaves,
+  scanAndRecordCodexFromSave,
+  type CodexStore,
+} from './services/codex';
 import { audioEngine, DEFAULT_AUDIO_CONFIG } from './services/audioEngine';
 import { deleteMemoriesBySaveId } from './services/memoryDb';
 import { deletePortraitsBySaveId } from './services/portraitDb';
@@ -30,6 +37,7 @@ export function App() {
   const [achievementStore, setAchievementStore] = useState<AchievementStore>(() =>
     loadAchievementStore()
   );
+  const [codexStore, setCodexStore] = useState<CodexStore>(() => loadCodexStore());
   const [activeSaveId, setActiveSaveId] = useState<string | null>(null);
   const [view, setView] = useState<ViewMode>('lobby');
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -37,10 +45,10 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) {
-      metaTheme.setAttribute('content', theme === 'ink' ? '#0c0a09' : '#f2eadb');
-    }
+    const metaThemes = document.querySelectorAll('meta[name="theme-color"]');
+    metaThemes.forEach((meta) => {
+      meta.setAttribute('content', theme === 'ink' ? '#0c0a09' : '#f2eadb');
+    });
     saveTheme(theme);
   }, [theme]);
 
@@ -51,6 +59,27 @@ export function App() {
   useEffect(() => {
     saveAchievementStore(achievementStore);
   }, [achievementStore]);
+
+  useEffect(() => {
+    saveCodexStore(codexStore);
+  }, [codexStore]);
+
+  // 首次加载时静默扫描所有旧存档，将已有功法/随身物/地域一次性补录进万物图鉴
+  useEffect(() => {
+    if (saves.length === 0) return;
+    setCodexStore((prev) => {
+      const res = scanAndRecordCodexFromAllSaves(saves, prev);
+      return res.newlyAdded.length > 0 ? res.nextStore : prev;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const recordSaveInCodex = (targetSave: SaveSlot) => {
+    setCodexStore((prev) => {
+      const res = scanAndRecordCodexFromSave(targetSave, prev);
+      return res.newlyAdded.length > 0 ? res.nextStore : prev;
+    });
+  };
 
   const activeSave = saves.find((s) => s.id === activeSaveId) ?? null;
 
@@ -84,6 +113,7 @@ export function App() {
 
   const handleCreateComplete = (newSave: SaveSlot) => {
     setSaves((prev) => [newSave, ...prev]);
+    recordSaveInCodex(newSave);
     setActiveSaveId(newSave.id);
     setView('play');
   };
@@ -94,6 +124,7 @@ export function App() {
         .map((item) => (item.id === next.id ? next : item))
         .sort((a, b) => b.updatedAt - a.updatedAt)
     );
+    recordSaveInCodex(next);
   };
 
   const handleDeleteSave = (id: string) => {
@@ -114,6 +145,7 @@ export function App() {
 
   const handleImportSave = (imported: SaveSlot) => {
     setSaves((prev) => [imported, ...prev]);
+    recordSaveInCodex(imported);
   };
 
   return (
@@ -128,6 +160,7 @@ export function App() {
           apiConfig={apiConfig}
           theme={theme}
           achievementStore={achievementStore}
+          codexStore={codexStore}
           onToggleTheme={handleToggleTheme}
           onOpenSettings={() => {
             setSettingsInitialSection(null);
@@ -135,6 +168,8 @@ export function App() {
           }}
           onStartNew={() => setView('create')}
           onContinueSave={(id) => {
+            const target = saves.find((s) => s.id === id);
+            if (target) recordSaveInCodex(target);
             setActiveSaveId(id);
             setView('play');
           }}
@@ -159,6 +194,7 @@ export function App() {
           apiConfig={apiConfig}
           theme={theme}
           achievementStore={achievementStore}
+          codexStore={codexStore}
           onAchievementsChange={setAchievementStore}
           onToggleTheme={handleToggleTheme}
           onToggleAudio={handleQuickToggleAudio}

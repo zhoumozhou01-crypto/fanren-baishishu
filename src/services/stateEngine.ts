@@ -77,7 +77,7 @@ export function extractSkillBaseName(raw: string): string {
   return s.replace(WRAPPING_BRACKET_RE, '').trim();
 }
 
-function extractSkillQuantityInfo(raw: string): { qty: number; style: 'mult' | 'remain'; unit?: string } | null {
+export function extractSkillQuantityInfo(raw: string): { qty: number; style: 'mult' | 'remain'; unit?: string } | null {
   const s = String(raw || '').trim();
   if (!s) return null;
 
@@ -126,12 +126,12 @@ function formatSkillWithQuantity(
   return `${base}×${newQty}`;
 }
 
-function isDepletedSkill(sk: SkillEntry): boolean {
+export function isDepletedSkill(sk: SkillEntry): boolean {
   const combined = [sk.name, sk.rank ?? '', sk.note ?? ''].join(' ');
   return DEPLETED_SKILL_RE.test(combined);
 }
 
-function isClearlyCarryItem(name: string): boolean {
+export function isClearlyCarryItem(name: string): boolean {
   const raw = String(name || '').trim();
   if (!raw) return false;
   if (EXPLICIT_QTY_RE.test(raw)) return true;
@@ -158,7 +158,7 @@ function karmaTitleMatches(existingTitle: string, queryTitle: string): boolean {
   return false;
 }
 
-function normalizeSkill(item: SkillEntry | string): SkillEntry {
+export function normalizeSkill(item: SkillEntry | string): SkillEntry {
   if (typeof item === 'string') {
     return { name: item.trim(), category: '随身物' };
   }

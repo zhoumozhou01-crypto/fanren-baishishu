@@ -3,16 +3,29 @@
   "short_name": "凡人百世书",
   "description": "东方古典暗黑仙侠 AI 互动修仙文字冒险与百世轮回模拟器",
   "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#0d0b0a",
-  "theme_color": "#c9a259",
+  "background_color": "#0c0a09",
+  "theme_color": "#0c0a09",
   "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
     {
       "src": "./icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
     }
   ]
 }

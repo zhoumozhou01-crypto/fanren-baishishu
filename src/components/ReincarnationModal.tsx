@@ -3,6 +3,7 @@ import {
   ArrowRight,
   BookOpenCheck,
   Check,
+  Download,
   RotateCcw,
   Sparkles,
   BookOpen,
@@ -29,6 +30,7 @@ interface Props {
   settlement: SettlementData;
   onConfirmNextLife: (plan: ReincarnationPurchasePlan) => void;
   onReviewStory?: () => void;
+  onExportBackup?: () => Promise<void> | void;
 }
 
 export const ReincarnationModal: React.FC<Props> = ({
@@ -37,6 +39,7 @@ export const ReincarnationModal: React.FC<Props> = ({
   settlement,
   onConfirmNextLife,
   onReviewStory,
+  onExportBackup,
 }) => {
   const basePoints = state.heritage.points + settlement.pointsEarned;
 
@@ -46,6 +49,7 @@ export const ReincarnationModal: React.FC<Props> = ({
   const [traits, setTraits] = useState<string[]>([...state.heritage.traits]);
   const [singleOpts, setSingleOpts] = useState<string[]>([]);
   const [singleNotes, setSingleNotes] = useState('');
+  const [backupDone, setBackupDone] = useState(false);
 
   const spent = useMemo(() => {
     let total = 0;
@@ -170,7 +174,7 @@ export const ReincarnationModal: React.FC<Props> = ({
       </div>
 
       {/* Scrollable Content */}
-      <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-4 max-w-2xl w-full mx-auto space-y-5 pb-28">
+      <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-4 max-w-2xl w-full mx-auto space-y-5 pb-44">
         {/* Summary & Engraved Cinnabar Seal */}
         <section className="gold-frame ancient-card rounded-2xl p-5 overflow-hidden">
           <AncientCorners />
@@ -484,8 +488,31 @@ export const ReincarnationModal: React.FC<Props> = ({
         )}
       </div>
 
-      {/* Bottom Confirm CTA */}
-      <div className="fixed bottom-0 inset-x-0 safe-bottom px-4 pt-3 pb-3 glass-bar-bottom border-t border-[var(--accent-gold-border)] font-sans-ui">
+      {/* Bottom Confirm CTA + Backup Reminder */}
+      <div className="fixed bottom-0 inset-x-0 px-4 pt-2.5 pb-[max(1rem,env(safe-area-inset-bottom))] glass-bar-bottom border-t border-[var(--accent-gold-border)] font-sans-ui space-y-2">
+        {onExportBackup && (
+          <div
+            data-testid="reincarnation-backup-strip"
+            className="max-w-2xl mx-auto px-3 py-1.5 rounded-xl border border-[var(--accent-gold-border)]/70 bg-[var(--accent-gold-soft)]/55 flex items-center justify-between gap-2 text-[10.5px]"
+          >
+            <span className="text-[var(--text-secondary)] leading-snug min-w-0">
+              本地存档保存在浏览器中，跨世前建议顺手导出一份以防误清缓存
+            </span>
+            <button
+              type="button"
+              data-testid="reincarnation-export-backup-btn"
+              onClick={async () => {
+                await onExportBackup();
+                setBackupDone(true);
+                window.setTimeout(() => setBackupDone(false), 3000);
+              }}
+              className="shrink-0 whitespace-nowrap inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--accent-gold-border)] bg-[var(--bg-surface)] text-[var(--accent-gold)] font-semibold hover:bg-[var(--accent-gold)] hover:text-[var(--accent-gold-ink)] transition"
+            >
+              {backupDone ? <Check className="w-3 h-3" /> : <Download className="w-3 h-3" />}
+              <span>{backupDone ? '已导出备份' : '顺手导出备份 (.json)'}</span>
+            </button>
+          </div>
+        )}
         <div className="max-w-2xl mx-auto flex items-center justify-between gap-3">
           <div className="text-xs text-[var(--text-secondary)]">
             已耗 <strong className="text-[var(--accent-gold)]">{spent}</strong> 点 · 结余{' '}

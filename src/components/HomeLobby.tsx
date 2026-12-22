@@ -7,9 +7,11 @@ import {
   Moon,
   Plus,
   Settings,
+  Smartphone,
   Sun,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { ACHIEVEMENTS } from '../data/achievements';
 import { AchievementsModal } from './AchievementsPanel';
@@ -20,16 +22,23 @@ import HoldButton from './reactbits/HoldButton';
 import ShinyText from './reactbits/ShinyText';
 import SpotlightCard from './reactbits/SpotlightCard';
 import type { AchievementStore } from '../services/achievements';
+import type { CodexStore } from '../services/codex';
 import { formatWorldYear, resolveWorldYear } from '../services/chronicle';
 import { getMemoriesBySaveId, putMemoriesBulk } from '../services/memoryDb';
 import { exportSaveToJson, parseImportedSaveJson } from '../services/storage';
 import type { ApiConfig, SaveSlot, ThemeMode } from '../types/game';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
 
 interface Props {
   saves: SaveSlot[];
   apiConfig: ApiConfig;
   theme: ThemeMode;
   achievementStore: AchievementStore;
+  codexStore: CodexStore;
   onToggleTheme: () => void;
   onOpenSettings: () => void;
   onStartNew: () => void;
@@ -45,6 +54,7 @@ export const HomeLobby: React.FC<Props> = ({
   apiConfig,
   theme,
   achievementStore,
+  codexStore,
   onToggleTheme,
   onOpenSettings,
   onStartNew,
@@ -60,17 +70,62 @@ export const HomeLobby: React.FC<Props> = ({
   const [renameText, setRenameText] = useState('');
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const [achievementsOpen, setAchievementsOpen] = useState(false);
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [installGuideOpen, setInstallGuideOpen] = useState(false);
+  const [isStandalone, setIsStandalone] = useState(false);
   const deleteTarget = saves.find((x) => x.id === deleteTargetId) ?? null;
   const unlockedAchCount = ACHIEVEMENTS.filter((a) => Boolean(achievementStore.unlocked[a.id])).length;
 
   useEffect(() => {
-    if (!deleteTargetId) return;
+    const standalone =
+      window.matchMedia?.('(display-mode: standalone)').matches ||
+      Boolean((window.navigator as { standalone?: boolean }).standalone);
+    setIsStandalone(standalone);
+
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredPrompt(e as BeforeInstallPromptEvent);
+    };
+    const onAppInstalled = () => {
+      setDeferredPrompt(null);
+      setIsStandalone(true);
+      setInstallGuideOpen(false);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onAppInstalled);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!deleteTargetId && !installGuideOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setDeleteTargetId(null);
+      if (e.key === 'Escape') {
+        setDeleteTargetId(null);
+        setInstallGuideOpen(false);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [deleteTargetId]);
+  }, [deleteTargetId, installGuideOpen]);
+
+  const handleInstallClick = async () => {
+    if (deferredPrompt) {
+      try {
+        await deferredPrompt.prompt();
+        const choice = await deferredPrompt.userChoice;
+        if (choice.outcome === 'accepted') {
+          setDeferredPrompt(null);
+          return;
+        }
+      } catch {
+        // Fallback to minimal manual guide
+      }
+    }
+    setInstallGuideOpen(true);
+  };
 
   const isRealApi = Boolean(apiConfig.apiKey.trim());
 
@@ -122,7 +177,7 @@ export const HomeLobby: React.FC<Props> = ({
     <div className="min-h-dvh ink-bg flex flex-col">
       <div
         className="app-stage flex-1 flex flex-col min-h-dvh"
-        data-modal-open={achievementsOpen || Boolean(deleteTarget) ? 'true' : 'false'}
+        data-modal-open={achievementsOpen || installGuideOpen || Boolean(deleteTarget) ? 'true' : 'false'}
       >
       {/* Top Bar */}
       <header className="safe-top sticky top-0 z-20 px-4 py-3 flex items-center justify-between gap-2 glass-bar border-b border-[var(--glass-border)]">
@@ -427,14 +482,92 @@ export const HomeLobby: React.FC<Props> = ({
             </div>
           )}
         </section>
+
+        {/* Subtle PWA Install Entry (non-intrusive) */}
+        {!isStandalone && (
+          <div className="mt-8 pt-2 flex justify-center font-sans-ui pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+            <button
+              type="button"
+              data-testid="pwa-install-btn"
+              onClick={handleInstallClick}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/75 text-[11px] text-[var(--text-secondary)] hover:border-[var(--accent-gold-border)] hover:text-[var(--accent-gold)] transition whitespace-nowrap"
+            >
+              <Smartphone className="w-3.5 h-3.5 text-[var(--accent-gold)] shrink-0" />
+              <span>添加到手机桌面（全屏畅玩）</span>
+            </button>
+          </div>
+        )}
       </main>
       </div>
 
       <AchievementsModal
         open={achievementsOpen}
         store={achievementStore}
+        codexStore={codexStore}
         onClose={() => setAchievementsOpen(false)}
       />
+
+      {installGuideOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 modal-backdrop-blur sm:p-5"
+          role="dialog"
+          aria-modal="true"
+          aria-label="添加到手机桌面引导"
+          onClick={() => setInstallGuideOpen(false)}
+        >
+          <div
+            data-testid="pwa-install-guide-modal"
+            className="glass-sheet gold-frame modal-pop-in w-full max-w-sm rounded-t-3xl rounded-b-none sm:rounded-3xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] font-sans-ui space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="ios-drag-handle" aria-hidden="true" />
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Smartphone className="w-4 h-4 text-[var(--accent-gold)] shrink-0" />
+                <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                  添加到手机桌面 · 全屏畅玩
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInstallGuideOpen(false)}
+                className="p-1 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                aria-label="关闭引导"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+              将《凡人百世书》添加到主屏幕后，可隐藏浏览器上下栏，获得接近原生 App 的沉浸体验。
+            </p>
+            <ol className="space-y-2 text-xs text-[var(--text-primary)]">
+              <li className="flex items-start gap-2.5 p-2.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
+                <span className="shrink-0 w-5 h-5 rounded-full bg-[var(--accent-gold-soft)] border border-[var(--accent-gold-border)] text-[var(--accent-gold)] text-[11px] font-bold flex items-center justify-center">
+                  1
+                </span>
+                <span className="leading-snug">
+                  点击浏览器菜单（Safari 为底部分享按钮，Chrome 为右上角 <strong>⋮</strong>）。
+                </span>
+              </li>
+              <li className="flex items-start gap-2.5 p-2.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
+                <span className="shrink-0 w-5 h-5 rounded-full bg-[var(--accent-gold-soft)] border border-[var(--accent-gold-border)] text-[var(--accent-gold)] text-[11px] font-bold flex items-center justify-center">
+                  2
+                </span>
+                <span className="leading-snug">
+                  选择<strong>「添加到主屏幕」</strong>或<strong>「安装应用」</strong>即可从桌面全屏打开。
+                </span>
+              </li>
+            </ol>
+            <button
+              type="button"
+              onClick={() => setInstallGuideOpen(false)}
+              className="w-full py-2.5 rounded-xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] text-xs font-bold"
+            >
+              知道了
+            </button>
+          </div>
+        </div>
+      )}
 
       {deleteTarget && (
         <div
