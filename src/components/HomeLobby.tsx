@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Award,
   BookOpen,
   Download,
   Edit3,
@@ -10,7 +11,11 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { ACHIEVEMENTS } from '../data/achievements';
+import { AchievementsModal } from './AchievementsPanel';
 import { AncientCorners, BookSpineBinding, InkMountainBackdrop, VerticalCinnabarSeal } from './AncientDecor';
+import type { AchievementStore } from '../services/achievements';
+import { formatWorldYear, resolveWorldYear } from '../services/chronicle';
 import { getMemoriesBySaveId, putMemoriesBulk } from '../services/memoryDb';
 import { exportSaveToJson, parseImportedSaveJson } from '../services/storage';
 import type { ApiConfig, SaveSlot, ThemeMode } from '../types/game';
@@ -19,6 +24,7 @@ interface Props {
   saves: SaveSlot[];
   apiConfig: ApiConfig;
   theme: ThemeMode;
+  achievementStore: AchievementStore;
   onToggleTheme: () => void;
   onOpenSettings: () => void;
   onStartNew: () => void;
@@ -26,12 +32,14 @@ interface Props {
   onDeleteSave: (id: string) => void;
   onRenameSave: (id: string, title: string) => void;
   onImportSave: (save: SaveSlot) => void;
+  onPlayPageTurn?: () => void;
 }
 
 export const HomeLobby: React.FC<Props> = ({
   saves,
   apiConfig,
   theme,
+  achievementStore,
   onToggleTheme,
   onOpenSettings,
   onStartNew,
@@ -39,13 +47,16 @@ export const HomeLobby: React.FC<Props> = ({
   onDeleteSave,
   onRenameSave,
   onImportSave,
+  onPlayPageTurn,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [importMsg, setImportMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+  const [achievementsOpen, setAchievementsOpen] = useState(false);
   const deleteTarget = saves.find((x) => x.id === deleteTargetId) ?? null;
+  const unlockedAchCount = ACHIEVEMENTS.filter((a) => Boolean(achievementStore.unlocked[a.id])).length;
 
   useEffect(() => {
     if (!deleteTargetId) return;
@@ -143,8 +154,22 @@ export const HomeLobby: React.FC<Props> = ({
           <InkMountainBackdrop />
           <AncientCorners />
           <div className="relative z-10">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[11px] text-[var(--accent-gold)] font-sans-ui mb-4">
-              <span>东方暗黑仙侠 · AI 高自由度沙盒文游</span>
+            <div className="flex flex-wrap items-center justify-center gap-2 mb-4 font-sans-ui">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[11px] text-[var(--accent-gold)]">
+                <span>东方暗黑仙侠 · AI 高自由度沙盒文游</span>
+              </div>
+              <button
+                type="button"
+                data-testid="lobby-achievements-badge"
+                onClick={() => {
+                  onPlayPageTurn?.();
+                  setAchievementsOpen(true);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[var(--accent-gold-border)] bg-[var(--bg-surface-2)] text-[11px] font-semibold text-[var(--accent-gold)] hover:bg-[var(--accent-gold-soft)] active:scale-95 transition"
+              >
+                <Award className="w-3 h-3 shrink-0" />
+                <span>问道成就 {unlockedAchCount}/{ACHIEVEMENTS.length}</span>
+              </button>
             </div>
 
             <div className="flex items-center justify-center gap-2.5 mb-3">
@@ -295,6 +320,9 @@ export const HomeLobby: React.FC<Props> = ({
                       <span>
                         寿元 {s.age}/{s.maxAge}岁
                       </span>
+                      <span className="text-[var(--text-muted)] tabular-nums">
+                        {formatWorldYear(resolveWorldYear(slot))}
+                      </span>
                       <span>底蕴 {s.heritage.points}点</span>
                     </div>
 
@@ -344,6 +372,12 @@ export const HomeLobby: React.FC<Props> = ({
           )}
         </section>
       </main>
+
+      <AchievementsModal
+        open={achievementsOpen}
+        store={achievementStore}
+        onClose={() => setAchievementsOpen(false)}
+      />
 
       {deleteTarget && (
         <div

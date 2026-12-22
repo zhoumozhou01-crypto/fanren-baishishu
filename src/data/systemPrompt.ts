@@ -13,6 +13,7 @@ import { MEMORY_CATEGORY_META, type ScoredMemoryItem } from '../services/memoryR
 import type { MemoryItem, NarrativePerson, SaveSlot, WritingStyle } from '../types/game';
 import { buildActiveEventsContext } from '../services/worldEvents';
 import { buildNpcsContext } from '../services/npcBook';
+import { buildWorldYearContext, resolveWorldYear } from '../services/chronicle';
 
 export interface ChatMessage {
   role: 'user' | 'assistant';
@@ -110,13 +111,18 @@ export function buildDynamicContextBlock(
           .join('\n')
       : '当前为第一世，尚无前世记录。';
 
+  const worldYear = resolveWorldYear(save);
+  const worldYearLine = buildWorldYearContext(worldYear, save.eraChronicles, s.lifeNumber);
+
   return `
 ---
 
 # 十、当前局势动态上下文（每次推演实时刷新）
 
+${worldYearLine}
+
 【当前角色八大核心属性实时快照】
-1. 当前世数：第 ${s.lifeNumber} 世 / 100 世
+1. 当前世数：第 ${s.lifeNumber} 世 / 100 世（${formatYearInline(worldYear)}）
 2. 寿元：${s.age} / ${s.maxAge} 岁（当前丹毒：${s.pillToxicity}/100）
 3. 气血灵力：${s.hp} / ${s.maxHp}
 4. 修为境界：${s.realm}
@@ -143,6 +149,10 @@ ${pastLivesText}${save.compressedMemory ? `\n\n本世早年压缩纪要：\n${sa
 
 【正文排版建议】
 正文中人物说话请使用中文双引号“……”；对重要人名、境界、功法宝物、关键线索与交易数额可适度使用 **重点** 或【专名】标注（每段控制在 2~5 处，保持古典克制质感）。${buildActiveEventsContext(save.worldEvents, s.lifeNumber)}${buildNpcsContext(save.npcs, s.lifeNumber)}`;
+}
+
+function formatYearInline(year: number): string {
+  return `玄历${Math.round(year)}年`;
 }
 
 export function normalizeNarrativePerson(p: unknown): NarrativePerson {

@@ -3,6 +3,12 @@ import { ApiSettingsModal } from './components/ApiSettingsModal';
 import { CharacterCreation } from './components/CharacterCreation';
 import { GamePlay } from './components/GamePlay';
 import { HomeLobby } from './components/HomeLobby';
+import {
+  loadAchievementStore,
+  saveAchievementStore,
+  type AchievementStore,
+} from './services/achievements';
+import { audioEngine, DEFAULT_AUDIO_CONFIG } from './services/audioEngine';
 import { deleteMemoriesBySaveId } from './services/memoryDb';
 import { deletePortraitsBySaveId } from './services/portraitDb';
 import {
@@ -13,7 +19,7 @@ import {
   saveSaveSlots,
   saveTheme,
 } from './services/storage';
-import type { ApiConfig, SaveSlot, ThemeMode } from './types/game';
+import type { ApiConfig, AudioConfig, SaveSlot, ThemeMode } from './types/game';
 
 type ViewMode = 'lobby' | 'create' | 'play';
 
@@ -21,6 +27,9 @@ export function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => loadTheme());
   const [apiConfig, setApiConfig] = useState<ApiConfig>(() => loadApiConfig());
   const [saves, setSaves] = useState<SaveSlot[]>(() => loadSaveSlots());
+  const [achievementStore, setAchievementStore] = useState<AchievementStore>(() =>
+    loadAchievementStore()
+  );
   const [activeSaveId, setActiveSaveId] = useState<string | null>(null);
   const [view, setView] = useState<ViewMode>('lobby');
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -39,6 +48,10 @@ export function App() {
     saveSaveSlots(saves);
   }, [saves]);
 
+  useEffect(() => {
+    saveAchievementStore(achievementStore);
+  }, [achievementStore]);
+
   const activeSave = saves.find((s) => s.id === activeSaveId) ?? null;
 
   const handleToggleTheme = () => {
@@ -48,6 +61,25 @@ export function App() {
   const handleSaveApiConfig = (next: ApiConfig) => {
     setApiConfig(next);
     saveApiConfig(next);
+    const audio = next.audio ?? DEFAULT_AUDIO_CONFIG;
+    audioEngine.setVolume(audio.volume);
+  };
+
+  const handleQuickToggleAudio = () => {
+    const prevAudio: AudioConfig = apiConfig.audio ?? DEFAULT_AUDIO_CONFIG;
+    const isCurrentlyOn = prevAudio.sfxEnabled || prevAudio.ambient !== 'off';
+    const nextAudio: AudioConfig = isCurrentlyOn
+      ? { ...prevAudio, sfxEnabled: false, ambient: 'off' }
+      : { ...prevAudio, sfxEnabled: true };
+    const nextCfg: ApiConfig = { ...apiConfig, audio: nextAudio };
+    setApiConfig(nextCfg);
+    saveApiConfig(nextCfg);
+    audioEngine.setVolume(nextAudio.volume);
+    if (isCurrentlyOn) {
+      audioEngine.stopAmbient();
+    } else {
+      audioEngine.playJadeChime(true);
+    }
   };
 
   const handleCreateComplete = (newSave: SaveSlot) => {
@@ -91,6 +123,7 @@ export function App() {
           saves={saves}
           apiConfig={apiConfig}
           theme={theme}
+          achievementStore={achievementStore}
           onToggleTheme={handleToggleTheme}
           onOpenSettings={() => {
             setSettingsInitialSection(null);
@@ -104,6 +137,7 @@ export function App() {
           onDeleteSave={handleDeleteSave}
           onRenameSave={handleRenameSave}
           onImportSave={handleImportSave}
+          onPlayPageTurn={() => audioEngine.playPageTurn(Boolean(apiConfig.audio?.sfxEnabled))}
         />
       )}
 
@@ -120,7 +154,10 @@ export function App() {
           save={activeSave}
           apiConfig={apiConfig}
           theme={theme}
+          achievementStore={achievementStore}
+          onAchievementsChange={setAchievementStore}
           onToggleTheme={handleToggleTheme}
+          onToggleAudio={handleQuickToggleAudio}
           onUpdateSave={handleUpdateSave}
           onBackHome={() => setView('lobby')}
           onOpenSettings={(section?: 'imageGen') => {

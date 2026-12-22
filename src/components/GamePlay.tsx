@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Award,
   BookOpenCheck,
   Compass,
   BookMarked,
@@ -11,6 +12,7 @@ import {
   Loader2,
   Moon,
   RefreshCw,
+  ScrollText,
   Send,
   Settings,
   Sliders,
@@ -18,8 +20,17 @@ import {
   Sun,
   Undo2,
   Users,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
+import type { AchievementDef } from '../data/achievements';
 import { appendFormatReminder, buildChatMessages, buildSystemPrompt } from '../data/systemPrompt';
+import {
+  evaluateAchievements,
+  type AchievementStore,
+} from '../services/achievements';
+import { audioEngine } from '../services/audioEngine';
+import { formatWorldYear, resolveWorldYear } from '../services/chronicle';
 import { requestStateRepairDetailed, streamCompletion } from '../services/llmClient';
 import { streamMockCompletion } from '../services/mockEngine';
 import {
@@ -77,7 +88,10 @@ interface Props {
   save: SaveSlot;
   apiConfig: ApiConfig;
   theme: ThemeMode;
+  achievementStore: AchievementStore;
+  onAchievementsChange: (next: AchievementStore) => void;
   onToggleTheme: () => void;
+  onToggleAudio: () => void;
   onUpdateSave: (next: SaveSlot) => void;
   onBackHome: () => void;
   onOpenSettings: (section?: 'imageGen') => void;
@@ -131,14 +145,33 @@ export const GamePlay: React.FC<Props> = ({
   save,
   apiConfig,
   theme,
+  achievementStore,
+  onAchievementsChange,
   onToggleTheme,
+  onToggleAudio,
   onUpdateSave,
   onBackHome,
   onOpenSettings,
 }) => {
   const [input, setInput] = useState('');
-  const [pageTurnOverlay, setPageTurnOverlay] = useState<{ fromLife: number; toLife: number } | null>(null);
+  const [pageTurnOverlay, setPageTurnOverlay] = useState<{
+    fromLife: number;
+    toLife: number;
+    worldYear: number;
+    chronicleText?: string;
+  } | null>(null);
   const pageTurnTimerRef = useRef<number | null>(null);
+  const [achievementToast, setAchievementToast] = useState<{
+    key: number;
+    items: AchievementDef[];
+    totalPoints: number;
+  } | null>(null);
+  const achievementToastTimerRef = useRef<number | null>(null);
+  const achievementStoreRef = useRef<AchievementStore>(achievementStore);
+  achievementStoreRef.current = achievementStore;
+  const [chronicleExpanded, setChronicleExpanded] = useState(
+    () => (save.eraChronicles?.length ?? 0) > 0 && save.messages.length <= 2
+  );
   const [streaming, setStreaming] = useState(false);
   const [streamDisplay, setStreamDisplay] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -168,18 +201,69 @@ export const GamePlay: React.FC<Props> = ({
     return () => {
       mountedRef.current = false;
       abortRef.current?.abort();
+      if (achievementToastTimerRef.current !== null) {
+        window.clearTimeout(achievementToastTimerRef.current);
+      }
     };
   }, []);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const openingTriggeredForLife = useRef<string>('');
 
   const isRealApi = Boolean(apiConfig.apiKey.trim());
+  const sfxEnabled = Boolean(apiConfig.audio?.sfxEnabled);
+  const audioOn = Boolean(apiConfig.audio?.sfxEnabled || (apiConfig.audio?.ambient && apiConfig.audio.ambient !== 'off'));
   const s = save.state;
+  const worldYear = resolveWorldYear(save);
+  const eraChronicles = save.eraChronicles ?? [];
+  const latestChronicle =
+    eraChronicles.length > 0 ? eraChronicles[eraChronicles.length - 1] : null;
 
   const lastAssistantMsg = [...save.messages].reverse().find((m) => m.role === 'assistant');
   const activeChoices = lastAssistantMsg?.choices ?? [];
   const activeEventCount = countActiveEvents(save.worldEvents, save.state.lifeNumber);
   const npcCount = (save.npcs ?? []).length;
+
+  const checkAndApplyAchievements = (
+    targetSave: SaveSlot,
+    portraitCountOverride?: number
+  ): SaveSlot => {
+    const portraitCount = portraitCountOverride ?? Object.keys(portraits).length;
+    const res = evaluateAchievements({
+      save: targetSave,
+      portraitCount,
+      store: achievementStoreRef.current,
+    });
+    if (res.newlyUnlocked.length === 0) return targetSave;
+
+    achievementStoreRef.current = res.nextStore;
+    onAchievementsChange(res.nextStore);
+    audioEngine.playJadeChime(sfxEnabled);
+
+    if (achievementToastTimerRef.current !== null) {
+      window.clearTimeout(achievementToastTimerRef.current);
+    }
+    setAchievementToast({
+      key: Date.now(),
+      items: res.newlyUnlocked,
+      totalPoints: res.rewardPoints,
+    });
+    achievementToastTimerRef.current = window.setTimeout(() => {
+      achievementToastTimerRef.current = null;
+      setAchievementToast(null);
+    }, 2550);
+
+    return {
+      ...targetSave,
+      state: {
+        ...targetSave.state,
+        heritage: {
+          ...targetSave.state.heritage,
+          points: targetSave.state.heritage.points + res.rewardPoints,
+        },
+      },
+      claimedAchievementIds: res.nextClaimedIds,
+    };
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -199,13 +283,18 @@ export const GamePlay: React.FC<Props> = ({
   ) => {
     const rec: PortraitRecord = { imageKey, saveId: save.id, ...data };
     await putPortrait(rec);
-    setPortraits((prev) => ({ ...prev, [imageKey]: rec }));
-    if (npcId) {
-      onUpdateSave({
-        ...save,
-        npcs: (save.npcs ?? []).map((n) => (n.id === npcId ? { ...n, imageKey, updatedAt: Date.now() } : n)),
-        updatedAt: Date.now(),
-      });
+    const nextPortraits = { ...portraits, [imageKey]: rec };
+    setPortraits(nextPortraits);
+    const baseUpdated: SaveSlot = npcId
+      ? {
+          ...save,
+          npcs: (save.npcs ?? []).map((n) => (n.id === npcId ? { ...n, imageKey, updatedAt: Date.now() } : n)),
+          updatedAt: Date.now(),
+        }
+      : save;
+    const afterAch = checkAndApplyAchievements(baseUpdated, Object.keys(nextPortraits).length);
+    if (npcId || afterAch !== baseUpdated) {
+      onUpdateSave(afterAch);
     }
   };
 
@@ -461,12 +550,17 @@ export const GamePlay: React.FC<Props> = ({
         }
       );
 
+      const prevWorldYear = resolveWorldYear(workingSave);
+      const ageGain = Math.max(0, applied.nextState.age - snapshotBefore.age);
+      const nextWorldYear = prevWorldYear + ageGain;
+
       const aiMessage: StoryMessage = {
         id: aiMessageId,
         role: 'assistant',
         content: parsed.narrative,
         timestamp: Date.now(),
         stateSnapshotBefore: snapshotBefore,
+        worldYearBefore: prevWorldYear,
         deltas: applied.deltas,
         highlightEvent: parsed.payload?.highlightEvent ?? null,
         choices:
@@ -503,9 +597,10 @@ export const GamePlay: React.FC<Props> = ({
         }
       }
 
-      const updatedSave: SaveSlot = {
+      const updatedSaveBase: SaveSlot = {
         ...workingSave,
         state: applied.nextState,
+        worldYear: nextWorldYear,
         messages: [...workingSave.messages, aiMessage],
         worldEvents: eventResult.events,
         npcs: npcResult.npcs,
@@ -514,7 +609,12 @@ export const GamePlay: React.FC<Props> = ({
         endReason: applied.ascended ? 'ascended' : workingSave.endReason,
         updatedAt: Date.now(),
       };
-      updatedSave.compressedMemory = compressOldMessages(updatedSave, 14);
+      updatedSaveBase.compressedMemory = compressOldMessages(updatedSaveBase, 14);
+      const hasBreakthrough = applied.deltas.some((d) => d.label.startsWith('破境：'));
+      const updatedSave = checkAndApplyAchievements(updatedSaveBase);
+      if (hasBreakthrough && updatedSave === updatedSaveBase) {
+        audioEngine.playJadeChime(sfxEnabled);
+      }
       onUpdateSave(updatedSave);
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') {
@@ -562,9 +662,13 @@ export const GamePlay: React.FC<Props> = ({
     const msgs = [...save.messages];
     const last = msgs[msgs.length - 1];
     let restoredState = save.state;
+    let restoredYear = resolveWorldYear(save);
     const undoneTurnId: string | null = last.role === 'assistant' ? last.id : null;
     if (last.role === 'assistant') {
       if (last.stateSnapshotBefore) restoredState = last.stateSnapshotBefore;
+      if (typeof last.worldYearBefore === 'number' && Number.isFinite(last.worldYearBefore)) {
+        restoredYear = Math.round(last.worldYearBefore);
+      }
       msgs.pop();
       if (msgs.length > 0 && msgs[msgs.length - 1].role === 'user') {
         msgs.pop();
@@ -575,6 +679,7 @@ export const GamePlay: React.FC<Props> = ({
     onUpdateSave({
       ...save,
       state: restoredState,
+      worldYear: restoredYear,
       messages: msgs,
       worldEvents: rollbackWorldEventsByTurnId(save.worldEvents, undoneTurnId),
       npcs: rollbackNpcsByTurnId(save.npcs, undoneTurnId),
@@ -589,12 +694,16 @@ export const GamePlay: React.FC<Props> = ({
     const msgs = [...save.messages];
     const last = msgs[msgs.length - 1];
     let restoredState = save.state;
+    let restoredYear = resolveWorldYear(save);
     let actionToReplay = '';
     let wasOpening = false;
     const replacedTurnId: string | null = last.role === 'assistant' ? last.id : null;
 
     if (last.role === 'assistant') {
       if (last.stateSnapshotBefore) restoredState = last.stateSnapshotBefore;
+      if (typeof last.worldYearBefore === 'number' && Number.isFinite(last.worldYearBefore)) {
+        restoredYear = Math.round(last.worldYearBefore);
+      }
       actionToReplay = last.rawAction || '';
       msgs.pop();
       if (msgs.length > 0 && msgs[msgs.length - 1].role === 'user') {
@@ -612,6 +721,7 @@ export const GamePlay: React.FC<Props> = ({
     const rolledBack: SaveSlot = {
       ...save,
       state: restoredState,
+      worldYear: restoredYear,
       messages: msgs,
       worldEvents: rollbackWorldEventsByTurnId(save.worldEvents, replacedTurnId),
       npcs: rollbackNpcsByTurnId(save.npcs, replacedTurnId),
@@ -634,19 +744,22 @@ export const GamePlay: React.FC<Props> = ({
       setDrawerOpen(false);
       // 面板手动微调触发死亡：直接弹出结算阁（仍可点「回看剧情」临时收起）
       setSettlementModalOpen(true);
-      onUpdateSave({
+      audioEngine.playSealStamp(sfxEnabled);
+      const pendingSave: SaveSlot = {
         ...save,
         state: nextState,
         pendingSettlement: buildFallbackSettlement(nextState, cause),
         updatedAt: Date.now(),
-      });
+      };
+      onUpdateSave(checkAndApplyAchievements(pendingSave));
       return;
     }
-    onUpdateSave({
+    const updated = checkAndApplyAchievements({
       ...save,
       state: nextState,
       updatedAt: Date.now(),
     });
+    onUpdateSave(updated);
   };
 
   useEffect(() => {
@@ -678,18 +791,32 @@ export const GamePlay: React.FC<Props> = ({
       }
     });
     const reincarnated = executeReincarnation(save, plan);
-    const nextSave: SaveSlot = { ...reincarnated, worldEvents: archiveEventsForNewLife(reincarnated.worldEvents), npcs: evolveNpcsForNewLife(reincarnated.npcs, reincarnated.state.lifeNumber) };
+    const nextSaveBase: SaveSlot = {
+      ...reincarnated,
+      worldEvents: archiveEventsForNewLife(reincarnated.worldEvents),
+      npcs: evolveNpcsForNewLife(reincarnated.npcs, reincarnated.state.lifeNumber),
+    };
+    const nextSave = checkAndApplyAchievements(nextSaveBase);
+    const nextYear = resolveWorldYear(nextSave);
+    const newestChronicle = nextSave.eraChronicles?.[nextSave.eraChronicles.length - 1];
     openingTriggeredForLife.current = '';
     setSettlementModalOpen(false);
+    setChronicleExpanded(true);
     if (!nextSave.isEnded) {
+      audioEngine.playPageTurn(sfxEnabled);
       if (pageTurnTimerRef.current !== null) {
         window.clearTimeout(pageTurnTimerRef.current);
       }
-      setPageTurnOverlay({ fromLife: prevLife, toLife: nextSave.state.lifeNumber });
+      setPageTurnOverlay({
+        fromLife: prevLife,
+        toLife: nextSave.state.lifeNumber,
+        worldYear: nextYear,
+        chronicleText: newestChronicle?.text,
+      });
       pageTurnTimerRef.current = window.setTimeout(() => {
         pageTurnTimerRef.current = null;
         setPageTurnOverlay(null);
-      }, 1200);
+      }, 2200);
     }
     onUpdateSave(nextSave);
   };
@@ -700,11 +827,41 @@ export const GamePlay: React.FC<Props> = ({
 
   return (
     <div className="h-dvh ink-bg flex flex-col overflow-hidden">
-      {/* Top Sticky Status Bar · 2-Row Compact Layout (Full Realm Display + Quick Theme Toggle) */}
+      {/* Top Achievement Gold-Banner Toast (2.5s auto-fade) */}
+      {achievementToast && (
+        <div
+          key={achievementToast.key}
+          data-testid="achievement-toast"
+          role="status"
+          aria-live="polite"
+          className="achievement-toast pointer-events-none fixed top-3 left-1/2 z-[80] w-[calc(100%-2rem)] max-w-sm rounded-2xl border border-[var(--accent-gold)] bg-[var(--bg-surface)]/95 backdrop-blur-md shadow-xl px-3.5 py-2.5 flex items-center gap-2.5"
+        >
+          <div className="shrink-0 w-8 h-8 rounded-[4px] border border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] flex items-center justify-center">
+            <Award className="w-4 h-4" />
+          </div>
+          <div className="min-w-0 flex-1 font-sans-ui">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold tracking-wider text-[var(--accent-gold)]">
+                问道留名 · 成就解锁
+              </span>
+              {achievementToast.totalPoints > 0 && (
+                <span className="text-[10px] font-bold text-[var(--accent-jade)] shrink-0">
+                  +{achievementToast.totalPoints} 点
+                </span>
+              )}
+            </div>
+            <div className="text-xs font-bold text-[var(--text-primary)] truncate">
+              {achievementToast.items.map((a) => `【${a.title}】`).join(' ')}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Top Sticky Status Bar · 2-Row Compact Layout (Full Realm Display + Quick Theme & Audio Toggle) */}
       <header className="safe-top shrink-0 z-20 bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-subtle)] px-3 py-2">
         <div className="max-w-2xl mx-auto space-y-2">
-          {/* Row 1: Home + Life Seal + Full Realm Name (Never Truncated) + Quick Theme Toggle */}
-          <div className="flex items-center justify-between gap-2">
+          {/* Row 1: Home + Life Seal (with subtle worldYear sub-line) + Full Realm Name (Never Truncated) + Theme + 28px Sound Icon */}
+          <div className="flex items-center justify-between gap-1.5">
             <div className="flex items-center gap-1.5 min-w-0">
               <button
                 type="button"
@@ -717,10 +874,18 @@ export const GamePlay: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setDrawerOpen(true)}
-                className="flex items-center gap-2 text-left group"
+                className="flex items-center gap-2 text-left group min-w-0"
               >
-                <span className="seal-stamp px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0">
-                  第 {s.lifeNumber} 世
+                <span className="flex flex-col items-center shrink-0 leading-none">
+                  <span className="seal-stamp px-1.5 py-0.5 rounded text-[10px] font-bold whitespace-nowrap">
+                    第 {s.lifeNumber} 世
+                  </span>
+                  <span
+                    data-testid="gameplay-world-year"
+                    className="text-[9px] text-[var(--text-muted)] font-sans-ui mt-0.5 tabular-nums whitespace-nowrap"
+                  >
+                    {formatWorldYear(worldYear)}
+                  </span>
                 </span>
                 <span
                   data-testid="gameplay-realm-label"
@@ -731,21 +896,37 @@ export const GamePlay: React.FC<Props> = ({
               </button>
             </div>
 
-            <button
-              type="button"
-              data-testid="gameplay-theme-toggle"
-              onClick={onToggleTheme}
-              className="shrink-0 flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[11px] font-sans-ui text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent-gold-border)] active:scale-95 transition"
-              aria-label="切换主题模式"
-              title={theme === 'ink' ? '切换为宣纸护眼主题' : '切换为玄墨暗金主题'}
-            >
-              {theme === 'ink' ? (
-                <Sun className="w-3.5 h-3.5 text-[var(--accent-gold)]" />
-              ) : (
-                <Moon className="w-3.5 h-3.5 text-[var(--accent-gold)]" />
-              )}
-              <span>{theme === 'ink' ? '宣纸' : '玄墨'}</span>
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                data-testid="gameplay-theme-toggle"
+                onClick={onToggleTheme}
+                className="shrink-0 flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[11px] font-sans-ui text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent-gold-border)] active:scale-95 transition"
+                aria-label="切换主题模式"
+                title={theme === 'ink' ? '切换为宣纸护眼主题' : '切换为玄墨暗金主题'}
+              >
+                {theme === 'ink' ? (
+                  <Sun className="w-3.5 h-3.5 text-[var(--accent-gold)]" />
+                ) : (
+                  <Moon className="w-3.5 h-3.5 text-[var(--accent-gold)]" />
+                )}
+                <span>{theme === 'ink' ? '宣纸' : '玄墨'}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="gameplay-audio-toggle"
+                onClick={onToggleAudio}
+                className={`w-7 h-7 shrink-0 flex items-center justify-center rounded-lg border active:scale-95 transition ${
+                  audioOn
+                    ? 'border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+                }`}
+                aria-label={audioOn ? '静音' : '开启古风音效'}
+                title={audioOn ? '点击静音（停止音效与环境声）' : '点击开启古风微音效'}
+              >
+                {audioOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              </button>
+            </div>
           </div>
 
           {/* Row 2: 4 Compact Function Capsules */}
@@ -901,6 +1082,55 @@ export const GamePlay: React.FC<Props> = ({
       {/* Main Narrative Stream */}
       <main className="flex-1 overflow-y-auto px-3.5 py-4">
         <div className="max-w-2xl mx-auto space-y-4 pb-4">
+          {latestChronicle && (
+            <div
+              data-testid="era-chronicle-scroll"
+              className="gold-frame ancient-card rounded-2xl overflow-hidden"
+            >
+              <button
+                type="button"
+                onClick={() => setChronicleExpanded((v) => !v)}
+                className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left"
+                aria-expanded={chronicleExpanded}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <ScrollText className="w-3.5 h-3.5 text-[var(--accent-gold)] shrink-0" />
+                  <span className="text-xs font-bold tracking-wider text-[var(--accent-gold)] truncate">
+                    岁月变迁 · 九州大势
+                  </span>
+                  <span className="shrink-0 text-[10px] font-sans-ui text-[var(--text-muted)] tabular-nums">
+                    {formatWorldYear(latestChronicle.year)}
+                  </span>
+                </div>
+                {chronicleExpanded ? (
+                  <ChevronUp className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                )}
+              </button>
+              {chronicleExpanded && (
+                <div className="px-3.5 pb-3 pt-1 border-t border-[var(--border-subtle)] space-y-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+                  <p className="text-[var(--text-primary)]">{latestChronicle.text}</p>
+                  {eraChronicles.length > 1 && (
+                    <div className="pt-1.5 border-t border-[var(--border-subtle)] space-y-1 font-sans-ui text-[11px] text-[var(--text-muted)]">
+                      {eraChronicles
+                        .slice(0, -1)
+                        .reverse()
+                        .slice(0, 3)
+                        .map((c, idx) => (
+                          <div key={`${c.year}-${idx}`} className="flex gap-2">
+                            <span className="shrink-0 tabular-nums text-[var(--accent-gold)]/85">
+                              {formatWorldYear(c.year)}
+                            </span>
+                            <span className="min-w-0">{c.text}</span>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
           {save.messages.map((msg, idx) => {
             const isLatest = idx === save.messages.length - 1;
             if (msg.role === 'user') {
@@ -1308,7 +1538,10 @@ export const GamePlay: React.FC<Props> = ({
                 <button
                   type="button"
                   data-testid="open-settlement-btn"
-                  onClick={() => setSettlementModalOpen(true)}
+                  onClick={() => {
+                    audioEngine.playSealStamp(sfxEnabled);
+                    setSettlementModalOpen(true);
+                  }}
                   className="w-full py-3 px-4 rounded-xl bg-[var(--accent-gold)] text-[#14100b] font-bold text-sm flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition"
                 >
                   <BookOpenCheck className="w-4 h-4" />
@@ -1481,10 +1714,13 @@ export const GamePlay: React.FC<Props> = ({
         open={drawerOpen}
         state={save.state}
         pastLives={save.pastLives}
+        worldYear={worldYear}
+        achievementStore={achievementStore}
         protagonistPortraitUrl={portraits[protagonistPortraitKey(save.id, save.state.lifeNumber)]?.dataUrl ?? null}
         npcCount={npcCount}
         onClose={() => setDrawerOpen(false)}
         onUpdateState={handleManualStateUpdate}
+        onPlayPageTurn={() => audioEngine.playPageTurn(sfxEnabled)}
         onOpenNpcBook={() => {
           setNpcDrawerTab('npcs');
           setNpcDrawerOpen(true);
@@ -1495,7 +1731,7 @@ export const GamePlay: React.FC<Props> = ({
         }}
       />
 
-      {/* Reincarnation Page-Turn Transition Overlay (~1.2s, tap anywhere to skip) */}
+      {/* Reincarnation Page-Turn Transition Overlay (~2.2s, tap anywhere to skip) */}
       {pageTurnOverlay && (
         <div
           data-testid="reincarnation-transition"
@@ -1505,15 +1741,23 @@ export const GamePlay: React.FC<Props> = ({
           className="page-turn-overlay fixed inset-0 z-[70] flex flex-col items-center justify-center bg-[var(--bg-page)]/96 modal-backdrop-blur overflow-hidden cursor-pointer select-none px-6"
         >
           <div className="page-turn-shimmer pointer-events-none absolute inset-0" aria-hidden="true" />
-          <div className="page-turn-text relative z-10 text-center space-y-3">
+          <div className="page-turn-text relative z-10 text-center space-y-3 max-w-md">
             <div className="mx-auto cinnabar-seal-mini w-9 h-9 rounded-[4px] flex items-center justify-center text-sm font-bold">
               转
             </div>
-            <div className="text-xl sm:text-2xl font-bold text-[var(--accent-gold)] tracking-[0.22em]">
+            <div className="text-xl sm:text-2xl font-bold text-[var(--accent-gold)] tracking-[0.18em]">
+              {formatWorldYear(pageTurnOverlay.worldYear)} · 启第 {pageTurnOverlay.toLife} 世
+            </div>
+            <div className="text-xs font-sans-ui text-[var(--text-secondary)]">
               第 {pageTurnOverlay.fromLife} 世终 · 翻开第 {pageTurnOverlay.toLife} 页
             </div>
             <div className="h-[1px] w-32 mx-auto bg-gradient-to-r from-transparent via-[var(--accent-gold)] to-transparent opacity-70" />
-            <p className="text-xs font-sans-ui text-[var(--text-muted)] tracking-widest">
+            {pageTurnOverlay.chronicleText && (
+              <p className="text-xs leading-relaxed text-[var(--text-secondary)] px-2">
+                {pageTurnOverlay.chronicleText}
+              </p>
+            )}
+            <p className="text-[11px] font-sans-ui text-[var(--text-muted)] tracking-widest">
               前尘落纸，新世启卷 · 轻触任意处可跳过
             </p>
           </div>

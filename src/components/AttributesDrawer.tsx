@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Award,
   BookMarked,
   Check,
   ChevronDown,
@@ -18,6 +19,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { ACHIEVEMENTS } from '../data/achievements';
 import {
   ALL_REALMS,
   APTITUDE_TIERS,
@@ -26,33 +28,43 @@ import {
   DESTINY_TRAITS,
   getSingleLifeOptionMeta,
 } from '../data/worldRules';
+import type { AchievementStore } from '../services/achievements';
+import { formatWorldYear } from '../services/chronicle';
 import type { CharacterState, PastLifeRecord } from '../types/game';
+import { AchievementsPanel } from './AchievementsPanel';
 import { AncientSilhouette, PortraitLightbox } from './PortraitPromptModal';
 
 interface Props {
   open: boolean;
   state: CharacterState;
   pastLives: PastLifeRecord[];
+  worldYear?: number;
+  achievementStore?: AchievementStore;
   protagonistPortraitUrl?: string | null;
   npcCount?: number;
   onClose: () => void;
   onUpdateState: (next: CharacterState) => void;
   onOpenNpcBook?: () => void;
   onOpenProtagonistPortrait?: () => void;
+  onPlayPageTurn?: () => void;
 }
 
 export const AttributesDrawer: React.FC<Props> = ({
   open,
   state,
   pastLives,
+  worldYear,
+  achievementStore = { unlocked: {} },
   protagonistPortraitUrl,
   npcCount = 0,
   onClose,
   onUpdateState,
   onOpenNpcBook,
   onOpenProtagonistPortrait,
+  onPlayPageTurn,
 }) => {
   const [editing, setEditing] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<'attrs' | 'achievements'>('attrs');
   const [draft, setDraft] = useState<CharacterState>(state);
   const [newSkillName, setNewSkillName] = useState('');
   const [newKarmaTitle, setNewKarmaTitle] = useState('');
@@ -64,12 +76,14 @@ export const AttributesDrawer: React.FC<Props> = ({
   const s = editing ? draft : state;
   const activeKarma = s.karma.filter((k) => !k.resolved);
   const resolvedKarma = s.karma.filter((k) => k.resolved);
+  const unlockedAchCount = ACHIEVEMENTS.filter((a) => Boolean(achievementStore.unlocked[a.id])).length;
   const apt = APTITUDE_TIERS[s.heritage.aptitudeIndex]?.name ?? '凡品下';
   const comp = COMPREHENSION_TIERS[s.heritage.comprehensionIndex]?.name ?? '平庸';
   const blood = BLOODLINE_TIERS[s.heritage.bloodlineIndex]?.name ?? '凡胎';
 
   const startEdit = () => {
     setDraft(structuredClone(state));
+    setDrawerTab('attrs');
     setEditing(true);
   };
 
@@ -85,6 +99,10 @@ export const AttributesDrawer: React.FC<Props> = ({
 
   const agePct = Math.min(100, Math.max(0, (s.age / Math.max(1, s.maxAge)) * 100));
   const hpPct = Math.min(100, Math.max(0, (s.hp / Math.max(1, s.maxHp)) * 100));
+  const displayWorldYear =
+    typeof worldYear === 'number' && Number.isFinite(worldYear)
+      ? Math.round(worldYear)
+      : 301 + Math.max(0, s.lifeNumber - 1) * 45;
 
   return (
     <div
@@ -95,37 +113,44 @@ export const AttributesDrawer: React.FC<Props> = ({
     >
       <div className="scroll-card drawer-slide-in w-full max-w-md h-full flex flex-col border-l border-[var(--accent-gold-border)]">
         {/* Header */}
-        <div className="safe-top px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)] flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <BookMarked className="w-4 h-4 text-[var(--accent-gold)]" />
-            <h2 className="text-base font-bold text-[var(--text-primary)]">
-              八大核心属性面板
-            </h2>
+        <div className="safe-top px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <BookMarked className="w-4 h-4 text-[var(--accent-gold)] shrink-0" />
+            <div className="min-w-0">
+              <h2 className="text-base font-bold text-[var(--text-primary)] truncate leading-tight">
+                {drawerTab === 'achievements' ? '百世问道录' : '八大核心属性面板'}
+              </h2>
+              <div className="text-[10px] font-sans-ui text-[var(--text-muted)] tabular-nums leading-tight">
+                {formatWorldYear(displayWorldYear)} · 第 {s.lifeNumber} 世
+              </div>
+            </div>
           </div>
-          <div className="flex items-center gap-1.5 font-sans-ui">
-            {editing ? (
-              <button
-                type="button"
-                onClick={saveEdit}
-                className="px-2.5 py-1 rounded-lg bg-[var(--accent-gold)] text-[#14100b] text-xs font-bold flex items-center gap-1"
-              >
-                <Check className="w-3.5 h-3.5" />
-                保存微调
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={startEdit}
-                className="px-2.5 py-1 rounded-lg border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] text-xs font-medium flex items-center gap-1"
-              >
-                <Edit3 className="w-3.5 h-3.5" />
-                手动微调
-              </button>
-            )}
+          <div className="flex items-center gap-1.5 font-sans-ui shrink-0">
+            {drawerTab === 'attrs' &&
+              (editing ? (
+                <button
+                  type="button"
+                  onClick={saveEdit}
+                  className="px-2.5 py-1 rounded-lg bg-[var(--accent-gold)] text-[#14100b] text-xs font-bold flex items-center gap-1"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  保存微调
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={startEdit}
+                  className="px-2.5 py-1 rounded-lg border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] text-xs font-medium flex items-center gap-1"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  手动微调
+                </button>
+              ))}
             <button
               type="button"
               onClick={() => {
                 setEditing(false);
+                setDrawerTab('attrs');
                 onClose();
               }}
               className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -136,12 +161,43 @@ export const AttributesDrawer: React.FC<Props> = ({
           </div>
         </div>
 
-        {onOpenNpcBook && (
-          <div className="px-4 pt-2.5 pb-2 border-b border-[var(--border-subtle)] grid grid-cols-2 gap-2 font-sans-ui">
-            <div className="py-1.5 rounded-xl text-xs font-bold border border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] flex items-center justify-center gap-1.5">
-              <BookMarked className="w-3.5 h-3.5" />
-              八大面板
-            </div>
+        {/* Top Sibling Tab Strip */}
+        <div
+          className={`px-3 pt-2.5 pb-2 border-b border-[var(--border-subtle)] grid gap-1.5 font-sans-ui ${
+            onOpenNpcBook ? 'grid-cols-3' : 'grid-cols-2'
+          }`}
+        >
+          <button
+            type="button"
+            data-testid="drawer-tab-attrs"
+            onClick={() => setDrawerTab('attrs')}
+            className={`py-1.5 px-1 rounded-xl text-[11px] font-bold border flex items-center justify-center gap-1 transition whitespace-nowrap ${
+              drawerTab === 'attrs'
+                ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)] hover:border-[var(--accent-gold-border)]'
+            }`}
+          >
+            <BookMarked className="w-3.5 h-3.5 shrink-0" />
+            <span>八大面板</span>
+          </button>
+          <button
+            type="button"
+            data-testid="drawer-tab-achievements"
+            onClick={() => {
+              if (drawerTab !== 'achievements') onPlayPageTurn?.();
+              setEditing(false);
+              setDrawerTab('achievements');
+            }}
+            className={`py-1.5 px-1 rounded-xl text-[11px] font-bold border flex items-center justify-center gap-1 transition whitespace-nowrap ${
+              drawerTab === 'achievements'
+                ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)] hover:border-[var(--accent-gold-border)]'
+            }`}
+          >
+            <Award className="w-3.5 h-3.5 shrink-0 text-[var(--accent-gold)]" />
+            <span>问道 {unlockedAchCount}/{ACHIEVEMENTS.length}</span>
+          </button>
+          {onOpenNpcBook && (
             <button
               type="button"
               data-testid="drawer-switch-npcbook-btn"
@@ -149,15 +205,20 @@ export const AttributesDrawer: React.FC<Props> = ({
                 onClose();
                 onOpenNpcBook();
               }}
-              className="py-1.5 rounded-xl text-xs font-bold border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)] hover:border-[var(--accent-gold-border)] flex items-center justify-center gap-1.5 transition"
+              className="py-1.5 px-1 rounded-xl text-[11px] font-bold border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)] hover:border-[var(--accent-gold-border)] flex items-center justify-center gap-1 transition whitespace-nowrap"
             >
-              <Users className="w-3.5 h-3.5 text-[var(--accent-gold)]" />
-              人物志 ({npcCount})
+              <Users className="w-3.5 h-3.5 text-[var(--accent-gold)] shrink-0" />
+              <span>人物 ({npcCount})</span>
             </button>
-          </div>
-        )}
+          )}
+        </div>
+
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 font-sans-ui text-xs">
+          {drawerTab === 'achievements' ? (
+            <AchievementsPanel store={achievementStore} />
+          ) : (
+            <>
           {onOpenProtagonistPortrait && (
             <div className="rounded-xl p-3 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] flex items-center gap-3">
               {protagonistPortraitUrl ? (
@@ -790,7 +851,8 @@ export const AttributesDrawer: React.FC<Props> = ({
                       </span>
                     </div>
                     <div className="text-[11px] text-[var(--accent-gold)] mb-1">
-                      {p.finalRealm} · 享年 {p.finalAge} 岁 · +{p.pointsEarned} 点
+                      {p.finalRealm} · 享年 {p.finalAge} 岁
+                      {p.finalWorldYear ? ` · ${formatWorldYear(p.finalWorldYear)}` : ''} · +{p.pointsEarned} 点
                     </div>
                     <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
                       {p.summary}
@@ -799,6 +861,8 @@ export const AttributesDrawer: React.FC<Props> = ({
                 ))}
               </div>
             </div>
+          )}
+            </>
           )}
         </div>
       </div>

@@ -1,8 +1,10 @@
 import { DEFAULT_EMBEDDING_CONFIG } from './memoryRag';
 import { DEFAULT_IMAGE_GEN_CONFIG, migrateStylePrompt } from './imageGenClient';
+import { DEFAULT_AUDIO_CONFIG } from './audioEngine';
+import { resolveWorldYear } from './chronicle';
 import { stripPortraitsForExport } from './npcBook';
 import { sanitizeMemoryItem } from './memoryDb';
-import type { ApiConfig, MemoryItem, SaveSlot, ThemeMode } from '../types/game';
+import type { ApiConfig, EraChronicle, MemoryItem, SaveSlot, ThemeMode } from '../types/game';
 
 const SAVES_KEY = 'fanren_baishishu_saves_v1';
 const API_KEY = 'fanren_baishishu_api_v1';
@@ -19,7 +21,32 @@ export const DEFAULT_API_CONFIG: ApiConfig = {
   writingStyle: 'plain',
   embedding: { ...DEFAULT_EMBEDDING_CONFIG },
   imageGen: { ...DEFAULT_IMAGE_GEN_CONFIG },
+  audio: { ...DEFAULT_AUDIO_CONFIG },
 };
+
+function sanitizeEraChronicles(raw: unknown): EraChronicle[] {
+  if (!Array.isArray(raw)) return [];
+  const out: EraChronicle[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Partial<EraChronicle>;
+    if (
+      typeof obj.year === 'number' &&
+      Number.isFinite(obj.year) &&
+      typeof obj.lifeNumber === 'number' &&
+      Number.isFinite(obj.lifeNumber) &&
+      typeof obj.text === 'string' &&
+      obj.text.trim()
+    ) {
+      out.push({
+        year: Math.round(obj.year),
+        lifeNumber: Math.max(1, Math.round(obj.lifeNumber)),
+        text: obj.text.trim(),
+      });
+    }
+  }
+  return out;
+}
 
 export function loadTheme(): ThemeMode {
   try {
@@ -43,6 +70,11 @@ export function loadApiConfig(): ApiConfig {
     const raw = localStorage.getItem(API_KEY);
     if (!raw) return structuredClone(DEFAULT_API_CONFIG);
     const parsed = JSON.parse(raw);
+    const rawAudio = parsed?.audio ?? {};
+    const ambient =
+      rawAudio.ambient === 'rain' || rawAudio.ambient === 'wind' || rawAudio.ambient === 'furnace'
+        ? rawAudio.ambient
+        : 'off';
     return {
       ...DEFAULT_API_CONFIG,
       ...parsed,
@@ -59,6 +91,14 @@ export function loadApiConfig(): ApiConfig {
         ...DEFAULT_IMAGE_GEN_CONFIG,
         ...(parsed?.imageGen ?? {}),
         stylePrompt: migrateStylePrompt(parsed?.imageGen?.stylePrompt ?? DEFAULT_IMAGE_GEN_CONFIG.stylePrompt),
+      },
+      audio: {
+        sfxEnabled: Boolean(rawAudio.sfxEnabled),
+        ambient,
+        volume:
+          typeof rawAudio.volume === 'number' && Number.isFinite(rawAudio.volume)
+            ? Math.max(0, Math.min(100, Math.round(rawAudio.volume)))
+            : DEFAULT_AUDIO_CONFIG.volume,
       },
     };
   } catch {
@@ -81,7 +121,16 @@ export function loadSaveSlots(): SaveSlot[] {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed
-      .map((slot) => ({ ...slot, worldEvents: Array.isArray(slot?.worldEvents) ? slot.worldEvents : [], npcs: Array.isArray(slot?.npcs) ? slot.npcs : [] }))
+      .map((slot) => ({
+        ...slot,
+        worldEvents: Array.isArray(slot?.worldEvents) ? slot.worldEvents : [],
+        npcs: Array.isArray(slot?.npcs) ? slot.npcs : [],
+        worldYear: resolveWorldYear({ worldYear: slot?.worldYear, state: slot?.state ?? { lifeNumber: 1 } }),
+        eraChronicles: sanitizeEraChronicles(slot?.eraChronicles),
+        claimedAchievementIds: Array.isArray(slot?.claimedAchievementIds)
+          ? slot.claimedAchievementIds.filter((x: unknown): x is string => typeof x === 'string')
+          : [],
+      }))
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   } catch {
     return [];
@@ -185,6 +234,14 @@ export function parseImportedSaveJson(
       pendingSettlement: candidate.pendingSettlement ?? null,
       worldEvents: Array.isArray(candidate.worldEvents) ? candidate.worldEvents : [],
       npcs: Array.isArray(candidate.npcs) ? candidate.npcs : [],
+      worldYear: resolveWorldYear({
+        worldYear: candidate.worldYear,
+        state: candidate.state,
+      }),
+      eraChronicles: sanitizeEraChronicles(candidate.eraChronicles),
+      claimedAchievementIds: Array.isArray(candidate.claimedAchievementIds)
+        ? candidate.claimedAchievementIds.filter((x): x is string => typeof x === 'string')
+        : [],
       isEnded: Boolean(candidate.isEnded),
     };
 

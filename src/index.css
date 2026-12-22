@@ -348,7 +348,7 @@ body::after {
 
 /* Reincarnation page-turn transition overlay */
 .page-turn-overlay {
-  animation: pageTurnOverlay 1.2s ease-in-out forwards;
+  animation: pageTurnOverlay 2.2s ease-in-out forwards;
 }
 
 .page-turn-shimmer {
@@ -359,7 +359,7 @@ body::after {
     rgba(207, 168, 95, 0.28) 52%,
     transparent 80%
   );
-  animation: pageTurnSweep 1.15s cubic-bezier(0.25, 0.8, 0.25, 1) forwards;
+  animation: pageTurnSweep 2.1s cubic-bezier(0.25, 0.8, 0.25, 1) forwards;
 }
 
 .page-turn-text {
@@ -464,6 +464,30 @@ body::after {
   to { opacity: 1; transform: translateY(0); }
 }
 
+/* Achievement gold-banner toast (2.5s auto-fade) */
+.achievement-toast {
+  animation: achievementToastAnim 2.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes achievementToastAnim {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -18px) scale(0.95);
+  }
+  14% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  82% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -10px) scale(0.97);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .seal-stamp-drop,
   .low-hp-pulse,
@@ -475,7 +499,8 @@ body::after {
   .page-turn-overlay,
   .page-turn-shimmer,
   .page-turn-text,
-  .life-end-banner {
+  .life-end-banner,
+  .achievement-toast {
     animation: none !important;
   }
 }

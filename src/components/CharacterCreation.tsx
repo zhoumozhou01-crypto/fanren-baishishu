@@ -169,6 +169,9 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
       compressedMemory: '',
       pendingSettlement: null,
       worldEvents: [],
+      worldYear: 301,
+      eraChronicles: [],
+      claimedAchievementIds: [],
       isEnded: false,
     };
     onComplete(newSave);

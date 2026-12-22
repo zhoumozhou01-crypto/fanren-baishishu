@@ -12,11 +12,18 @@ import {
   ShieldCheck,
   Sliders,
   Sparkles,
+  Volume2,
+  VolumeX,
   Wifi,
   X,
   XCircle,
 } from 'lucide-react';
 import { API_PRESETS, testApiConnection } from '../services/llmClient';
+import {
+  AMBIENT_OPTIONS,
+  audioEngine,
+  DEFAULT_AUDIO_CONFIG,
+} from '../services/audioEngine';
 import {
   DEFAULT_EMBEDDING_CONFIG,
   EMBEDDING_PRESETS,
@@ -28,8 +35,10 @@ import {
   testImageGenConnection,
 } from '../services/imageGenClient';
 import type {
+  AmbientSoundMode,
   ApiConfig,
   ApiProtocol,
+  AudioConfig,
   EmbeddingConfig,
   EmbeddingProtocol,
   ImageGenConfig,
@@ -47,6 +56,7 @@ interface Props {
 }
 
 function hydrateConfig(config: ApiConfig): ApiConfig {
+  const rawAudio = config.audio;
   return {
     narrativePerson:
       config.narrativePerson === 'third' || config.narrativePerson === 'first'
@@ -61,6 +71,17 @@ function hydrateConfig(config: ApiConfig): ApiConfig {
     imageGen: {
       ...DEFAULT_IMAGE_GEN_CONFIG,
       ...(config.imageGen ?? {}),
+    },
+    audio: {
+      sfxEnabled: Boolean(rawAudio?.sfxEnabled),
+      ambient:
+        rawAudio?.ambient === 'rain' || rawAudio?.ambient === 'wind' || rawAudio?.ambient === 'furnace'
+          ? rawAudio.ambient
+          : 'off',
+      volume:
+        typeof rawAudio?.volume === 'number' && Number.isFinite(rawAudio.volume)
+          ? Math.max(0, Math.min(100, Math.round(rawAudio.volume)))
+          : DEFAULT_AUDIO_CONFIG.volume,
     },
   };
 }
@@ -1132,13 +1153,108 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
               </div>
             )}
           </div>
+          {/* Ancient Audio & Ambient Sound Section */}
+          <div
+            data-testid="audio-settings-section"
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/70 p-3 space-y-2.5"
+          >
+            {(() => {
+              const audioCfg: AudioConfig = draft.audio ?? DEFAULT_AUDIO_CONFIG;
+              const updateAudio = (patch: Partial<AudioConfig>) => {
+                const nextAudio: AudioConfig = { ...audioCfg, ...patch };
+                setDraft((prev) => ({ ...prev, audio: nextAudio }));
+                if (patch.volume !== undefined) {
+                  audioEngine.setVolume(nextAudio.volume);
+                }
+                if (patch.ambient !== undefined) {
+                  audioEngine.setAmbient(nextAudio.ambient, nextAudio.volume);
+                }
+                if (patch.sfxEnabled === true) {
+                  audioEngine.setVolume(nextAudio.volume);
+                  audioEngine.playJadeChime(true);
+                }
+              };
+              return (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {audioCfg.sfxEnabled || audioCfg.ambient !== 'off' ? (
+                        <Volume2 className="w-4 h-4 text-[var(--accent-gold)] shrink-0" />
+                      ) : (
+                        <VolumeX className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[var(--text-primary)]">
+                          古风音效与环境声
+                        </div>
+                        <div className="text-[10px] text-[var(--text-muted)]">
+                          纯 Web Audio 合成，零外部流量（默认静音）
+                        </div>
+                      </div>
+                    </div>
+                    <label className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] cursor-pointer shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={audioCfg.sfxEnabled}
+                        onChange={(e) => updateAudio({ sfxEnabled: e.target.checked })}
+                        className="w-4 h-4 accent-[var(--accent-gold)]"
+                      />
+                      <span>微音效</span>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {AMBIENT_OPTIONS.map((opt) => {
+                      const active = audioCfg.ambient === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          data-testid={`ambient-opt-${opt.id}`}
+                          onClick={() => updateAudio({ ambient: opt.id as AmbientSoundMode })}
+                          className={`py-1.5 px-1 rounded-lg text-[11px] font-medium border transition whitespace-nowrap ${
+                            active
+                              ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] font-bold'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+                          }`}
+                          title={opt.desc}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-[11px] text-[var(--text-secondary)] shrink-0">音量</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={audioCfg.volume}
+                      onChange={(e) => updateAudio({ volume: Number(e.target.value) })}
+                      className="flex-1 accent-[var(--accent-gold)]"
+                    />
+                    <span className="text-[11px] text-[var(--accent-gold)] font-semibold tabular-nums w-9 text-right">
+                      {audioCfg.volume}%
+                    </span>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
         </div>
 
         {/* Footer */}
         <div className="safe-bottom px-4 pt-3 pb-3 border-t border-[var(--border-subtle)] bg-[var(--bg-surface-2)] flex gap-2.5 font-sans-ui">
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => {
+              const prevAudio = config.audio ?? DEFAULT_AUDIO_CONFIG;
+              audioEngine.setAmbient(prevAudio.ambient, prevAudio.volume);
+              onClose();
+            }}
             className="flex-1 py-2.5 rounded-xl border border-[var(--border-subtle)] text-[var(--text-secondary)] text-sm font-medium"
           >
             取消

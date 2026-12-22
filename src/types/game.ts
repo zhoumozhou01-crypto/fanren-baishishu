@@ -33,6 +33,14 @@ export interface ImageGenConfig {
 export type NarrativePerson = 'second' | 'third' | 'first';
 export type WritingStyle = 'plain' | 'classical';
 
+export type AmbientSoundMode = 'off' | 'rain' | 'wind' | 'furnace';
+
+export interface AudioConfig {
+  sfxEnabled: boolean;
+  ambient: AmbientSoundMode;
+  volume: number; // 0 ~ 100
+}
+
 export interface ApiConfig {
   presetId: string;
   protocol: ApiProtocol;
@@ -46,6 +54,7 @@ export interface ApiConfig {
   writingStyle?: WritingStyle;
   embedding: EmbeddingConfig;
   imageGen?: ImageGenConfig;
+  audio?: AudioConfig;
 }
 
 export type MemoryCategory =
@@ -358,12 +367,20 @@ export interface NpcChangePill {
   tone: 'positive' | 'negative' | 'gold' | 'neutral';
 }
 
+export interface EraChronicle {
+  year: number;
+  lifeNumber: number;
+  text: string;
+}
+
 export interface StoryMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
   timestamp: number;
   stateSnapshotBefore?: CharacterState;
+  /** 本回合前的九州纪年快照（用于撤回/重生成同步回滚） */
+  worldYearBefore?: number;
   deltas?: StateDeltaPill[];
   highlightEvent?: HighlightEvent | null;
   choices?: string[];
@@ -385,6 +402,7 @@ export interface PastLifeRecord {
   name: string;
   finalRealm: string;
   finalAge: number;
+  finalWorldYear?: number;
   summary: string;
   rating: RatingGrade;
   pointsEarned: number;
@@ -404,6 +422,12 @@ export interface SaveSlot {
   worldEvents?: WorldEvent[];
   /** 人物志（NPC 羁绊与好感度档案） */
   npcs?: NpcProfile[];
+  /** 九州纪年（玄历年份，第 1 世默认 301） */
+  worldYear?: number;
+  /** 跨世九州大势快报 */
+  eraChronicles?: EraChronicle[];
+  /** 当前存档已领取过一次性轮回点数奖励的成就 ID */
+  claimedAchievementIds?: string[];
   isEnded: boolean;
   endReason?: 'ascended' | 'exhausted_100';
 }

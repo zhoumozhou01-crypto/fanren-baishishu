@@ -1,6 +1,12 @@
 import { BLOODLINE_TIERS, getRealmBaseMaxAge,
   getSingleLifeOptionMeta,
 } from '../data/worldRules';
+import {
+  computeYearJumpForNewLife,
+  formatWorldYear,
+  generateEraChronicleText,
+  resolveWorldYear,
+} from './chronicle';
 import type {
   CharacterState,
   GameStatePayload,
@@ -580,11 +586,13 @@ export function executeReincarnation(
   const prev = save.state;
   const settlement = save.pendingSettlement ?? buildFallbackSettlement(prev);
 
+  const prevWorldYear = resolveWorldYear(save);
   const pastRecord: PastLifeRecord = {
     lifeNumber: prev.lifeNumber,
     name: prev.identity.name,
     finalRealm: prev.realm,
     finalAge: prev.age,
+    finalWorldYear: prevWorldYear,
     summary: settlement.summary,
     rating: settlement.rating,
     pointsEarned: settlement.pointsEarned,
@@ -593,6 +601,7 @@ export function executeReincarnation(
   if (prev.lifeNumber >= 100) {
     return {
       ...save,
+      worldYear: prevWorldYear,
       pastLives: [...save.pastLives, pastRecord],
       pendingSettlement: null,
       isEnded: true,
@@ -602,6 +611,19 @@ export function executeReincarnation(
   }
 
   const nextLifeNumber = prev.lifeNumber + 1;
+  const yearJump = computeYearJumpForNewLife();
+  const nextWorldYear = prevWorldYear + yearJump;
+  const chronicleText = generateEraChronicleText({
+    prevYear: prevWorldYear,
+    nextYear: nextWorldYear,
+    prevLife: prev.lifeNumber,
+    nextLife: nextLifeNumber,
+    prevState: prev,
+  });
+  const nextChronicles = [
+    ...(save.eraChronicles ?? []),
+    { year: nextWorldYear, lifeNumber: nextLifeNumber, text: chronicleText },
+  ];
   const nextBaseMaxAge = BLOODLINE_TIERS[plan.bloodlineIndex]?.baseMaxAge ?? 80;
 
   const carriedSkills: SkillEntry[] = prev.skills
@@ -663,7 +685,7 @@ export function executeReincarnation(
         optNames.length > 0
           ? `本世已启用单世定制项：【${optNames.join('】、【')}】${plan.singleLifeNotes.trim() ? `（补充意向：${plan.singleLifeNotes.trim()}）` : ''}。`
           : '';
-      return `第 ${nextLifeNumber} 世转世重生，距前世已历数十年沧桑，宿慧于十六岁之年悄然苏醒。${optClause}`;
+      return `第 ${nextLifeNumber} 世转世重生（${formatWorldYear(nextWorldYear)}），距前世已历 ${yearJump} 载沧桑，宿慧于十六岁之年悄然苏醒。${optClause}`;
     })(),
   };
 
@@ -674,6 +696,8 @@ export function executeReincarnation(
     pastLives: [...save.pastLives, pastRecord],
     compressedMemory: '',
     pendingSettlement: null,
+    worldYear: nextWorldYear,
+    eraChronicles: nextChronicles,
     updatedAt: Date.now(),
   };
 }
