@@ -489,7 +489,7 @@ export const ReincarnationModal: React.FC<Props> = ({
       </div>
 
       {/* Bottom Confirm CTA + Backup Reminder */}
-      <div className="fixed bottom-0 inset-x-0 px-4 pt-2.5 pb-[max(1rem,env(safe-area-inset-bottom))] glass-bar-bottom border-t border-[var(--accent-gold-border)] font-sans-ui space-y-2">
+      <div className="fixed bottom-0 inset-x-0 px-4 pt-2.5 pb-[max(1rem,env(safe-area-inset-bottom))] bg-[var(--bg-surface)]/95 glass-bar-bottom border-t border-[var(--accent-gold-border)] font-sans-ui space-y-2">
         {onExportBackup && (
           <div
             data-testid="reincarnation-backup-strip"
@@ -513,10 +513,10 @@ export const ReincarnationModal: React.FC<Props> = ({
             </button>
           </div>
         )}
-        <div className="max-w-2xl mx-auto flex items-center justify-between gap-3">
-          <div className="text-xs text-[var(--text-secondary)]">
+        <div className="max-w-2xl mx-auto flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div className="text-[11.5px] text-[var(--text-secondary)] text-center sm:text-left whitespace-nowrap tabular-nums">
             已耗 <strong className="text-[var(--accent-gold)]">{spent}</strong> 点 · 结余{' '}
-            <strong>{remaining}</strong> 点
+            <strong className="text-[var(--text-primary)]">{remaining}</strong> 点
           </div>
           <ClickSpark
             sparkColor={['#cfa85f', '#f0cf84', '#e8cfa0']}
@@ -526,7 +526,7 @@ export const ReincarnationModal: React.FC<Props> = ({
             shape="star"
             duration={480}
             glow={0.4}
-            className="shrink-0"
+            className="w-full sm:w-auto shrink-0"
           >
             <button
               type="button"
@@ -541,13 +541,13 @@ export const ReincarnationModal: React.FC<Props> = ({
                   remainingPoints: remaining,
                 })
               }
-              className="py-3 px-4 rounded-2xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold text-[13px] whitespace-nowrap flex items-center gap-1.5 shadow-md active:scale-[0.98] transition"
+              className="w-full sm:w-auto py-2.5 px-4 rounded-2xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold text-[13px] whitespace-nowrap flex items-center justify-center gap-1.5 shadow-md active:scale-[0.98] transition"
             >
-              <BookOpenCheck className="w-4 h-4" />
+              <BookOpenCheck className="w-4 h-4 shrink-0" />
               {isHundredth
                 ? '合上终页 · 见证百世终局'
                 : `翻开下一页，开启第 ${state.lifeNumber + 1} 世`}
-              <ArrowRight className="w-4 h-4" />
+              <ArrowRight className="w-4 h-4 shrink-0" />
             </button>
           </ClickSpark>
         </div>

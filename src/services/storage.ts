@@ -96,10 +96,18 @@ function mergeDuplicateSkills(existing: SkillEntry, incoming: SkillEntry): Skill
     category = '随身物';
   }
 
+  const inheritedRank =
+    !FRAGMENT_NAME_RE.test(primary.name) &&
+    FRAGMENT_NAME_RE.test(secondary.name) &&
+    secondary.rank &&
+    /残/.test(secondary.rank)
+      ? undefined
+      : secondary.rank;
+
   return {
     ...primary,
     category,
-    rank: primary.rank || secondary.rank,
+    rank: primary.rank || inheritedRank,
     note: primary.note || secondary.note,
     isPastLifeMemory: primary.isPastLifeMemory && secondary.isPastLifeMemory,
   };

@@ -413,7 +413,6 @@ export const JiuzhouMapPanel: React.FC<Props> = ({
                       fill="var(--accent-gold)"
                       opacity="0.22"
                       className="map-current-pulse"
-                      style={{ transformOrigin: `${lm.x}px ${lm.y}px` }}
                     />
                     <circle
                       cx={lm.x}
