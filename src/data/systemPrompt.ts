@@ -148,7 +148,8 @@ ${pastLivesText}${save.compressedMemory ? `\n\n本世早年压缩纪要：\n${sa
 2. 阶段性因果办完务必及时写入 resolveKarma 结案，不要把同一条线拆成五六条重复因果。
 
 【正文排版建议】
-正文中人物说话请使用中文双引号“……”；对重要人名、境界、功法宝物、关键线索与交易数额可适度使用 **重点** 或【专名】标注（每段控制在 2~5 处，保持古典克制质感）。${buildActiveEventsContext(save.worldEvents, s.lifeNumber)}${buildNpcsContext(save.npcs, s.lifeNumber)}`;
+正文中人物说话请使用中文双引号“……”；对重要人名、境界、功法宝物、关键线索与交易数额可适度使用 **重点** 或【专名】标注（每段控制在 2~5 处，保持古典克制质感）。
+3~4 个行动选项只能写在 <game_state> 的 choices 数组中，**严禁在剧情正文里写出【……你决定：】或 1. 2. 3. 4. 行动选项列表**。${buildActiveEventsContext(save.worldEvents, s.lifeNumber)}${buildNpcsContext(save.npcs, s.lifeNumber)}`;
 }
 
 function formatYearInline(year: number): string {
@@ -218,7 +219,7 @@ export function buildChatMessages(save: SaveSlot, maxTurns = 6): ChatMessage[] {
 
 /** 末尾轻量格式提醒：附加在发给模型的最后一条用户消息尾部（不改动静态世界书前缀，不影响 Prompt Caching） */
 export const GAME_STATE_FORMAT_REMINDER =
-  '（文末必须严格输出合法 JSON 格式的 <game_state>...</game_state>，字符串内双引号需转义，不要用 Markdown 代码块包裹。）';
+  '（文末必须严格输出合法 JSON 格式的 <game_state>...</game_state>，字符串内双引号需转义，不要用 Markdown 代码块包裹；3~4 个行动选项只能写在 <game_state> 的 choices 数组中，严禁在剧情正文里写出【……你决定：】或 1. 2. 3. 4. 行动选项列表。）';
 
 /** 给请求消息列表的最后一条用户消息追加格式提醒与当前人称铁律；若末尾不是用户消息则补一条用户提醒。仅作用于请求，不写入存档。 */
 export function appendFormatReminder(
