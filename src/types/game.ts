@@ -33,6 +33,7 @@ export interface ImageGenConfig {
 export type NarrativePerson = 'second' | 'third' | 'first';
 export type WritingStyle = 'plain' | 'classical';
 export type StoryLength = 'short' | 'medium' | 'long';
+export type ThinkingMode = 'default' | 'off' | 'low' | 'high';
 export type BodyFontMode = 'serif' | 'sans';
 
 export type AmbientSoundMode = 'off' | 'rain' | 'wind' | 'furnace';
@@ -53,6 +54,8 @@ export interface ApiConfig {
   temperature: number;
   /** 关闭流式（中转站兼容模式）：开启后主对话直接走非流式请求，默认 false */
   disableStreaming?: boolean;
+  /** 思考强度（控制首字速度）：default 默认不传 / off 极速少思考 / low 轻思考 / high 深思考 */
+  thinkingMode?: ThinkingMode;
   /** 叙事人称：second 第二人称（你，默认）/ third 第三人称（他/她）/ first 第一人称（我） */
   narrativePerson?: NarrativePerson;
   /** 正文文风：plain 通俗大白话（默认）/ classical 典雅古风 */

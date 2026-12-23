@@ -2,7 +2,7 @@
 export const MAIN_CHAT_MAX_OUTPUT_TOKENS = 4096;
 
 import { clampCardLifespan, deriveQualityByRealm } from '../data/worldRules';
-import type { ApiConfig, ApiProtocol, BackgroundCard } from '../types/game';
+import type { ApiConfig, ApiProtocol, BackgroundCard , ThinkingMode } from '../types/game';
 import { Capacitor } from '@capacitor/core';
 import { isNativeSseAvailable, NativeSseHttpError, streamViaNativeSse } from './nativeSse';
 import { fetchWithNativeFallback, isAbortError, requestViaCapacitorHttp } from './nativeFetch';
@@ -260,37 +260,90 @@ function buildMergedSystemMessages(
   return [{ role: 'user', content: mergedSystem }, ...nonSys];
 }
 
+export function normalizeThinkingMode(mode: unknown): ThinkingMode {
+  return mode === 'off' || mode === 'low' || mode === 'high' ? mode : 'default';
+}
+
+export function buildOpenAIChatRequestBody(
+  config: ApiConfig,
+  systemPrompt: string,
+  messages: ChatMessage[],
+  stream: boolean,
+  omitThinking = false
+): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    model: config.model.trim(),
+    temperature: config.temperature,
+    max_tokens: MAIN_CHAT_MAX_OUTPUT_TOKENS,
+    stream,
+    messages: [
+      { role: 'system', content: systemPrompt },
+      ...messages.map((m) => ({ role: m.role, content: m.content })),
+    ],
+  };
+  if (!omitThinking) {
+    const mode = normalizeThinkingMode(config.thinkingMode);
+    if (mode === 'off') body.reasoning_effort = 'minimal';
+    else if (mode === 'low') body.reasoning_effort = 'low';
+    else if (mode === 'high') body.reasoning_effort = 'high';
+  }
+  return body;
+}
+
+export function buildGeminiRequestBody(
+  config: ApiConfig,
+  systemPrompt: string,
+  messages: ChatMessage[],
+  omitThinking = false
+): Record<string, unknown> {
+  const contents = messages.map((m) => ({
+    role: m.role === 'assistant' ? 'model' : 'user',
+    parts: [{ text: m.content }],
+  }));
+  const generationConfig: Record<string, unknown> = {
+    temperature: config.temperature,
+    maxOutputTokens: MAIN_CHAT_MAX_OUTPUT_TOKENS,
+  };
+  if (!omitThinking) {
+    const mode = normalizeThinkingMode(config.thinkingMode);
+    if (mode === 'off') generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    else if (mode === 'low') generationConfig.thinkingConfig = { thinkingBudget: 512 };
+    else if (mode === 'high') generationConfig.thinkingConfig = { thinkingBudget: 4096 };
+  }
+  return {
+    systemInstruction: { parts: [{ text: systemPrompt }] },
+    contents,
+    generationConfig,
+  };
+}
+
 /** 非流式单次请求（支持安卓原生 CORS 回退，用于 AI 抽卡等场景） */
 async function completeNonStreaming(
   config: ApiConfig,
   systemPrompt: string,
   messages: ChatMessage[],
   signal?: AbortSignal,
-  directNative = false
+  directNative = false,
+  omitThinking = false
 ): Promise<string> {
   const doReq = directNative ? requestViaCapacitorHttp : fetchWithNativeFallback;
+  const hasThinking = !omitThinking && normalizeThinkingMode(config.thinkingMode) !== 'default';
+
   if (config.protocol === 'gemini') {
     const base = trimSlash(config.baseUrl || 'https://generativelanguage.googleapis.com/v1beta');
     const modelId = config.model.trim().replace(/^models\//, '');
     const endpoint = `${base}/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(config.apiKey.trim())}`;
-    const contents = messages.map((m) => ({
-      role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: m.content }],
-    }));
     const resp = await doReq(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents,
-        generationConfig: {
-          temperature: config.temperature,
-          maxOutputTokens: MAIN_CHAT_MAX_OUTPUT_TOKENS,
-        },
-      }),
+      body: JSON.stringify(buildGeminiRequestBody(config, systemPrompt, messages, omitThinking)),
       signal,
     });
     if (!resp.ok) {
+      // 若思考参数导致 HTTP 400，静默去掉 thinkingConfig 重试一次
+      if (resp.status === 400 && hasThinking && !signal?.aborted) {
+        return completeNonStreaming(config, systemPrompt, messages, signal, directNative, true);
+      }
       const errText = await resp.text().catch(() => '');
       throw new Error(`Gemini 接口请求失败：${formatHttpError(resp.status, errText, resp.statusText)}`);
     }
@@ -306,19 +359,14 @@ async function completeNonStreaming(
   const resp = await doReq(endpoint, {
     method: 'POST',
     headers,
-    body: JSON.stringify({
-      model: config.model.trim(),
-      temperature: config.temperature,
-      max_tokens: MAIN_CHAT_MAX_OUTPUT_TOKENS,
-      stream: false,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        ...messages.map((m) => ({ role: m.role, content: m.content })),
-      ],
-    }),
+    body: JSON.stringify(buildOpenAIChatRequestBody(config, systemPrompt, messages, false, omitThinking)),
     signal,
   });
   if (!resp.ok) {
+    // 若思考参数导致 HTTP 400，先静默去掉 reasoning_effort 重试一次
+    if (resp.status === 400 && hasThinking && !signal?.aborted) {
+      return completeNonStreaming(config, systemPrompt, messages, signal, directNative, true);
+    }
     const errText = await resp.text().catch(() => '');
     // 中转站极端参数兼容兜底：若非流式仍报 404 / 400，合并 system 到首条 user，仅保留基础字段 model + messages + temperature
     if ((resp.status === 404 || resp.status === 400) && !signal?.aborted) {
@@ -392,23 +440,18 @@ async function streamOpenAI(
   systemPrompt: string,
   messages: ChatMessage[],
   onChunk: (fullTextSoFar: string) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  omitThinking = false
 ): Promise<string> {
   const endpoint = `${trimSlash(config.baseUrl)}/chat/completions`;
   const headers = {
     'Content-Type': 'application/json',
     Authorization: `Bearer ${config.apiKey.trim()}`,
   };
-  const requestBody = JSON.stringify({
-    model: config.model.trim(),
-    temperature: config.temperature,
-    max_tokens: MAIN_CHAT_MAX_OUTPUT_TOKENS,
-    stream: true,
-    messages: [
-      { role: 'system', content: systemPrompt },
-      ...messages.map((m) => ({ role: m.role, content: m.content })),
-    ],
-  });
+  const hasThinking = !omitThinking && normalizeThinkingMode(config.thinkingMode) !== 'default';
+  const requestBody = JSON.stringify(
+    buildOpenAIChatRequestBody(config, systemPrompt, messages, true, omitThinking)
+  );
 
   // 安卓 APK 原生环境下优先直连 NativeSse，省去 WebView fetch 的 OPTIONS 预检与 CORS 撞墙延迟
   if (isNativeSseAvailable()) {
@@ -435,8 +478,12 @@ async function streamOpenAI(
         throw nativeErr;
       }
       if (nativeErr instanceof NativeSseHttpError) {
+        // 若思考参数导致 HTTP 400，先去掉 reasoning_effort 重试流式，不降级成非流式
+        if (nativeErr.status === 400 && hasThinking) {
+          return streamOpenAI(config, systemPrompt, messages, onChunk, signal, true);
+        }
         if (nativeErr.status !== 401 && nativeErr.status !== 403) {
-          const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true);
+          const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true, omitThinking);
           return emitSmoothly(fallbackText, onChunk, signal);
         }
         throw new Error(
@@ -447,7 +494,7 @@ async function streamOpenAI(
     }
     if (fullText) return fullText;
     if (!signal?.aborted) {
-      const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true);
+      const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true, omitThinking);
       return emitSmoothly(fallbackText, onChunk, signal);
     }
     return fullText;
@@ -463,16 +510,20 @@ async function streamOpenAI(
     });
   } catch (err) {
     if (isNativeCorsOrNetworkError(err, signal)) {
-      const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, true);
+      const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, true, omitThinking);
       return emitSmoothly(fullText, onChunk, signal);
     }
     throw err;
   }
 
   if (!resp.ok) {
+    // 若思考参数导致 HTTP 400，先去掉 reasoning_effort 静默重试一次流式
+    if (resp.status === 400 && hasThinking && !signal?.aborted) {
+      return streamOpenAI(config, systemPrompt, messages, onChunk, signal, true);
+    }
     // 鉴权错误直接抛出；其余非 2xx（如中转站 stream: true 返回 404 / 400 / 405 / 501）静默回退非流式
     if (resp.status !== 401 && resp.status !== 403 && !signal?.aborted) {
-      const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, false);
+      const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, false, omitThinking);
       return emitSmoothly(fullText, onChunk, signal);
     }
     const errText = await resp.text().catch(() => '');
@@ -481,7 +532,7 @@ async function streamOpenAI(
 
   const reader = resp.body?.getReader();
   if (!reader) {
-    const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, false);
+    const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, false, omitThinking);
     return emitSmoothly(fullText, onChunk, signal);
   }
 
@@ -521,30 +572,20 @@ async function streamGemini(
   systemPrompt: string,
   messages: ChatMessage[],
   onChunk: (fullTextSoFar: string) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  omitThinking = false
 ): Promise<string> {
   const base = trimSlash(config.baseUrl || 'https://generativelanguage.googleapis.com/v1beta');
   const modelId = config.model.trim().replace(/^models\//, '');
   const endpoint = `${base}/models/${encodeURIComponent(modelId)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(config.apiKey.trim())}`;
 
-  const contents = messages.map((m) => ({
-    role: m.role === 'assistant' ? 'model' : 'user',
-    parts: [{ text: m.content }],
-  }));
-
   const headers = {
     'Content-Type': 'application/json',
   };
-  const requestBody = JSON.stringify({
-    systemInstruction: {
-      parts: [{ text: systemPrompt }],
-    },
-    contents,
-    generationConfig: {
-      temperature: config.temperature,
-      maxOutputTokens: MAIN_CHAT_MAX_OUTPUT_TOKENS,
-    },
-  });
+  const hasThinking = !omitThinking && normalizeThinkingMode(config.thinkingMode) !== 'default';
+  const requestBody = JSON.stringify(
+    buildGeminiRequestBody(config, systemPrompt, messages, omitThinking)
+  );
 
   // 安卓 APK 原生环境下优先直连 NativeSse，跳过 WebView fetch 预检与 CORS 失败重试
   if (isNativeSseAvailable()) {
@@ -571,6 +612,9 @@ async function streamGemini(
         throw nativeErr;
       }
       if (nativeErr instanceof NativeSseHttpError) {
+        if (nativeErr.status === 400 && hasThinking) {
+          return streamGemini(config, systemPrompt, messages, onChunk, signal, true);
+        }
         throw new Error(
           `Gemini 接口请求失败：${formatHttpError(nativeErr.status, nativeErr.body, nativeErr.statusText)}`
         );
@@ -579,7 +623,7 @@ async function streamGemini(
     }
     if (fullText) return fullText;
     if (!signal?.aborted) {
-      const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true);
+      const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true, omitThinking);
       return emitSmoothly(fallbackText, onChunk, signal);
     }
     return fullText;
@@ -595,13 +639,16 @@ async function streamGemini(
     });
   } catch (err) {
     if (isNativeCorsOrNetworkError(err, signal)) {
-      const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, true);
+      const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, true, omitThinking);
       return emitSmoothly(fullText, onChunk, signal);
     }
     throw err;
   }
 
   if (!resp.ok) {
+    if (resp.status === 400 && hasThinking && !signal?.aborted) {
+      return streamGemini(config, systemPrompt, messages, onChunk, signal, true);
+    }
     const errText = await resp.text().catch(() => '');
     throw new Error(`Gemini 接口请求失败：${formatHttpError(resp.status, errText, resp.statusText)}`);
   }

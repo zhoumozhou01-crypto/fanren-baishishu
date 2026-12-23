@@ -183,6 +183,21 @@ export const GamePlay: React.FC<Props> = ({
   );
   const [streaming, setStreaming] = useState(false);
   const [streamDisplay, setStreamDisplay] = useState('');
+  const [waitElapsedSec, setWaitElapsedSec] = useState<number | null>(null);
+  const hasStreamDisplay = Boolean(streamDisplay);
+
+  useEffect(() => {
+    if (!streaming || hasStreamDisplay) {
+      setWaitElapsedSec(null);
+      return;
+    }
+    const startedAt = performance.now();
+    setWaitElapsedSec(0);
+    const timer = window.setInterval(() => {
+      setWaitElapsedSec((performance.now() - startedAt) / 1000);
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [streaming, hasStreamDisplay]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [memoryDrawerOpen, setMemoryDrawerOpen] = useState(false);
@@ -1559,6 +1574,14 @@ export const GamePlay: React.FC<Props> = ({
                       <span className="ink-dot" />
                     </span>
                     <span className="tracking-wider">墨迹凝聚，天机推演中…</span>
+                    {waitElapsedSec !== null && waitElapsedSec >= 0.1 && (
+                      <span
+                        data-testid="streaming-wait-timer"
+                        className="ml-auto font-mono tabular-nums text-[11px] text-[var(--text-muted)] opacity-70"
+                      >
+                        {waitElapsedSec.toFixed(1)}s
+                      </span>
+                    )}
                   </div>
                 )}
               </div>

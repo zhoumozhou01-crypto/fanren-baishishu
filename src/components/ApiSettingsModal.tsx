@@ -60,6 +60,7 @@ import type {
   ImageGenProtocol,
   ImageGenSize,
   StoryLength,
+  ThinkingMode,
 } from '../types/game';
 
 interface Props {
@@ -81,6 +82,10 @@ function hydrateConfig(config: ApiConfig): ApiConfig {
     writingStyle: config.writingStyle === 'classical' ? 'classical' : 'plain',
     storyLength: config.storyLength === 'short' || config.storyLength === 'long' ? config.storyLength : 'medium',
     disableStreaming: Boolean(config.disableStreaming),
+    thinkingMode:
+      config.thinkingMode === 'off' || config.thinkingMode === 'low' || config.thinkingMode === 'high'
+        ? config.thinkingMode
+        : 'default',
     bodyFont: config.bodyFont === 'sans' ? 'sans' : 'serif',
     embedding: {
       ...DEFAULT_EMBEDDING_CONFIG,
@@ -573,6 +578,53 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
               className="mt-1 text-[10px] text-[var(--text-secondary)]"
             >
               推荐 0.65~0.75（过高易出语病或漏字，过低易重复）
+            </p>
+          </div>
+
+          {/* Thinking mode (TTFT speed control) */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs font-medium text-[var(--text-secondary)]">
+                思考强度（控制首字速度）
+              </label>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="思考强度"
+              data-testid="thinking-mode-group"
+              className="grid grid-cols-2 gap-1.5"
+            >
+              {(
+                [
+                  { id: 'default', title: '默认', sub: '不传参，由接口决定' },
+                  { id: 'off', title: '极速/少思考', sub: '最快出字，适合日常跑团' },
+                  { id: 'low', title: '轻思考', sub: '速度与逻辑均衡' },
+                  { id: 'high', title: '深思考', sub: '深度推演，首字较慢' },
+                ] as const
+              ).map((opt) => {
+                const active = (draft.thinkingMode ?? 'default') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    data-testid={`thinking-mode-${opt.id}`}
+                    onClick={() => setDraft((prev) => ({ ...prev, thinkingMode: opt.id as ThinkingMode }))}
+                    className={`px-2.5 py-2 rounded-xl border text-left transition flex flex-col gap-0.5 ${
+                      active
+                        ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)] hover:border-[var(--accent-gold-border)]'
+                    }`}
+                  >
+                    <div className="pointer-events-none text-xs font-semibold leading-tight truncate">{opt.title}</div>
+                    <div className="pointer-events-none text-[10px] leading-tight opacity-80 truncate">{opt.sub}</div>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-1.5 text-[10px] text-[var(--text-muted)] leading-relaxed">
+              仅对支持思考参数的模型生效（如 Gemini 思考版/推理模型）；若接口不支持将自动忽略并回退。
             </p>
           </div>
 
