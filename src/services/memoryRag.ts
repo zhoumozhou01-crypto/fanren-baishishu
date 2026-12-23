@@ -1,4 +1,5 @@
 import { formatHttpError } from './llmClient';
+import { fetchWithNativeFallback } from './nativeFetch';
 import { putMemory } from './memoryDb';
 import type {
   ApiConfig,
@@ -155,15 +156,19 @@ export async function fetchEmbeddingVector(
       const base = trimSlash(creds.baseUrl || 'https://generativelanguage.googleapis.com/v1beta');
       const modelId = creds.model.trim().replace(/^models\//, '');
       const url = `${base}/models/${encodeURIComponent(modelId)}:embedContent?key=${encodeURIComponent(creds.apiKey.trim())}`;
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: `models/${modelId}`,
-          content: { parts: [{ text }] },
-        }),
-        signal: controller.signal,
-      });
+      const resp = await fetchWithNativeFallback(
+        url,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: `models/${modelId}`,
+            content: { parts: [{ text }] },
+          }),
+          signal: controller.signal,
+        },
+        { connectTimeout: Math.min(timeoutMs, 10000), readTimeout: timeoutMs }
+      );
       if (!resp.ok) {
         const errText = await resp.text().catch(() => '');
         throw new Error(formatHttpError(resp.status, errText, resp.statusText));
@@ -176,18 +181,22 @@ export async function fetchEmbeddingVector(
       return values.map(Number);
     } else {
       const url = `${trimSlash(creds.baseUrl)}/embeddings`;
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${creds.apiKey.trim()}`,
+      const resp = await fetchWithNativeFallback(
+        url,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${creds.apiKey.trim()}`,
+          },
+          body: JSON.stringify({
+            model: creds.model.trim(),
+            input: text,
+          }),
+          signal: controller.signal,
         },
-        body: JSON.stringify({
-          model: creds.model.trim(),
-          input: text,
-        }),
-        signal: controller.signal,
-      });
+        { connectTimeout: Math.min(timeoutMs, 10000), readTimeout: timeoutMs }
+      );
       if (!resp.ok) {
         const errText = await resp.text().catch(() => '');
         throw new Error(formatHttpError(resp.status, errText, resp.statusText));
@@ -388,15 +397,17 @@ export async function retrieveMemoriesForTurn(params: {
   let fallbackReason: string | undefined;
   let queryVector: number[] | null = null;
 
+  const effectiveTopK = Math.max(1, topK);
+  const skipRemoteBecauseSmallPool = candidates.length <= effectiveTopK;
   const vectorEligible = candidates.some((c) => Array.isArray(c.embedding) && c.embedding.length > 0);
-  if (apiConfig.embedding?.enabled) {
+  if (apiConfig.embedding?.enabled && !skipRemoteBecauseSmallPool) {
     if (!hasUsableEmbeddingConfig(apiConfig)) {
       fallbackReason = '未配置向量接口 Key，已自动降级为本地词法记忆检索';
     } else if (!vectorEligible) {
       fallbackReason = '当前存档尚无已向量化记忆，暂用本地词法检索（可在记忆阁一键重建）';
     } else {
       try {
-        queryVector = await fetchEmbeddingVector(apiConfig, queryText, 7000);
+        queryVector = await fetchEmbeddingVector(apiConfig, queryText, 2500);
         engine = 'vector';
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -483,37 +494,47 @@ export async function embedMemoryItemsInBackground(
   let succeeded = 0;
   let failed = 0;
 
-  for (let i = 0; i < items.length; i++) {
-    if (signal?.aborted) {
-      return { succeeded, failed, aborted: true };
-    }
-    const item = items[i];
-    try {
-      const vec = await fetchEmbeddingVector(
-        apiConfig,
-        buildMemoryTextForEmbedding(item),
-        10000,
-        signal
-      );
-      const updated: MemoryItem = {
-        ...item,
-        embedding: vec,
-        embeddingModel: creds.model.trim(),
-        updatedAt: Date.now(),
-      };
-      await putMemory(updated);
-      succeeded++;
-      onProgress?.(i + 1, items.length, updated);
-    } catch {
-      if (signal?.aborted) {
-        return { succeeded, failed, aborted: true };
+  const CONCURRENCY = Math.min(4, items.length);
+  let nextIndex = 0;
+  let completed = 0;
+
+  const worker = async () => {
+    while (!signal?.aborted) {
+      const idx = nextIndex++;
+      if (idx >= items.length) break;
+      const item = items[idx];
+      try {
+        const vec = await fetchEmbeddingVector(
+          apiConfig,
+          buildMemoryTextForEmbedding(item),
+          10000,
+          signal
+        );
+        if (signal?.aborted) break;
+        const updated: MemoryItem = {
+          ...item,
+          embedding: vec,
+          embeddingModel: creds.model.trim(),
+          updatedAt: Date.now(),
+        };
+        await putMemory(updated);
+        succeeded++;
+        completed++;
+        onProgress?.(completed, items.length, updated);
+      } catch {
+        if (signal?.aborted) break;
+        failed++;
+        completed++;
+        onProgress?.(completed, items.length);
       }
-      failed++;
-      onProgress?.(i + 1, items.length);
     }
+  };
+
+  if (CONCURRENCY > 0 && !signal?.aborted) {
+    await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
   }
 
-  return { succeeded, failed, aborted: false };
+  return { succeeded, failed, aborted: Boolean(signal?.aborted) };
 }
 
 export function createPastLifeArchiveMemory(

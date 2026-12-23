@@ -400,54 +400,97 @@ export const GamePlay: React.FC<Props> = ({
       const recentTurns = apiConfig.embedding?.recentTurns ?? 6;
 
       let fullRaw = '';
-      const onChunk = (soFar: string) => {
-        fullRaw = soFar;
-        setStreamDisplay(stripGameStateForDisplay(soFar));
+      let rafId: number | null = null;
+      let throttleTimer: number | null = null;
+      let lastFlushAt = 0;
+      const STREAM_RENDER_INTERVAL_MS = 40;
+
+      const flushStreamDisplay = () => {
+        lastFlushAt = performance.now();
+        setStreamDisplay(stripGameStateForDisplay(fullRaw));
       };
 
-      if (apiConfig.apiKey.trim()) {
-        const sysPrompt = buildSystemPrompt(
-          workingSave,
-          {
-            pinned: retrieval.pinned,
-            recalled: retrieval.recalled,
-          },
-          apiConfig.narrativePerson,
-          apiConfig.writingStyle,
-          apiConfig.storyLength
-        );
-        const chatMsgs = appendFormatReminder(
-          isOpening
-            ? [{ role: 'user' as const, content: actionText }]
-            : buildChatMessages(workingSave, recentTurns),
-          apiConfig.narrativePerson,
-          workingSave.state.identity.gender,
-          apiConfig.writingStyle,
-          shouldAppendThreeExitsReminder({
-            events: workingSave.worldEvents,
-            lifeNumber: workingSave.state.lifeNumber,
-            karma: workingSave.state.karma,
-            hp: workingSave.state.hp,
-            maxHp: workingSave.state.maxHp,
-            actionText: isOpening ? '' : actionText,
-          }) ? THREE_EXITS_TAIL_REMINDER : '',
-          apiConfig.storyLength
-        );
-        fullRaw = await streamCompletion(
-          apiConfig,
-          sysPrompt,
-          chatMsgs,
-          onChunk,
-          controller.signal
-        );
-      } else {
-        fullRaw = await streamMockCompletion(
-          workingSave,
-          actionText,
-          isOpening,
-          onChunk,
-          controller.signal
-        );
+      const cancelScheduledFlush = () => {
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        if (throttleTimer !== null) {
+          window.clearTimeout(throttleTimer);
+          throttleTimer = null;
+        }
+      };
+
+      const onChunk = (soFar: string) => {
+        fullRaw = soFar;
+        const elapsed = performance.now() - lastFlushAt;
+        if (lastFlushAt === 0 || elapsed >= STREAM_RENDER_INTERVAL_MS) {
+          cancelScheduledFlush();
+          flushStreamDisplay();
+          return;
+        }
+        if (throttleTimer === null && rafId === null) {
+          const waitMs = Math.max(0, STREAM_RENDER_INTERVAL_MS - elapsed);
+          throttleTimer = window.setTimeout(() => {
+            throttleTimer = null;
+            rafId = window.requestAnimationFrame(() => {
+              rafId = null;
+              flushStreamDisplay();
+            });
+          }, waitMs);
+        }
+      };
+
+      try {
+        if (apiConfig.apiKey.trim()) {
+          const sysPrompt = buildSystemPrompt(
+            workingSave,
+            {
+              pinned: retrieval.pinned,
+              recalled: retrieval.recalled,
+            },
+            apiConfig.narrativePerson,
+            apiConfig.writingStyle,
+            apiConfig.storyLength
+          );
+          const chatMsgs = appendFormatReminder(
+            isOpening
+              ? [{ role: 'user' as const, content: actionText }]
+              : buildChatMessages(workingSave, recentTurns),
+            apiConfig.narrativePerson,
+            workingSave.state.identity.gender,
+            apiConfig.writingStyle,
+            shouldAppendThreeExitsReminder({
+              events: workingSave.worldEvents,
+              lifeNumber: workingSave.state.lifeNumber,
+              karma: workingSave.state.karma,
+              hp: workingSave.state.hp,
+              maxHp: workingSave.state.maxHp,
+              actionText: isOpening ? '' : actionText,
+            }) ? THREE_EXITS_TAIL_REMINDER : '',
+            apiConfig.storyLength
+          );
+          fullRaw = await streamCompletion(
+            apiConfig,
+            sysPrompt,
+            chatMsgs,
+            onChunk,
+            controller.signal
+          );
+        } else {
+          fullRaw = await streamMockCompletion(
+            workingSave,
+            actionText,
+            isOpening,
+            onChunk,
+            controller.signal
+          );
+        }
+      } finally {
+        cancelScheduledFlush();
+      }
+      if (fullRaw) {
+        setStreamDisplay(stripGameStateForDisplay(fullRaw));
       }
 
       let parsed = parseGameResponse(fullRaw);

@@ -410,6 +410,49 @@ async function streamOpenAI(
     ],
   });
 
+  // 安卓 APK 原生环境下优先直连 NativeSse，省去 WebView fetch 的 OPTIONS 预检与 CORS 撞墙延迟
+  if (isNativeSseAvailable()) {
+    let fullText = '';
+    try {
+      await streamViaNativeSse(
+        endpoint,
+        {
+          method: 'POST',
+          headers,
+          body: requestBody,
+          signal,
+        },
+        (line) => {
+          const delta = parseOpenAISseLine(line);
+          if (delta) {
+            fullText += delta;
+            onChunk(fullText);
+          }
+        }
+      );
+    } catch (nativeErr) {
+      if (signal?.aborted || isAbortError(nativeErr)) {
+        throw nativeErr;
+      }
+      if (nativeErr instanceof NativeSseHttpError) {
+        if (nativeErr.status !== 401 && nativeErr.status !== 403) {
+          const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true);
+          return emitSmoothly(fallbackText, onChunk, signal);
+        }
+        throw new Error(
+          `接口请求失败：${formatHttpError(nativeErr.status, nativeErr.body, nativeErr.statusText)}`
+        );
+      }
+      throw nativeErr;
+    }
+    if (fullText) return fullText;
+    if (!signal?.aborted) {
+      const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true);
+      return emitSmoothly(fallbackText, onChunk, signal);
+    }
+    return fullText;
+  }
+
   let resp: Response;
   try {
     resp = await fetch(endpoint, {
@@ -420,47 +463,6 @@ async function streamOpenAI(
     });
   } catch (err) {
     if (isNativeCorsOrNetworkError(err, signal)) {
-      if (isNativeSseAvailable()) {
-        let fullText = '';
-        try {
-          await streamViaNativeSse(
-            endpoint,
-            {
-              method: 'POST',
-              headers,
-              body: requestBody,
-              signal,
-            },
-            (line) => {
-              const delta = parseOpenAISseLine(line);
-              if (delta) {
-                fullText += delta;
-                onChunk(fullText);
-              }
-            }
-          );
-        } catch (nativeErr) {
-          if (signal?.aborted || isAbortError(nativeErr)) {
-            throw nativeErr;
-          }
-          if (nativeErr instanceof NativeSseHttpError) {
-            if (nativeErr.status !== 401 && nativeErr.status !== 403) {
-              const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true);
-              return emitSmoothly(fallbackText, onChunk, signal);
-            }
-            throw new Error(
-              `接口请求失败：${formatHttpError(nativeErr.status, nativeErr.body, nativeErr.statusText)}`
-            );
-          }
-          throw nativeErr;
-        }
-        if (fullText) return fullText;
-        if (!signal?.aborted) {
-          const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true);
-          return emitSmoothly(fallbackText, onChunk, signal);
-        }
-        return fullText;
-      }
       const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, true);
       return emitSmoothly(fullText, onChunk, signal);
     }
@@ -544,6 +546,45 @@ async function streamGemini(
     },
   });
 
+  // 安卓 APK 原生环境下优先直连 NativeSse，跳过 WebView fetch 预检与 CORS 失败重试
+  if (isNativeSseAvailable()) {
+    let fullText = '';
+    try {
+      await streamViaNativeSse(
+        endpoint,
+        {
+          method: 'POST',
+          headers,
+          body: requestBody,
+          signal,
+        },
+        (line) => {
+          const delta = parseGeminiSseLine(line);
+          if (delta) {
+            fullText += delta;
+            onChunk(fullText);
+          }
+        }
+      );
+    } catch (nativeErr) {
+      if (signal?.aborted || isAbortError(nativeErr)) {
+        throw nativeErr;
+      }
+      if (nativeErr instanceof NativeSseHttpError) {
+        throw new Error(
+          `Gemini 接口请求失败：${formatHttpError(nativeErr.status, nativeErr.body, nativeErr.statusText)}`
+        );
+      }
+      throw nativeErr;
+    }
+    if (fullText) return fullText;
+    if (!signal?.aborted) {
+      const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true);
+      return emitSmoothly(fallbackText, onChunk, signal);
+    }
+    return fullText;
+  }
+
   let resp: Response;
   try {
     resp = await fetch(endpoint, {
@@ -554,43 +595,6 @@ async function streamGemini(
     });
   } catch (err) {
     if (isNativeCorsOrNetworkError(err, signal)) {
-      if (isNativeSseAvailable()) {
-        let fullText = '';
-        try {
-          await streamViaNativeSse(
-            endpoint,
-            {
-              method: 'POST',
-              headers,
-              body: requestBody,
-              signal,
-            },
-            (line) => {
-              const delta = parseGeminiSseLine(line);
-              if (delta) {
-                fullText += delta;
-                onChunk(fullText);
-              }
-            }
-          );
-        } catch (nativeErr) {
-          if (signal?.aborted || isAbortError(nativeErr)) {
-            throw nativeErr;
-          }
-          if (nativeErr instanceof NativeSseHttpError) {
-            throw new Error(
-              `Gemini 接口请求失败：${formatHttpError(nativeErr.status, nativeErr.body, nativeErr.statusText)}`
-            );
-          }
-          throw nativeErr;
-        }
-        if (fullText) return fullText;
-        if (!signal?.aborted) {
-          const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true);
-          return emitSmoothly(fallbackText, onChunk, signal);
-        }
-        return fullText;
-      }
       const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, true);
       return emitSmoothly(fullText, onChunk, signal);
     }
