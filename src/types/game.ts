@@ -50,6 +50,8 @@ export interface ApiConfig {
   apiKey: string;
   model: string;
   temperature: number;
+  /** 关闭流式（中转站兼容模式）：开启后主对话直接走非流式请求，默认 false */
+  disableStreaming?: boolean;
   /** 叙事人称：second 第二人称（你，默认）/ third 第三人称（他/她）/ first 第一人称（我） */
   narrativePerson?: NarrativePerson;
   /** 正文文风：plain 通俗大白话（默认）/ classical 典雅古风 */

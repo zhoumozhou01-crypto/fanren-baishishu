@@ -26,6 +26,7 @@ export const DEFAULT_API_CONFIG: ApiConfig = {
   apiKey: '',
   model: 'grok-3-mini',
   temperature: 0.7,
+  disableStreaming: false,
   narrativePerson: 'second',
   writingStyle: 'plain',
   bodyFont: 'serif',
@@ -190,6 +191,7 @@ export function loadApiConfig(): ApiConfig {
     return {
       ...DEFAULT_API_CONFIG,
       ...parsed,
+      disableStreaming: Boolean(parsed?.disableStreaming),
       narrativePerson:
         parsed?.narrativePerson === 'third' || parsed?.narrativePerson === 'first'
           ? parsed.narrativePerson

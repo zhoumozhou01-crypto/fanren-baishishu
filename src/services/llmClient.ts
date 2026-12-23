@@ -148,6 +148,11 @@ export async function streamCompletion(
     throw new Error('尚未填写 API Key');
   }
 
+  if (config.disableStreaming) {
+    const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, false);
+    return emitSmoothly(fullText, onChunk, signal);
+  }
+
   if (config.protocol === 'gemini') {
     return streamGemini(config, systemPrompt, messages, onChunk, signal);
   }
@@ -222,6 +227,35 @@ async function emitSmoothly(
   return fullText;
 }
 
+/** 将所有 system 消息合并到首条 user 消息顶部，兼容拒绝 system 角色的中转站 */
+function buildMergedSystemMessages(
+  systemPrompt: string,
+  messages: ChatMessage[]
+): Array<{ role: string; content: string }> {
+  const sysParts: string[] = [];
+  if (systemPrompt.trim()) sysParts.push(systemPrompt.trim());
+  const nonSys: Array<{ role: string; content: string }> = [];
+  for (const m of messages) {
+    if ((m.role as string) === 'system') {
+      if (m.content.trim()) sysParts.push(m.content.trim());
+    } else {
+      nonSys.push({ role: m.role, content: m.content });
+    }
+  }
+  const mergedSystem = sysParts.join('\n\n');
+  if (!mergedSystem) return nonSys;
+
+  const firstUserIdx = nonSys.findIndex((m) => m.role === 'user');
+  if (firstUserIdx >= 0) {
+    nonSys[firstUserIdx] = {
+      role: 'user',
+      content: `${mergedSystem}\n\n${nonSys[firstUserIdx].content}`,
+    };
+    return nonSys;
+  }
+  return [{ role: 'user', content: mergedSystem }, ...nonSys];
+}
+
 /** 非流式单次请求（支持安卓原生 CORS 回退，用于 AI 抽卡等场景） */
 async function completeNonStreaming(
   config: ApiConfig,
@@ -261,12 +295,13 @@ async function completeNonStreaming(
   }
 
   const endpoint = `${trimSlash(config.baseUrl)}/chat/completions`;
+  const headers = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${config.apiKey.trim()}`,
+  };
   const resp = await doReq(endpoint, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${config.apiKey.trim()}`,
-    },
+    headers,
     body: JSON.stringify({
       model: config.model.trim(),
       temperature: config.temperature,
@@ -281,6 +316,28 @@ async function completeNonStreaming(
   });
   if (!resp.ok) {
     const errText = await resp.text().catch(() => '');
+    // 中转站极端参数兼容兜底：若非流式仍报 404 / 400，合并 system 到首条 user，仅保留基础字段 model + messages + temperature
+    if ((resp.status === 404 || resp.status === 400) && !signal?.aborted) {
+      const mergedMessages = buildMergedSystemMessages(systemPrompt, messages);
+      const compatResp = await doReq(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: config.model.trim(),
+          messages: mergedMessages,
+          temperature: config.temperature,
+        }),
+        signal,
+      });
+      if (compatResp.ok) {
+        const compatRaw = await compatResp.text();
+        return extractOpenAIMessageText(compatRaw);
+      }
+      const compatErrText = await compatResp.text().catch(() => '');
+      throw new Error(
+        `接口请求失败：${formatHttpError(compatResp.status, compatErrText || errText, compatResp.statusText)}`
+      );
+    }
     throw new Error(`接口请求失败：${formatHttpError(resp.status, errText, resp.statusText)}`);
   }
   const rawText = await resp.text();
@@ -324,13 +381,19 @@ async function streamOpenAI(
   }
 
   if (!resp.ok) {
+    // 鉴权错误直接抛出；其余非 2xx（如中转站 stream: true 返回 404 / 400 / 405 / 501）静默回退非流式
+    if (resp.status !== 401 && resp.status !== 403 && !signal?.aborted) {
+      const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, false);
+      return emitSmoothly(fullText, onChunk, signal);
+    }
     const errText = await resp.text().catch(() => '');
     throw new Error(`接口请求失败：${formatHttpError(resp.status, errText, resp.statusText)}`);
   }
 
   const reader = resp.body?.getReader();
   if (!reader) {
-    throw new Error('当前浏览器不支持流式读取响应体');
+    const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, false);
+    return emitSmoothly(fullText, onChunk, signal);
   }
 
   const decoder = new TextDecoder('utf-8');

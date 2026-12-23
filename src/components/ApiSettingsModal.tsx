@@ -80,6 +80,7 @@ function hydrateConfig(config: ApiConfig): ApiConfig {
         : 'second',
     ...config,
     writingStyle: config.writingStyle === 'classical' ? 'classical' : 'plain',
+    disableStreaming: Boolean(config.disableStreaming),
     bodyFont: config.bodyFont === 'sans' ? 'sans' : 'serif',
     embedding: {
       ...DEFAULT_EMBEDDING_CONFIG,
@@ -542,6 +543,31 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
             >
               推荐 0.65~0.75（过高易出语病或漏字，过低易重复）
             </p>
+          </div>
+
+          {/* Relay non-streaming compatibility mode */}
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 px-3 py-2.5">
+            <label
+              data-testid="disable-streaming-toggle"
+              className="flex items-start gap-2.5 cursor-pointer"
+            >
+              <input
+                type="checkbox"
+                checked={Boolean(draft.disableStreaming)}
+                onChange={(e) =>
+                  setDraft((prev) => ({ ...prev, disableStreaming: e.target.checked }))
+                }
+                className="mt-0.5 w-4 h-4 accent-[var(--accent-gold)] shrink-0"
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-[var(--text-primary)]">
+                  关闭流式（中转站兼容模式）
+                </div>
+                <div className="text-[10px] text-[var(--text-muted)] leading-relaxed mt-0.5">
+                  部分中转站不支持流式（stream: true 会报 404）；勾选后主对话直接走非流式请求，避免每次先等待流式失败回退
+                </div>
+              </div>
+            </label>
           </div>
 
           {/* Narrative person */}
