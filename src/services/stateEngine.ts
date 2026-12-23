@@ -1,6 +1,7 @@
 import { BLOODLINE_TIERS, getRealmBaseMaxAge,
   getSingleLifeOptionMeta,
 } from '../data/worldRules';
+import { protagonistPortraitKey } from './portraitDb';
 import {
   computeYearJumpForNewLife,
   formatWorldYear,
@@ -587,12 +588,24 @@ export function executeReincarnation(
   const settlement = save.pendingSettlement ?? buildFallbackSettlement(prev);
 
   const prevWorldYear = resolveWorldYear(save);
+  const prioritizedSkills = [
+    ...prev.skills.filter((s) => s.category === '功法' || s.category === '秘术'),
+    ...prev.skills.filter((s) => s.category !== '功法' && s.category !== '秘术'),
+  ];
+  const topSkills = Array.from(
+    new Set(prioritizedSkills.map((s) => s.name.trim()).filter(Boolean))
+  ).slice(0, 3);
   const pastRecord: PastLifeRecord = {
     lifeNumber: prev.lifeNumber,
     name: prev.identity.name,
+    origin: prev.identity.origin || undefined,
     finalRealm: prev.realm,
     finalAge: prev.age,
     finalWorldYear: prevWorldYear,
+    worldYear: prevWorldYear,
+    causeOfDeath: settlement.causeOfDeath || undefined,
+    portraitKey: protagonistPortraitKey(save.id, prev.lifeNumber),
+    topSkills: topSkills.length > 0 ? topSkills : undefined,
     summary: settlement.summary,
     rating: settlement.rating,
     pointsEarned: settlement.pointsEarned,

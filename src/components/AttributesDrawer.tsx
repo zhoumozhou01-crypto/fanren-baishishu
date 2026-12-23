@@ -14,6 +14,7 @@ import {
   Palette,
   Plus,
   RotateCcw,
+  ScrollText,
   Shield,
   Sparkles,
   Trash2,
@@ -51,6 +52,7 @@ interface Props {
   onOpenProtagonistPortrait?: () => void;
   onPlayPageTurn?: () => void;
   onTravelTo?: (destinationName: string) => void;
+  onOpenPastLifePoster?: (record: PastLifeRecord) => void;
 }
 
 export const AttributesDrawer: React.FC<Props> = ({
@@ -68,6 +70,7 @@ export const AttributesDrawer: React.FC<Props> = ({
   onOpenProtagonistPortrait,
   onPlayPageTurn,
   onTravelTo,
+  onOpenPastLifePoster,
 }) => {
   const [editing, setEditing] = useState(false);
   const [drawerTab, setDrawerTab] = useState<'attrs' | 'map' | 'achievements'>('attrs');
@@ -887,13 +890,27 @@ export const AttributesDrawer: React.FC<Props> = ({
               <div className="space-y-2">
                 {pastLives.map((p) => (
                   <div key={p.lifeNumber} className="p-2.5 rounded-xl bg-[var(--bg-surface-2)]">
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="font-bold text-[var(--text-primary)]">
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <span className="font-bold text-[var(--text-primary)] min-w-0 truncate">
                         第 {p.lifeNumber} 世 · {p.name}
                       </span>
-                      <span className="seal-stamp px-1.5 py-0.5 rounded text-[10px] font-bold">
-                        {p.rating}
-                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {onOpenPastLifePoster && (
+                          <button
+                            type="button"
+                            data-testid={`past-life-poster-btn-${p.lifeNumber}`}
+                            onClick={() => onOpenPastLifePoster(p)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)]/80 text-[var(--accent-gold)] text-[10px] font-semibold hover:bg-[var(--accent-gold)] hover:text-[var(--accent-gold-ink)] transition"
+                            title="生成该世古风生平画卷"
+                          >
+                            <ScrollText className="w-3 h-3 shrink-0" />
+                            <span>画卷</span>
+                          </button>
+                        )}
+                        <span className="seal-stamp px-1.5 py-0.5 rounded text-[10px] font-bold">
+                          {p.rating}
+                        </span>
+                      </div>
                     </div>
                     <div className="text-[11px] text-[var(--accent-gold)] mb-1">
                       {p.finalRealm} · 享年 {p.finalAge} 岁

@@ -64,6 +64,8 @@ import { AncientCorners } from './AncientDecor';
 import { AttributesDrawer } from './AttributesDrawer';
 import { MemoryVaultDrawer } from './MemoryVaultDrawer';
 import { ReincarnationModal } from './ReincarnationModal';
+import { LifePosterModal } from './LifePosterModal';
+import type { LifePosterInput } from '../services/lifePoster';
 import { StoryRichText } from './StoryRichText';
 import { WorldEventsDrawer } from './WorldEventsDrawer';
 import { NpcBookDrawer } from './NpcBookDrawer';
@@ -196,6 +198,7 @@ export const GamePlay: React.FC<Props> = ({
   const [expandedRawTailIds, setExpandedRawTailIds] = useState<Record<string, boolean>>({});
   // 待结算状态（save.pendingSettlement）与结算阁是否展开相互独立：死亡时不自动弹窗遮挡临终剧情
   const [settlementModalOpen, setSettlementModalOpen] = useState(false);
+  const [posterInput, setPosterInput] = useState<LifePosterInput | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   /** 静默补抽进行中：正文已生成但状态标签缺失，正在轻量补抽 */
@@ -1802,6 +1805,24 @@ export const GamePlay: React.FC<Props> = ({
           setNpcDrawerTab('protagonist');
           setNpcDrawerOpen(true);
         }}
+        onOpenPastLifePoster={(record) => {
+          const pKey = record.portraitKey ?? protagonistPortraitKey(save.id, record.lifeNumber);
+          setPosterInput({
+            lifeNumber: record.lifeNumber,
+            name: record.name,
+            origin: record.origin,
+            finalRealm: record.finalRealm,
+            finalAge: record.finalAge,
+            worldYear: record.worldYear ?? record.finalWorldYear,
+            rating: record.rating,
+            pointsEarned: record.pointsEarned,
+            summary: record.summary,
+            causeOfDeath: record.causeOfDeath,
+            tags: record.topSkills ?? [],
+            portraitKey: pKey,
+            portraitDataUrl: portraits[pKey]?.isExternalUrl ? null : (portraits[pKey]?.dataUrl ?? null),
+          });
+        }}
       />
 
       {/* Reincarnation Page-Turn Transition Overlay (~2.2s, tap anywhere to skip) */}
@@ -1850,8 +1871,48 @@ export const GamePlay: React.FC<Props> = ({
             const mems = await getMemoriesBySaveId(save.id);
             exportSaveToJson(save, mems);
           }}
+          onOpenPoster={() => {
+            const settlement = save.pendingSettlement;
+            if (!settlement) return;
+            const prioritizedSkills = [
+              ...save.state.skills.filter((s) => s.category === '功法' || s.category === '秘术'),
+              ...save.state.skills.filter((s) => s.category !== '功法' && s.category !== '秘术'),
+            ];
+            const skillNames = Array.from(
+              new Set(prioritizedSkills.map((s) => s.name.trim()).filter(Boolean))
+            ).slice(0, 3);
+            const karmaTitles = save.state.karma
+              .filter((k) => !k.resolved)
+              .map((k) => k.title.trim())
+              .filter(Boolean)
+              .slice(0, 2);
+            const tags = Array.from(new Set([...skillNames, ...karmaTitles])).slice(0, 4);
+            const pKey = protagonistPortraitKey(save.id, save.state.lifeNumber);
+            setPosterInput({
+              lifeNumber: save.state.lifeNumber,
+              name: save.state.identity.name,
+              origin: save.state.identity.origin,
+              finalRealm: save.state.realm,
+              finalAge: save.state.age,
+              worldYear: resolveWorldYear(save),
+              rating: settlement.rating,
+              pointsEarned: settlement.pointsEarned,
+              summary: settlement.summary,
+              causeOfDeath: settlement.causeOfDeath,
+              tags,
+              portraitKey: pKey,
+              portraitDataUrl: portraits[pKey]?.isExternalUrl ? null : (portraits[pKey]?.dataUrl ?? null),
+            });
+          }}
         />
       )}
+
+      <LifePosterModal
+        open={Boolean(posterInput)}
+        input={posterInput}
+        defaultTheme={theme}
+        onClose={() => setPosterInput(null)}
+      />
     </div>
   );
 };

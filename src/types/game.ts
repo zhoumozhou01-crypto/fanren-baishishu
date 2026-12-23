@@ -404,9 +404,14 @@ export interface StoryMessage {
 export interface PastLifeRecord {
   lifeNumber: number;
   name: string;
+  origin?: string;
   finalRealm: string;
   finalAge: number;
   finalWorldYear?: number;
+  worldYear?: number;
+  causeOfDeath?: string;
+  portraitKey?: string;
+  topSkills?: string[];
   summary: string;
   rating: RatingGrade;
   pointsEarned: number;

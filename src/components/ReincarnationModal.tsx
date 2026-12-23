@@ -5,6 +5,7 @@ import {
   Check,
   Download,
   RotateCcw,
+  ScrollText,
   Sparkles,
   BookOpen,
 } from 'lucide-react';
@@ -31,6 +32,7 @@ interface Props {
   onConfirmNextLife: (plan: ReincarnationPurchasePlan) => void;
   onReviewStory?: () => void;
   onExportBackup?: () => Promise<void> | void;
+  onOpenPoster?: () => void;
 }
 
 export const ReincarnationModal: React.FC<Props> = ({
@@ -40,6 +42,7 @@ export const ReincarnationModal: React.FC<Props> = ({
   onConfirmNextLife,
   onReviewStory,
   onExportBackup,
+  onOpenPoster,
 }) => {
   const basePoints = state.heritage.points + settlement.pointsEarned;
 
@@ -206,6 +209,19 @@ export const ReincarnationModal: React.FC<Props> = ({
           </div>
 
           <p className="relative z-10 text-sm leading-relaxed text-[var(--text-primary)]">{settlement.summary}</p>
+          {onOpenPoster && (
+            <div className="relative z-10 mt-3.5 pt-3 border-t border-[var(--border-subtle)]/70 flex items-center justify-end">
+              <button
+                type="button"
+                data-testid="generate-life-poster-btn"
+                onClick={onOpenPoster}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] text-xs font-sans-ui font-semibold hover:bg-[var(--accent-gold)] hover:text-[var(--accent-gold-ink)] transition active:scale-[0.98]"
+              >
+                <ScrollText className="w-3.5 h-3.5 shrink-0" />
+                <span>生成本世画卷</span>
+              </button>
+            </div>
+          )}
         </section>
 
         {!isHundredth && (
