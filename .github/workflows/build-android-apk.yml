@@ -54,13 +54,17 @@ jobs:
           (cd dist && zip -r ../fanren-baishishu-web-bundle.zip .)
           node -e '
             const fs = require("fs");
+            const crypto = require("crypto");
             const { execSync } = require("child_process");
             const notes = execSync("git log -1 --pretty=%s", { encoding: "utf8" }).trim();
+            const zipBuf = fs.readFileSync("fanren-baishishu-web-bundle.zip");
+            const checksum = crypto.createHash("sha256").update(zipBuf).digest("hex");
             const manifest = {
               version: process.env.BUNDLE_VERSION,
               commit: process.env.GITHUB_SHA,
               builtAt: new Date().toISOString(),
               url: "https://github.com/zhoumozhou01-crypto/fanren-baishishu/releases/download/android-latest/fanren-baishishu-web-bundle.zip",
+              checksum,
               notes,
             };
             fs.writeFileSync("ota-manifest.json", JSON.stringify(manifest, null, 2) + "\n");

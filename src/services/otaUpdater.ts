@@ -5,12 +5,15 @@ import { fetchWithNativeFallback } from './nativeFetch';
 export const APP_BUNDLE_VERSION = import.meta.env.VITE_APP_BUNDLE_VERSION || 'local-dev';
 export const OTA_MANIFEST_URL =
   'https://github.com/zhoumozhou01-crypto/fanren-baishishu/releases/download/android-latest/ota-manifest.json';
+const GITHUB_RELEASE_API_URL =
+  'https://api.github.com/repos/zhoumozhou01-crypto/fanren-baishishu/releases/tags/android-latest';
 
 export interface OtaManifest {
   version: string;
   commit?: string;
   builtAt?: string;
   url: string;
+  checksum: string;
   notes?: string;
 }
 
@@ -87,6 +90,66 @@ async function cleanupOldBundles(keepIds: Set<string>): Promise<void> {
   }
 }
 
+function formatShortError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  const cleaned = raw.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '网络异常';
+  return cleaned.length > 60 ? cleaned.slice(0, 60) + '…' : cleaned;
+}
+
+async function fetchOtaManifest(): Promise<OtaManifest> {
+  let primaryErr: unknown = null;
+  try {
+    const resp = await fetchWithNativeFallback(OTA_MANIFEST_URL + '?t=' + Date.now(), {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    if (!resp.ok) throw new Error('manifest HTTP ' + resp.status);
+    const text = await resp.text();
+    const parsed = JSON.parse(text) as Partial<OtaManifest>;
+    const version = typeof parsed.version === 'string' ? parsed.version.trim() : '';
+    const url = typeof parsed.url === 'string' ? parsed.url.trim() : '';
+    const checksum = typeof parsed.checksum === 'string' ? parsed.checksum.trim() : '';
+    if (version && url && checksum) {
+      return {
+        version,
+        url,
+        checksum,
+        commit: parsed.commit,
+        builtAt: parsed.builtAt,
+        notes: parsed.notes,
+      };
+    }
+    primaryErr = new Error('manifest 缺少 checksum 或版本字段');
+  } catch (err) {
+    primaryErr = err;
+  }
+
+  // 回退：通过 GitHub Releases API 获取 zip 资产的 browser_download_url 与 sha256 digest
+  const apiResp = await fetchWithNativeFallback(GITHUB_RELEASE_API_URL, {
+    method: 'GET',
+    headers: { Accept: 'application/vnd.github+json' },
+    cache: 'no-store',
+  });
+  if (!apiResp.ok) {
+    throw primaryErr ?? new Error('GitHub API HTTP ' + apiResp.status);
+  }
+  const rel = JSON.parse(await apiResp.text()) as {
+    body?: string;
+    assets?: Array<{ name?: string; browser_download_url?: string; digest?: string; updated_at?: string }>;
+  };
+  const zipAsset = rel.assets?.find((a) => a.name === 'fanren-baishishu-web-bundle.zip');
+  const url = zipAsset?.browser_download_url?.trim() || '';
+  const digestRaw = zipAsset?.digest?.trim() || '';
+  const checksum = digestRaw.startsWith('sha256:') ? digestRaw.slice(7).trim() : digestRaw;
+  const verMatch = rel.body?.match(/v\d+-[0-9a-f]{7}/i);
+  const version = verMatch ? verMatch[0] : (zipAsset?.updated_at ?? '');
+  if (!version || !url || !checksum) {
+    throw primaryErr ?? new Error('未能解析最新 OTA 版本信息');
+  }
+  return { version, url, checksum };
+}
+
 /**
  * 在 Capacitor 原生端启动时必须立即调用 notifyAppReady()，
  * 防止 @capgo/capacitor-updater 误判启动失败而回滚；
@@ -123,23 +186,10 @@ export async function checkForOtaUpdate(options?: { silent?: boolean }): Promise
     }
 
     try {
-      const manifestUrl = OTA_MANIFEST_URL + '?t=' + Date.now();
-      const resp = await fetchWithNativeFallback(manifestUrl, {
-        method: 'GET',
-        cache: 'no-store',
-      });
-      if (!resp.ok) {
-        throw new Error('HTTP ' + resp.status);
-      }
-      const text = await resp.text();
-      const manifest = JSON.parse(text) as Partial<OtaManifest>;
-      const remoteVersion = typeof manifest.version === 'string' ? manifest.version.trim() : '';
-      const bundleUrl = typeof manifest.url === 'string' ? manifest.url.trim() : '';
-      if (!remoteVersion || !bundleUrl) {
-        throw new Error('Invalid OTA manifest');
-      }
+      const manifest = await fetchOtaManifest();
+      const remoteVersion = manifest.version;
 
-      // 与当前运行版本、内嵌版本、以及已就绪版本比对，避免重复下载
+      // 与当前运行版本、内嵌版本比对，避免重复下载
       if (remoteVersion === runningVersion || remoteVersion === APP_BUNDLE_VERSION) {
         return emit({
           status: silent ? 'idle' : 'up-to-date',
@@ -158,8 +208,9 @@ export async function checkForOtaUpdate(options?: { silent?: boolean }): Promise
       });
 
       const downloaded = await CapacitorUpdater.download({
-        url: bundleUrl,
+        url: manifest.url,
         version: remoteVersion,
+        checksum: manifest.checksum,
       });
       await CapacitorUpdater.next({ id: downloaded.id });
 
@@ -180,14 +231,14 @@ export async function checkForOtaUpdate(options?: { silent?: boolean }): Promise
         readyBundle: downloaded,
         message: '新版本已就绪，点击立即生效',
       });
-    } catch {
+    } catch (err) {
       if (silent) {
         return emit({ status: 'idle', currentVersion: runningVersion });
       }
       return emit({
         status: 'error',
         currentVersion: runningVersion,
-        message: '检查失败，请稍后重试',
+        message: '检查失败：' + formatShortError(err),
       });
     } finally {
       inFlightCheck = null;
@@ -201,10 +252,10 @@ export async function applyReadyOtaUpdate(): Promise<void> {
   if (!Capacitor.isNativePlatform() || !state.readyBundle?.id) return;
   try {
     await CapacitorUpdater.set({ id: state.readyBundle.id });
-  } catch {
+  } catch (err) {
     emit({
       status: 'error',
-      message: '应用更新失败，请重启 App 后自动生效',
+      message: '应用更新失败（' + formatShortError(err) + '），请重启 App 后自动生效',
     });
   }
 }
