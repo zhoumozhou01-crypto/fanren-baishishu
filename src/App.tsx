@@ -17,6 +17,13 @@ import {
 } from './services/codex';
 import { audioEngine, DEFAULT_AUDIO_CONFIG } from './services/audioEngine';
 import { registerBackHandler, setupNativeBackButton, syncNativeStatusBar } from './services/nativeBridge';
+import {
+  applyReadyOtaUpdate,
+  getOtaState,
+  initOtaOnStartup,
+  subscribeOtaState,
+  type OtaState,
+} from './services/otaUpdater';
 import { deleteMemoriesBySaveId } from './services/memoryDb';
 import { deletePortraitsBySaveId } from './services/portraitDb';
 import {
@@ -44,6 +51,8 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialSection, setSettingsInitialSection] = useState<'imageGen' | null>(null);
   const [exitToast, setExitToast] = useState<string | null>(null);
+  const [otaState, setOtaState] = useState<OtaState>(() => getOtaState());
+  const [otaBannerDismissed, setOtaBannerDismissed] = useState(false);
   const exitToastTimerRef = useRef<number | null>(null);
   const viewRef = useRef<ViewMode>(view);
   viewRef.current = view;
@@ -57,6 +66,17 @@ export function App() {
     saveTheme(theme);
     void syncNativeStatusBar(theme);
   }, [theme]);
+
+  // Capacitor 原生端启动时通知 notifyAppReady 并静默检查 OTA 热更新
+  useEffect(() => {
+    initOtaOnStartup();
+    return subscribeOtaState((next) => {
+      setOtaState(next);
+      if (next.status === 'ready') {
+        setOtaBannerDismissed(false);
+      }
+    });
+  }, []);
 
   // 安卓返回键 / 全面屏侧滑防误退
   useEffect(() => {
@@ -252,6 +272,40 @@ export function App() {
         />
       )}
       </div>
+
+      {otaState.status === 'ready' && !otaBannerDismissed && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="ota-ready-banner"
+          className="fixed left-1/2 -translate-x-1/2 bottom-[max(4.5rem,env(safe-area-inset-bottom))] z-[115] w-[calc(100%-2rem)] max-w-sm px-3.5 py-2.5 rounded-2xl bg-[var(--bg-surface)]/95 border border-[var(--accent-gold-border)] shadow-xl backdrop-blur-md font-sans-ui flex items-center justify-between gap-2.5"
+        >
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-[var(--accent-gold)] truncate">
+              新版本已后台就绪{otaState.latestVersion ? `（${otaState.latestVersion}）` : ''}
+            </div>
+            <div className="text-[10.5px] text-[var(--text-muted)] truncate">
+              下次启动自动生效，或立即重启更新
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => void applyReadyOtaUpdate()}
+              className="px-2.5 py-1.5 rounded-xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] text-[11px] font-bold whitespace-nowrap active:scale-[0.98] transition"
+            >
+              立即重启生效
+            </button>
+            <button
+              type="button"
+              onClick={() => setOtaBannerDismissed(true)}
+              className="px-2 py-1.5 rounded-xl border border-[var(--border-subtle)] text-[var(--text-secondary)] text-[11px] whitespace-nowrap"
+            >
+              稍后
+            </button>
+          </div>
+        </div>
+      )}
 
       {exitToast && (
         <div

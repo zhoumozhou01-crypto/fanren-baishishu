@@ -33,10 +33,39 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Compute OTA bundle version
+        id: version
+        run: |
+          SHORT_SHA=${GITHUB_SHA::7}
+          BUNDLE_VERSION="v${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
+          echo "bundle_version=${BUNDLE_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Computed BUNDLE_VERSION=${BUNDLE_VERSION}"
+
       - name: Build Capacitor web assets
         env:
           BUILD_TARGET: capacitor
+          VITE_APP_BUNDLE_VERSION: ${{ steps.version.outputs.bundle_version }}
         run: npm run build
+
+      - name: Package OTA web bundle zip and manifest
+        env:
+          BUNDLE_VERSION: ${{ steps.version.outputs.bundle_version }}
+        run: |
+          (cd dist && zip -r ../fanren-baishishu-web-bundle.zip .)
+          node -e '
+            const fs = require("fs");
+            const { execSync } = require("child_process");
+            const notes = execSync("git log -1 --pretty=%s", { encoding: "utf8" }).trim();
+            const manifest = {
+              version: process.env.BUNDLE_VERSION,
+              commit: process.env.GITHUB_SHA,
+              builtAt: new Date().toISOString(),
+              url: "https://github.com/zhoumozhou01-crypto/fanren-baishishu/releases/download/android-latest/fanren-baishishu-web-bundle.zip",
+              notes,
+            };
+            fs.writeFileSync("ota-manifest.json", JSON.stringify(manifest, null, 2) + "\n");
+          '
+          cat ota-manifest.json
 
       - name: Sync Capacitor Android project
         run: npx cap sync android
@@ -50,21 +79,28 @@ jobs:
       - name: Rename APK artifact
         run: cp android/app/build/outputs/apk/debug/app-debug.apk fanren-baishishu-android.apk
 
-      - name: Upload APK as Actions Artifact
+      - name: Upload APK and OTA bundle as Actions Artifact
         uses: actions/upload-artifact@v4
         with:
           name: fanren-baishishu-android-apk
-          path: fanren-baishishu-android.apk
+          path: |
+            fanren-baishishu-android.apk
+            fanren-baishishu-web-bundle.zip
+            ota-manifest.json
 
-      - name: Publish APK to GitHub Release (android-latest)
+      - name: Publish APK and OTA files to GitHub Release (android-latest)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-latest
           name: 凡人百世书 Android 最新版
           body: |
-            自动构建的《凡人百世书》安卓原生安装包（自带调试签名，下载后可直接安装）。
+            自动构建的《凡人百世书》安卓原生安装包（自带调试签名，下载后可直接安装）及 OTA 热更新资源包。
 
+            - 当前构建版本：`${{ steps.version.outputs.bundle_version }}`
+            - 已安装安卓版的用户后续将自动静默热更新，无需反复重装 APK（仅新增原生插件时需重装）。
             - 与网页版一样支持导出 / 导入 `.json` 同步旧存档。
-            - 每次推送到 `main` 分支自动更新此版本。
-          files: fanren-baishishu-android.apk
+          files: |
+            fanren-baishishu-android.apk
+            fanren-baishishu-web-bundle.zip
+            ota-manifest.json
           make_latest: true

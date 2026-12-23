@@ -13,4 +13,4 @@
 
 ## 安卓原生客户端（.apk）
 - 手机浏览器打开本仓库 [Releases（android-latest）](https://github.com/zhoumozhou01-crypto/fanren-baishishu/releases/tag/android-latest) 页面，下载 `fanren-baishishu-android.apk` 后直接点击安装（若系统提示未知来源，允许安装即可）。
-- 与网页版一样支持导出/导入 `.json` 同步旧存档，无需重新开档。
+- 安装后支持自动 OTA 热更新（仅新增原生插件时需重装 APK）；与网页版一样支持导出/导入 `.json` 同步旧存档，无需重新开档。

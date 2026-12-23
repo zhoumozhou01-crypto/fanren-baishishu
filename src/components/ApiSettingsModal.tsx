@@ -24,7 +24,15 @@ import {
   audioEngine,
   DEFAULT_AUDIO_CONFIG,
 } from '../services/audioEngine';
+import { Capacitor } from '@capacitor/core';
 import { haptics } from '../services/haptics';
+import {
+  applyReadyOtaUpdate,
+  checkForOtaUpdate,
+  getOtaState,
+  subscribeOtaState,
+  type OtaState,
+} from '../services/otaUpdater';
 import {
   DEFAULT_EMBEDDING_CONFIG,
   EMBEDDING_PRESETS,
@@ -106,6 +114,13 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
   const [testing, setTesting] = useState(false);
   const [testingEmb, setTestingEmb] = useState(false);
   const [testingImg, setTestingImg] = useState(false);
+  const [otaState, setOtaState] = useState<OtaState>(() => getOtaState());
+  const isNativeApp = Capacitor.isNativePlatform();
+
+  useEffect(() => {
+    if (!isNativeApp) return;
+    return subscribeOtaState(setOtaState);
+  }, [isNativeApp]);
 
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
   const resultRef = useRef<HTMLDivElement | null>(null);
@@ -1399,6 +1414,63 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
               );
             })()}
           </div>
+
+          {isNativeApp && (
+            <div
+              data-testid="ota-settings-section"
+              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/70 p-3 space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-[var(--text-primary)]">
+                    客户端热更新（OTA）
+                  </div>
+                  <div className="text-[10px] text-[var(--text-muted)] truncate">
+                    当前版本：{otaState.currentVersion}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {otaState.status === 'ready' ? (
+                    <button
+                      type="button"
+                      data-testid="ota-apply-btn"
+                      onClick={() => void applyReadyOtaUpdate()}
+                      className="px-2.5 py-1.5 rounded-lg bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] text-[11px] font-bold whitespace-nowrap"
+                    >
+                      立即重启生效
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="ota-check-btn"
+                      disabled={otaState.status === 'checking' || otaState.status === 'downloading'}
+                      onClick={() => void checkForOtaUpdate({ silent: false })}
+                      className="px-2.5 py-1.5 rounded-lg border border-[var(--accent-gold-border)] bg-[var(--bg-surface)] text-[var(--accent-gold)] text-[11px] font-semibold disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {otaState.status === 'checking'
+                        ? '检查中…'
+                        : otaState.status === 'downloading'
+                          ? '下载中…'
+                          : '检查热更新'}
+                    </button>
+                  )}
+                </div>
+              </div>
+              {otaState.message && (
+                <div
+                  className={`text-[11px] ${
+                    otaState.status === 'error'
+                      ? 'text-red-400'
+                      : otaState.status === 'ready'
+                        ? 'text-[var(--accent-gold)] font-semibold'
+                        : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {otaState.message}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Footer */}
