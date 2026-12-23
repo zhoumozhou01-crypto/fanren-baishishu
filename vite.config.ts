@@ -2,8 +2,10 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
+const isCapacitorBuild = process.env.BUILD_TARGET === 'capacitor';
+
 export default defineConfig({
-  base: './',
+  base: isCapacitorBuild ? './' : '/fanren-baishishu/',
   plugins: [react(), tailwindcss()],
   build: {
     outDir: 'dist',

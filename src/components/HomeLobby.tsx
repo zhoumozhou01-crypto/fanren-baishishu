@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { ACHIEVEMENTS } from '../data/achievements';
 import { AchievementsModal } from './AchievementsPanel';
+import { registerBackHandler } from '../services/nativeBridge';
 import { AncientCorners, BookSpineBinding, InkMountainBackdrop, VerticalCinnabarSeal } from './AncientDecor';
 import ClickSpark from './reactbits/ClickSpark';
 import DarkVeil from './reactbits/DarkVeil';
@@ -110,6 +111,25 @@ export const HomeLobby: React.FC<Props> = ({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [deleteTargetId, installGuideOpen]);
+
+  useEffect(() => {
+    if (!achievementsOpen && !installGuideOpen && !deleteTargetId) return;
+    return registerBackHandler(() => {
+      if (deleteTargetId) {
+        setDeleteTargetId(null);
+        return true;
+      }
+      if (installGuideOpen) {
+        setInstallGuideOpen(false);
+        return true;
+      }
+      if (achievementsOpen) {
+        setAchievementsOpen(false);
+        return true;
+      }
+      return false;
+    });
+  }, [achievementsOpen, installGuideOpen, deleteTargetId]);
 
   const handleInstallClick = async () => {
     if (deferredPrompt) {

@@ -31,6 +31,8 @@ import {
   type AchievementStore,
 } from '../services/achievements';
 import { audioEngine } from '../services/audioEngine';
+import { haptics } from '../services/haptics';
+import { registerBackHandler } from '../services/nativeBridge';
 import { formatWorldYear, resolveWorldYear } from '../services/chronicle';
 import { requestStateRepairDetailed, streamCompletion } from '../services/llmClient';
 import { streamMockCompletion } from '../services/mockEngine';
@@ -216,6 +218,7 @@ export const GamePlay: React.FC<Props> = ({
 
   const isRealApi = Boolean(apiConfig.apiKey.trim());
   const sfxEnabled = Boolean(apiConfig.audio?.sfxEnabled);
+  const hapticsEnabled = apiConfig.audio?.hapticsEnabled !== false;
   const audioOn = Boolean(apiConfig.audio?.sfxEnabled || (apiConfig.audio?.ambient && apiConfig.audio.ambient !== 'off'));
   const s = save.state;
   const worldYear = resolveWorldYear(save);
@@ -243,6 +246,7 @@ export const GamePlay: React.FC<Props> = ({
     achievementStoreRef.current = res.nextStore;
     onAchievementsChange(res.nextStore);
     audioEngine.playJadeChime(sfxEnabled);
+    haptics.achievement(hapticsEnabled);
 
     if (achievementToastTimerRef.current !== null) {
       window.clearTimeout(achievementToastTimerRef.current);
@@ -616,9 +620,15 @@ export const GamePlay: React.FC<Props> = ({
       };
       updatedSaveBase.compressedMemory = compressOldMessages(updatedSaveBase, 14);
       const hasBreakthrough = applied.deltas.some((d) => d.label.startsWith('破境：'));
+      const hpDeltaActual = applied.nextState.hp - workingSave.state.hp;
       const updatedSave = checkAndApplyAchievements(updatedSaveBase);
-      if (hasBreakthrough && updatedSave === updatedSaveBase) {
-        audioEngine.playJadeChime(sfxEnabled);
+      if (hasBreakthrough) {
+        haptics.breakthrough(hapticsEnabled);
+        if (updatedSave === updatedSaveBase) {
+          audioEngine.playJadeChime(sfxEnabled);
+        }
+      } else if (hpDeltaActual <= -15) {
+        haptics.heavyDamage(hapticsEnabled);
       }
       onUpdateSave(updatedSave);
     } catch (err) {
@@ -650,6 +660,36 @@ export const GamePlay: React.FC<Props> = ({
   useEffect(() => {
     if (!save.pendingSettlement) setSettlementModalOpen(false);
   }, [save.pendingSettlement]);
+
+  // 安卓返回键优先关闭当前抽屉/结算阁弹窗
+  useEffect(() => {
+    if (!settlementModalOpen && !npcDrawerOpen && !memoryDrawerOpen && !eventsDrawerOpen && !drawerOpen) {
+      return;
+    }
+    return registerBackHandler(() => {
+      if (settlementModalOpen) {
+        setSettlementModalOpen(false);
+        return true;
+      }
+      if (npcDrawerOpen) {
+        setNpcDrawerOpen(false);
+        return true;
+      }
+      if (memoryDrawerOpen) {
+        setMemoryDrawerOpen(false);
+        return true;
+      }
+      if (eventsDrawerOpen) {
+        setEventsDrawerOpen(false);
+        return true;
+      }
+      if (drawerOpen) {
+        setDrawerOpen(false);
+        return true;
+      }
+      return false;
+    });
+  }, [settlementModalOpen, npcDrawerOpen, memoryDrawerOpen, eventsDrawerOpen, drawerOpen]);
 
   /** 回滚被撤回/替换的 AI 回合写入的记忆，并刷新记忆阁与后续召回 */
   const rollbackTurnMemories = async (turnId: string | null) => {
@@ -750,6 +790,7 @@ export const GamePlay: React.FC<Props> = ({
       // 面板手动微调触发死亡：直接弹出结算阁（仍可点「回看剧情」临时收起）
       setSettlementModalOpen(true);
       audioEngine.playSealStamp(sfxEnabled);
+      haptics.sealStamp(hapticsEnabled);
       const pendingSave: SaveSlot = {
         ...save,
         state: nextState,
@@ -1562,6 +1603,7 @@ export const GamePlay: React.FC<Props> = ({
                     data-testid="open-settlement-btn"
                     onClick={() => {
                       audioEngine.playSealStamp(sfxEnabled);
+                      haptics.sealStamp(hapticsEnabled);
                       setSettlementModalOpen(true);
                     }}
                     className="w-full py-3 px-4 rounded-xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold text-sm flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition"

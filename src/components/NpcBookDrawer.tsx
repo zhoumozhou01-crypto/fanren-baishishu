@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Edit3,
@@ -20,6 +20,7 @@ import { npcPortraitKey, protagonistPortraitKey, type PortraitRecord } from '../
 import type { ApiConfig, CharacterState, NpcProfile, NpcStatus } from '../types/game';
 import { AncientCorners } from './AncientDecor';
 import { AncientSilhouette, PortraitLightbox, PortraitPromptModal } from './PortraitPromptModal';
+import { registerBackHandler } from '../services/nativeBridge';
 
 type FilterMode = 'all' | 'friendly' | 'hostile' | 'dead';
 
@@ -71,6 +72,21 @@ export const NpcBookDrawer: React.FC<Props> = ({
     npcId?: string;
   } | null>(null);
   const [lightbox, setLightbox] = useState<{ src: string; title: string } | null>(null);
+
+  useEffect(() => {
+    if (!lightbox && !promptTarget) return;
+    return registerBackHandler(() => {
+      if (lightbox) {
+        setLightbox(null);
+        return true;
+      }
+      if (promptTarget) {
+        setPromptTarget(null);
+        return true;
+      }
+      return false;
+    });
+  }, [lightbox, promptTarget]);
 
   React.useEffect(() => {
     if (open) setTab(initialTab);

@@ -207,6 +207,7 @@ export function loadApiConfig(): ApiConfig {
       },
       audio: {
         sfxEnabled: Boolean(rawAudio.sfxEnabled),
+        hapticsEnabled: rawAudio.hapticsEnabled !== false,
         ambient,
         volume:
           typeof rawAudio.volume === 'number' && Number.isFinite(rawAudio.volume)

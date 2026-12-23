@@ -3,6 +3,7 @@ export const MAIN_CHAT_MAX_OUTPUT_TOKENS = 4096;
 
 import { clampCardLifespan, deriveQualityByRealm } from '../data/worldRules';
 import type { ApiConfig, ApiProtocol, BackgroundCard } from '../types/game';
+import { fetchWithNativeFallback } from './nativeFetch';
 import type { ChatMessage } from '../data/systemPrompt';
 
 export interface ApiPreset {
@@ -323,7 +324,7 @@ export async function testApiConnection(
         const base = trimSlash(config.baseUrl || 'https://generativelanguage.googleapis.com/v1beta');
         const modelId = config.model.trim().replace(/^models\//, '');
         const url = `${base}/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(config.apiKey.trim())}`;
-        const resp = await fetch(url, {
+        const resp = await fetchWithNativeFallback(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -340,7 +341,7 @@ export async function testApiConnection(
         return { ok: true, latencyMs, message: `Gemini 原生接口连通成功（${latencyMs} ms）` };
       } else {
         const url = `${trimSlash(config.baseUrl)}/chat/completions`;
-        const resp = await fetch(url, {
+        const resp = await fetchWithNativeFallback(url, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -572,7 +573,7 @@ export async function requestStateRepairDetailed(
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const req = buildStateRepairRequest(config, sys, user, jsonMode);
-    const resp = await fetch(req.endpoint, {
+    const resp = await fetchWithNativeFallback(req.endpoint, {
       method: 'POST',
       headers: req.headers,
       body: JSON.stringify(req.body),
@@ -807,7 +808,7 @@ export async function fetchAvailableModels(params: FetchModelsParams): Promise<F
       ? {}
       : { Authorization: `Bearer ${apiKey}` };
 
-    const res = await fetch(url, {
+    const res = await fetchWithNativeFallback(url, {
       method: 'GET',
       headers,
       signal: controller.signal,

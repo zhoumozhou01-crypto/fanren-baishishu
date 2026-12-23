@@ -2,6 +2,7 @@ import type { AmbientSoundMode, AudioConfig } from '../types/game';
 
 export const DEFAULT_AUDIO_CONFIG: AudioConfig = {
   sfxEnabled: false,
+  hapticsEnabled: true,
   ambient: 'off',
   volume: 50,
 };

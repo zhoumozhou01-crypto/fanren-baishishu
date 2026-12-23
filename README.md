@@ -10,3 +10,7 @@
   - 完整八大核心属性面板、手动数值微调、撤回 / 重生成、本地多存档及 JSON 导入导出
   - 完整【百世书 · 轮回结算阁】与轮回加点商店（资质、悟性、血脉、永久命格词条、单世定制项）
   - 支持玄墨夜间 / 宣纸护眼双主题切换与 PWA 安装到手机桌面
+
+## 安卓原生客户端（.apk）
+- 手机浏览器打开本仓库 [Releases（android-latest）](https://github.com/zhoumozhou01-crypto/fanren-baishishu/releases/tag/android-latest) 页面，下载 `fanren-baishishu-android.apk` 后直接点击安装（若系统提示未知来源，允许安装即可）。
+- 与网页版一样支持导出/导入 `.json` 同步旧存档，无需重新开档。

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ApiSettingsModal } from './components/ApiSettingsModal';
 import { CharacterCreation } from './components/CharacterCreation';
 import { GamePlay } from './components/GamePlay';
@@ -16,6 +16,7 @@ import {
   type CodexStore,
 } from './services/codex';
 import { audioEngine, DEFAULT_AUDIO_CONFIG } from './services/audioEngine';
+import { registerBackHandler, setupNativeBackButton, syncNativeStatusBar } from './services/nativeBridge';
 import { deleteMemoriesBySaveId } from './services/memoryDb';
 import { deletePortraitsBySaveId } from './services/portraitDb';
 import {
@@ -42,6 +43,10 @@ export function App() {
   const [view, setView] = useState<ViewMode>('lobby');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialSection, setSettingsInitialSection] = useState<'imageGen' | null>(null);
+  const [exitToast, setExitToast] = useState<string | null>(null);
+  const exitToastTimerRef = useRef<number | null>(null);
+  const viewRef = useRef<ViewMode>(view);
+  viewRef.current = view;
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -50,7 +55,43 @@ export function App() {
       meta.setAttribute('content', theme === 'ink' ? '#0c0a09' : '#f2eadb');
     });
     saveTheme(theme);
+    void syncNativeStatusBar(theme);
   }, [theme]);
+
+  // 安卓返回键 / 全面屏侧滑防误退
+  useEffect(() => {
+    const cleanup = setupNativeBackButton({
+      getView: () => viewRef.current,
+      goLobby: () => setView('lobby'),
+      onShowExitToast: (message) => {
+        setExitToast(message);
+        if (exitToastTimerRef.current !== null) {
+          window.clearTimeout(exitToastTimerRef.current);
+        }
+        exitToastTimerRef.current = window.setTimeout(() => {
+          exitToastTimerRef.current = null;
+          setExitToast(null);
+        }, 2000);
+      },
+    });
+    return () => {
+      cleanup();
+      if (exitToastTimerRef.current !== null) {
+        window.clearTimeout(exitToastTimerRef.current);
+      }
+    };
+  }, []);
+
+  // 设置弹窗打开时优先由返回键关闭
+  useEffect(() => {
+    if (!settingsOpen) return;
+    return registerBackHandler(() => {
+      const prevAudio = apiConfig.audio ?? DEFAULT_AUDIO_CONFIG;
+      audioEngine.setAmbient(prevAudio.ambient, prevAudio.volume);
+      setSettingsOpen(false);
+      return true;
+    });
+  }, [settingsOpen, apiConfig.audio]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-font', apiConfig.bodyFont === 'sans' ? 'sans' : 'serif');
@@ -211,6 +252,16 @@ export function App() {
         />
       )}
       </div>
+
+      {exitToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed left-1/2 -translate-x-1/2 bottom-[max(2rem,env(safe-area-inset-bottom))] z-[120] px-4 py-2 rounded-full bg-[var(--bg-surface)]/95 border border-[var(--accent-gold-border)] text-[var(--text-primary)] text-xs font-sans-ui shadow-lg backdrop-blur-md pointer-events-none whitespace-nowrap"
+        >
+          {exitToast}
+        </div>
+      )}
 
       <ApiSettingsModal
         open={settingsOpen}

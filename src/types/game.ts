@@ -38,6 +38,7 @@ export type AmbientSoundMode = 'off' | 'rain' | 'wind' | 'furnace';
 
 export interface AudioConfig {
   sfxEnabled: boolean;
+  hapticsEnabled?: boolean;
   ambient: AmbientSoundMode;
   volume: number; // 0 ~ 100
 }

@@ -24,6 +24,7 @@ import {
   audioEngine,
   DEFAULT_AUDIO_CONFIG,
 } from '../services/audioEngine';
+import { haptics } from '../services/haptics';
 import {
   DEFAULT_EMBEDDING_CONFIG,
   EMBEDDING_PRESETS,
@@ -82,6 +83,7 @@ function hydrateConfig(config: ApiConfig): ApiConfig {
     },
     audio: {
       sfxEnabled: Boolean(rawAudio?.sfxEnabled),
+      hapticsEnabled: rawAudio?.hapticsEnabled !== false,
       ambient:
         rawAudio?.ambient === 'rain' || rawAudio?.ambient === 'wind' || rawAudio?.ambient === 'furnace'
           ? rawAudio.ambient
@@ -1308,7 +1310,11 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
                   audioEngine.setVolume(nextAudio.volume);
                   audioEngine.playJadeChime(true);
                 }
+                if (patch.hapticsEnabled === true) {
+                  haptics.lightTap(true);
+                }
               };
+              const hapticsOn = audioCfg.hapticsEnabled !== false;
               return (
                 <>
                   <div className="flex items-center justify-between gap-2">
@@ -1320,22 +1326,36 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
                       )}
                       <div className="min-w-0">
                         <div className="text-xs font-bold text-[var(--text-primary)]">
-                          古风音效与环境声
+                          音效与触感
                         </div>
                         <div className="text-[10px] text-[var(--text-muted)]">
-                          纯 Web Audio 合成，零外部流量（默认静音）
+                          古风微音效（默认静音）与手机微震动触感
                         </div>
                       </div>
                     </div>
-                    <label className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] cursor-pointer shrink-0">
-                      <input
-                        type="checkbox"
-                        checked={audioCfg.sfxEnabled}
-                        onChange={(e) => updateAudio({ sfxEnabled: e.target.checked })}
-                        className="w-4 h-4 accent-[var(--accent-gold)]"
-                      />
-                      <span>微音效</span>
-                    </label>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <label className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={audioCfg.sfxEnabled}
+                          onChange={(e) => updateAudio({ sfxEnabled: e.target.checked })}
+                          className="w-4 h-4 accent-[var(--accent-gold)]"
+                        />
+                        <span>微音效</span>
+                      </label>
+                      <label
+                        data-testid="haptics-toggle"
+                        className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={hapticsOn}
+                          onChange={(e) => updateAudio({ hapticsEnabled: e.target.checked })}
+                          className="w-4 h-4 accent-[var(--accent-gold)]"
+                        />
+                        <span>触感震动</span>
+                      </label>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-4 gap-1.5">

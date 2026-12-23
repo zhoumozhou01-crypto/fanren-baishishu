@@ -1,4 +1,5 @@
 import type { ApiConfig, ImageGenConfig } from '../types/game';
+import { fetchWithNativeFallback } from './nativeFetch';
 
 export const DEFAULT_IMAGE_GEN_CONFIG: ImageGenConfig = {
   protocol: 'openai-images',
@@ -150,7 +151,7 @@ async function normalizeAndCompressResult(raw: {
   }
   if (raw.url) {
     try {
-      const res = await fetch(raw.url);
+      const res = await fetchWithNativeFallback(raw.url, undefined, { binary: true });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const blob = await res.blob();
       const c = await compressDataUrlOrBlob(blob, 512);
@@ -230,7 +231,7 @@ export async function generatePortraitImage(
   try {
     if (resolved.protocol === 'chat-image') {
       const endpoint = buildChatImageEndpoint(resolved.baseUrl);
-      res = await fetch(endpoint, {
+      res = await fetchWithNativeFallback(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -249,7 +250,7 @@ export async function generatePortraitImage(
       });
     } else {
       const endpoint = buildImagesEndpoint(resolved.baseUrl);
-      res = await fetch(endpoint, {
+      res = await fetchWithNativeFallback(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

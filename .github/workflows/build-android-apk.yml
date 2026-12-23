@@ -1,0 +1,70 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main"]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Capacitor web assets
+        env:
+          BUILD_TARGET: capacitor
+        run: npm run build
+
+      - name: Sync Capacitor Android project
+        run: npx cap sync android
+
+      - name: Build Debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Rename APK artifact
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk fanren-baishishu-android.apk
+
+      - name: Upload APK as Actions Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fanren-baishishu-android-apk
+          path: fanren-baishishu-android.apk
+
+      - name: Publish APK to GitHub Release (android-latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-latest
+          name: 凡人百世书 Android 最新版
+          body: |
+            自动构建的《凡人百世书》安卓原生安装包（自带调试签名，下载后可直接安装）。
+
+            - 与网页版一样支持导出 / 导入 `.json` 同步旧存档。
+            - 每次推送到 `main` 分支自动更新此版本。
+          files: fanren-baishishu-android.apk
+          make_latest: true
