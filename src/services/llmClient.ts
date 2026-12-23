@@ -4,6 +4,7 @@ export const MAIN_CHAT_MAX_OUTPUT_TOKENS = 4096;
 import { clampCardLifespan, deriveQualityByRealm } from '../data/worldRules';
 import type { ApiConfig, ApiProtocol, BackgroundCard } from '../types/game';
 import { Capacitor } from '@capacitor/core';
+import { isNativeSseAvailable, NativeSseHttpError, streamViaNativeSse } from './nativeSse';
 import { fetchWithNativeFallback, isAbortError, requestViaCapacitorHttp } from './nativeFetch';
 import type { ChatMessage } from '../data/systemPrompt';
 
@@ -347,6 +348,45 @@ async function completeNonStreaming(
   return extractOpenAIMessageText(rawText);
 }
 
+export function parseOpenAISseLine(rawLine: string): string | null {
+  const line = rawLine.trim();
+  if (!line || !line.startsWith('data:')) return null;
+  const dataStr = line.slice(5).trim();
+  if (!dataStr || dataStr === '[DONE]') return null;
+  try {
+    const json = JSON.parse(dataStr);
+    const delta =
+      json?.choices?.[0]?.delta?.content ??
+      json?.choices?.[0]?.message?.content ??
+      '';
+    return typeof delta === 'string' && delta.length > 0 ? delta : null;
+  } catch {
+    return null;
+  }
+}
+
+export function parseGeminiSseLine(rawLine: string): string | null {
+  const line = rawLine.trim();
+  if (!line.startsWith('data:')) return null;
+  const dataStr = line.slice(5).trim();
+  if (!dataStr || dataStr === '[DONE]') return null;
+  try {
+    const json = JSON.parse(dataStr);
+    const parts = json?.candidates?.[0]?.content?.parts;
+    if (!Array.isArray(parts)) return null;
+    let chunk = '';
+    for (const p of parts) {
+      if (p?.thought === true) continue;
+      if (typeof p?.text === 'string' && p.text.length > 0) {
+        chunk += p.text;
+      }
+    }
+    return chunk.length > 0 ? chunk : null;
+  } catch {
+    return null;
+  }
+}
+
 async function streamOpenAI(
   config: ApiConfig,
   systemPrompt: string,
@@ -355,28 +395,72 @@ async function streamOpenAI(
   signal?: AbortSignal
 ): Promise<string> {
   const endpoint = `${trimSlash(config.baseUrl)}/chat/completions`;
+  const headers = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${config.apiKey.trim()}`,
+  };
+  const requestBody = JSON.stringify({
+    model: config.model.trim(),
+    temperature: config.temperature,
+    max_tokens: MAIN_CHAT_MAX_OUTPUT_TOKENS,
+    stream: true,
+    messages: [
+      { role: 'system', content: systemPrompt },
+      ...messages.map((m) => ({ role: m.role, content: m.content })),
+    ],
+  });
+
   let resp: Response;
   try {
     resp = await fetch(endpoint, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${config.apiKey.trim()}`,
-      },
-      body: JSON.stringify({
-        model: config.model.trim(),
-        temperature: config.temperature,
-        max_tokens: MAIN_CHAT_MAX_OUTPUT_TOKENS,
-        stream: true,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          ...messages.map((m) => ({ role: m.role, content: m.content })),
-        ],
-      }),
+      headers,
+      body: requestBody,
       signal,
     });
   } catch (err) {
     if (isNativeCorsOrNetworkError(err, signal)) {
+      if (isNativeSseAvailable()) {
+        let fullText = '';
+        try {
+          await streamViaNativeSse(
+            endpoint,
+            {
+              method: 'POST',
+              headers,
+              body: requestBody,
+              signal,
+            },
+            (line) => {
+              const delta = parseOpenAISseLine(line);
+              if (delta) {
+                fullText += delta;
+                onChunk(fullText);
+              }
+            }
+          );
+        } catch (nativeErr) {
+          if (signal?.aborted || isAbortError(nativeErr)) {
+            throw nativeErr;
+          }
+          if (nativeErr instanceof NativeSseHttpError) {
+            if (nativeErr.status !== 401 && nativeErr.status !== 403) {
+              const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true);
+              return emitSmoothly(fallbackText, onChunk, signal);
+            }
+            throw new Error(
+              `接口请求失败：${formatHttpError(nativeErr.status, nativeErr.body, nativeErr.statusText)}`
+            );
+          }
+          throw nativeErr;
+        }
+        if (fullText) return fullText;
+        if (!signal?.aborted) {
+          const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true);
+          return emitSmoothly(fallbackText, onChunk, signal);
+        }
+        return fullText;
+      }
       const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, true);
       return emitSmoothly(fullText, onChunk, signal);
     }
@@ -411,23 +495,19 @@ async function streamOpenAI(
     buffer = lines.pop() ?? '';
 
     for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line || !line.startsWith('data:')) continue;
-      const dataStr = line.slice(5).trim();
-      if (dataStr === '[DONE]') continue;
-      try {
-        const json = JSON.parse(dataStr);
-        const delta =
-          json?.choices?.[0]?.delta?.content ??
-          json?.choices?.[0]?.message?.content ??
-          '';
-        if (typeof delta === 'string' && delta.length > 0) {
-          fullText += delta;
-          onChunk(fullText);
-        }
-      } catch {
-        // ignore partial SSE chunks
+      const delta = parseOpenAISseLine(rawLine);
+      if (delta) {
+        fullText += delta;
+        onChunk(fullText);
       }
+    }
+  }
+
+  if (buffer.trim()) {
+    const delta = parseOpenAISseLine(buffer);
+    if (delta) {
+      fullText += delta;
+      onChunk(fullText);
     }
   }
 
@@ -450,27 +530,67 @@ async function streamGemini(
     parts: [{ text: m.content }],
   }));
 
+  const headers = {
+    'Content-Type': 'application/json',
+  };
+  const requestBody = JSON.stringify({
+    systemInstruction: {
+      parts: [{ text: systemPrompt }],
+    },
+    contents,
+    generationConfig: {
+      temperature: config.temperature,
+      maxOutputTokens: MAIN_CHAT_MAX_OUTPUT_TOKENS,
+    },
+  });
+
   let resp: Response;
   try {
     resp = await fetch(endpoint, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: systemPrompt }],
-        },
-        contents,
-        generationConfig: {
-          temperature: config.temperature,
-          maxOutputTokens: MAIN_CHAT_MAX_OUTPUT_TOKENS,
-        },
-      }),
+      headers,
+      body: requestBody,
       signal,
     });
   } catch (err) {
     if (isNativeCorsOrNetworkError(err, signal)) {
+      if (isNativeSseAvailable()) {
+        let fullText = '';
+        try {
+          await streamViaNativeSse(
+            endpoint,
+            {
+              method: 'POST',
+              headers,
+              body: requestBody,
+              signal,
+            },
+            (line) => {
+              const delta = parseGeminiSseLine(line);
+              if (delta) {
+                fullText += delta;
+                onChunk(fullText);
+              }
+            }
+          );
+        } catch (nativeErr) {
+          if (signal?.aborted || isAbortError(nativeErr)) {
+            throw nativeErr;
+          }
+          if (nativeErr instanceof NativeSseHttpError) {
+            throw new Error(
+              `Gemini 接口请求失败：${formatHttpError(nativeErr.status, nativeErr.body, nativeErr.statusText)}`
+            );
+          }
+          throw nativeErr;
+        }
+        if (fullText) return fullText;
+        if (!signal?.aborted) {
+          const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true);
+          return emitSmoothly(fallbackText, onChunk, signal);
+        }
+        return fullText;
+      }
       const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, true);
       return emitSmoothly(fullText, onChunk, signal);
     }
@@ -499,25 +619,19 @@ async function streamGemini(
     buffer = lines.pop() ?? '';
 
     for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line.startsWith('data:')) continue;
-      const dataStr = line.slice(5).trim();
-      if (!dataStr || dataStr === '[DONE]') continue;
-      try {
-        const json = JSON.parse(dataStr);
-        const parts = json?.candidates?.[0]?.content?.parts;
-        if (Array.isArray(parts)) {
-          for (const p of parts) {
-            if (p?.thought === true) continue;
-            if (typeof p?.text === 'string' && p.text.length > 0) {
-              fullText += p.text;
-              onChunk(fullText);
-            }
-          }
-        }
-      } catch {
-        // ignore partial SSE chunks
+      const delta = parseGeminiSseLine(rawLine);
+      if (delta) {
+        fullText += delta;
+        onChunk(fullText);
       }
+    }
+  }
+
+  if (buffer.trim()) {
+    const delta = parseGeminiSseLine(buffer);
+    if (delta) {
+      fullText += delta;
+      onChunk(fullText);
     }
   }
 
