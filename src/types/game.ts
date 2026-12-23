@@ -32,6 +32,7 @@ export interface ImageGenConfig {
 
 export type NarrativePerson = 'second' | 'third' | 'first';
 export type WritingStyle = 'plain' | 'classical';
+export type StoryLength = 'short' | 'medium' | 'long';
 export type BodyFontMode = 'serif' | 'sans';
 
 export type AmbientSoundMode = 'off' | 'rain' | 'wind' | 'furnace';
@@ -56,6 +57,8 @@ export interface ApiConfig {
   narrativePerson?: NarrativePerson;
   /** 正文文风：plain 通俗大白话（默认）/ classical 典雅古风 */
   writingStyle?: WritingStyle;
+  /** 单轮篇幅长度：short 精炼快速(400~600字) / medium 标准(600~900字，默认) / long 详尽长文(900~1300字) */
+  storyLength?: StoryLength;
   /** 正文字体：serif 古风宋体（默认）/ sans 清爽黑体 */
   bodyFont?: BodyFontMode;
   embedding: EmbeddingConfig;

@@ -29,6 +29,7 @@ export const DEFAULT_API_CONFIG: ApiConfig = {
   disableStreaming: false,
   narrativePerson: 'second',
   writingStyle: 'plain',
+  storyLength: 'medium',
   bodyFont: 'serif',
   embedding: { ...DEFAULT_EMBEDDING_CONFIG },
   imageGen: { ...DEFAULT_IMAGE_GEN_CONFIG },
@@ -197,6 +198,10 @@ export function loadApiConfig(): ApiConfig {
           ? parsed.narrativePerson
           : 'second',
       writingStyle: parsed?.writingStyle === 'classical' ? 'classical' : 'plain',
+      storyLength:
+        parsed?.storyLength === 'short' || parsed?.storyLength === 'long'
+          ? parsed.storyLength
+          : 'medium',
       bodyFont: parsed?.bodyFont === 'sans' ? 'sans' : 'serif',
       embedding: {
         ...DEFAULT_EMBEDDING_CONFIG,

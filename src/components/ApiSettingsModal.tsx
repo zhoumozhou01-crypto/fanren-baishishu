@@ -1,8 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Database,
   Eye,
   EyeOff,
@@ -61,6 +59,7 @@ import type {
   ImageGenKeySource,
   ImageGenProtocol,
   ImageGenSize,
+  StoryLength,
 } from '../types/game';
 
 interface Props {
@@ -80,6 +79,7 @@ function hydrateConfig(config: ApiConfig): ApiConfig {
         : 'second',
     ...config,
     writingStyle: config.writingStyle === 'classical' ? 'classical' : 'plain',
+    storyLength: config.storyLength === 'short' || config.storyLength === 'long' ? config.storyLength : 'medium',
     disableStreaming: Boolean(config.disableStreaming),
     bodyFont: config.bodyFont === 'sans' ? 'sans' : 'serif',
     embedding: {
@@ -110,8 +110,9 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
   const [showKey, setShowKey] = useState(false);
   const [showEmbKey, setShowEmbKey] = useState(false);
   const [showImgKey, setShowImgKey] = useState(false);
-  const [embExpanded, setEmbExpanded] = useState(false);
-  const [imgExpanded, setImgExpanded] = useState(false);
+  const [activeTab, setActiveTab] = useState<'chat' | 'embedding' | 'imageGen' | 'reading'>(() =>
+    initialSection === 'imageGen' ? 'imageGen' : 'chat'
+  );
   const [testing, setTesting] = useState(false);
   const [testingEmb, setTestingEmb] = useState(false);
   const [testingImg, setTestingImg] = useState(false);
@@ -126,7 +127,6 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
   const resultRef = useRef<HTMLDivElement | null>(null);
   const embResultRef = useRef<HTMLDivElement | null>(null);
-  const imgSectionRef = useRef<HTMLDivElement | null>(null);
   const imgResultRef = useRef<HTMLDivElement | null>(null);
 
   const [imgTestResult, setImgTestResult] = useState<{
@@ -163,18 +163,10 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
     chatModelFetcher.reset();
     embModelFetcher.reset();
     imgModelFetcher.reset();
-    setEmbExpanded(Boolean(hydrated.embedding.enabled));
-    const shouldExpandImg = initialSection === 'imageGen' || Boolean(hydrated.imageGen?.apiKey?.trim());
-    setImgExpanded(shouldExpandImg);
-    if (initialSection === 'imageGen') {
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          imgSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        });
-      });
-    }
+    setActiveTab(initialSection === 'imageGen' ? 'imageGen' : 'chat');
+    scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'auto' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, initialSection]);
 
   const scrollElementFullyIntoView = (el: HTMLDivElement | null) => {
     if (!el) return;
@@ -318,8 +310,8 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
       aria-label="模型与 API 配置中心"
     >
       <div className="glass-sheet modal-pop-in w-full max-w-lg max-h-[92dvh] flex flex-col rounded-t-3xl rounded-b-none sm:rounded-3xl overflow-hidden border border-[var(--glass-border)]">
-        {/* Header */}
-        <div className="glass-bar px-4 pt-2 pb-3 border-b border-[var(--glass-border)] flex flex-col gap-2">
+        {/* Header + 4-Segment Top Tabs */}
+        <div className="glass-bar px-4 pt-2 pb-3 border-b border-[var(--glass-border)] flex flex-col gap-2.5 shrink-0">
           <div className="ios-drag-handle" aria-hidden="true" />
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
@@ -337,6 +329,43 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
               <X className="w-5 h-5" />
             </button>
           </div>
+
+          <div
+            role="tablist"
+            aria-label="设置分类"
+            className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] font-sans-ui"
+          >
+            {(
+              [
+                { id: 'chat', label: '对话模型' },
+                { id: 'embedding', label: '向量记忆' },
+                { id: 'imageGen', label: '立绘生图' },
+                { id: 'reading', label: '阅读与音效' },
+              ] as const
+            ).map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={`settings-tab-${tab.id}`}
+                  onClick={() => {
+                    setActiveTab(tab.id);
+                    scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+                  }}
+                  className={`py-1.5 px-1 rounded-lg text-[11px] font-semibold tracking-tight transition-all whitespace-nowrap truncate ${
+                    active
+                      ? 'bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] shadow-sm'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Body */}
@@ -344,6 +373,8 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
           ref={scrollBodyRef}
           className="flex-1 overflow-y-auto overscroll-contain px-4 pt-4 pb-8 space-y-4 font-sans-ui text-sm"
         >
+          {activeTab === 'chat' && (
+            <>
           {/* Privacy note */}
           <div className="flex items-start gap-2 rounded-xl px-3 py-2.5 bg-[var(--accent-gold-soft)] border border-[var(--accent-gold-border)] text-xs text-[var(--text-secondary)]">
             <ShieldCheck className="w-4 h-4 text-[var(--accent-gold)] shrink-0 mt-0.5" />
@@ -570,140 +601,6 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
             </label>
           </div>
 
-          {/* Narrative person */}
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="text-xs font-medium text-[var(--text-secondary)]">叙事人称</label>
-              <span className="text-[10px] text-[var(--text-muted)]">控制剧情旁白称呼主角的方式</span>
-            </div>
-            <div
-              role="radiogroup"
-              aria-label="叙事人称"
-              data-testid="narrative-person-group"
-              className="grid grid-cols-3 gap-1.5"
-            >
-              {(
-                [
-                  { id: 'second', label: '第二人称', sub: '你 · 推荐' },
-                  { id: 'third', label: '第三人称', sub: '他/她' },
-                  { id: 'first', label: '第一人称', sub: '我' },
-                ] as const
-              ).map((opt) => {
-                const active = (draft.narrativePerson ?? 'second') === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    data-person={opt.id}
-                    onClick={() => setDraft((prev) => ({ ...prev, narrativePerson: opt.id }))}
-                    className={`min-w-0 px-1.5 py-2 rounded-xl border text-center cursor-pointer touch-manipulation select-none transition ${
-                      active
-                        ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    <div className="pointer-events-none text-[11px] font-bold leading-tight truncate">{opt.label}</div>
-                    <div className="pointer-events-none text-[10px] leading-tight opacity-85 truncate">{opt.sub}</div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Writing style */}
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="text-xs font-medium text-[var(--text-secondary)]">正文文风</label>
-              <span className="text-[10px] text-[var(--text-muted)]">控制剧情正文的写作风格</span>
-            </div>
-            <div
-              role="radiogroup"
-              aria-label="正文文风"
-              data-testid="writing-style-group"
-              className="grid grid-cols-2 gap-1.5"
-            >
-              {(
-                [
-                  { id: 'plain', label: '通俗大白话（推荐）', sub: '一眼看懂，直接讲透' },
-                  { id: 'classical', label: '典雅古风', sub: '白描冷峻仙侠风' },
-                ] as const
-              ).map((opt) => {
-                const active = (draft.writingStyle ?? 'plain') === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    data-style={opt.id}
-                    onClick={() => setDraft((prev) => ({ ...prev, writingStyle: opt.id }))}
-                    className={`min-w-0 px-2 py-2 rounded-xl border text-center cursor-pointer touch-manipulation select-none transition ${
-                      active
-                        ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    <div className="pointer-events-none text-[11px] font-bold leading-tight truncate">{opt.label}</div>
-                    <div className="pointer-events-none text-[10px] leading-tight opacity-85 truncate">{opt.sub}</div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Body font */}
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="text-xs font-medium text-[var(--text-secondary)]">正文字体</label>
-              <span className="text-[10px] text-[var(--text-muted)]">仅切换阅读字体，不影响玩法</span>
-            </div>
-            <div
-              role="radiogroup"
-              aria-label="正文字体"
-              data-testid="body-font-group"
-              className="grid grid-cols-2 gap-1.5"
-            >
-              {(
-                [
-                  { id: 'serif', label: '古风宋体（默认）', sub: '古典沉浸，韵味悠长' },
-                  { id: 'sans', label: '清爽黑体', sub: '清晰利落，护眼易读' },
-                ] as const
-              ).map((opt) => {
-                const active = (draft.bodyFont ?? 'serif') === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    data-font={opt.id}
-                    onClick={() => setDraft((prev) => ({ ...prev, bodyFont: opt.id }))}
-                    className={`min-w-0 px-2 py-2 rounded-xl border text-center cursor-pointer touch-manipulation select-none transition ${
-                      active
-                        ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    <div
-                      className="pointer-events-none text-[11px] font-bold leading-tight truncate"
-                      style={{
-                        fontFamily:
-                          opt.id === 'sans'
-                            ? '-apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif'
-                            : '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", Georgia, serif',
-                      }}
-                    >
-                      {opt.label}
-                    </div>
-                    <div className="pointer-events-none text-[10px] leading-tight opacity-85 truncate">{opt.sub}</div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
           {/* Test connection */}
           <div className="pt-1">
             <button
@@ -746,16 +643,12 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
               </div>
             )}
           </div>
+            </>
+          )}
 
-          {/* Memory & Embedding Collapsible Section */}
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setEmbExpanded((v) => !v)}
-              className="w-full px-3.5 py-3 flex items-center justify-between text-left"
-              aria-expanded={embExpanded}
-            >
-              <div className="flex items-center gap-2 min-w-0">
+          {activeTab === 'embedding' && (
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 overflow-hidden">
+              <div className="px-3.5 py-3 flex items-center gap-2 min-w-0">
                 <Database className="w-4 h-4 text-[var(--accent-gold)] shrink-0" />
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-[var(--text-primary)]">
@@ -768,14 +661,6 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
                   </div>
                 </div>
               </div>
-              {embExpanded ? (
-                <ChevronUp className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
-              ) : (
-                <ChevronDown className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
-              )}
-            </button>
-
-            {embExpanded && (
               <div className="px-3.5 pb-4 pt-1 border-t border-[var(--border-subtle)] space-y-3.5">
                 {/* Enable toggle */}
                 <label className="flex items-center justify-between gap-2 pt-2 cursor-pointer">
@@ -1030,21 +915,15 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
                   )}
                 </div>
               </div>
-            )}
-          </div>
-          {/* Collapsible Portrait Image Generation API Section */}
-          <div
-            ref={imgSectionRef}
-            data-testid="image-gen-settings-section"
-            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/70 overflow-hidden"
-          >
-            <button
-              type="button"
-              data-testid="toggle-image-gen-section"
-              onClick={() => setImgExpanded((v) => !v)}
-              className="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-surface-2)] transition"
+            </div>
+          )}
+
+          {activeTab === 'imageGen' && (
+            <div
+              data-testid="image-gen-settings-section"
+              className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/70 overflow-hidden"
             >
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="px-3.5 py-3 flex items-center gap-2 min-w-0">
                 <Palette className="w-4 h-4 text-[var(--accent-gold)] shrink-0" />
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-[var(--text-primary)] truncate">
@@ -1055,14 +934,6 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
                   </div>
                 </div>
               </div>
-              {imgExpanded ? (
-                <ChevronUp className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
-              ) : (
-                <ChevronDown className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
-              )}
-            </button>
-
-            {imgExpanded && (
               <div className="px-3 pb-3 pt-2 border-t border-[var(--border-subtle)] space-y-3">
                 {/* Protocol */}
                 <div>
@@ -1329,8 +1200,188 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
                   )}
                 </div>
               </div>
-            )}
+            </div>
+          )}
+
+          {activeTab === 'reading' && (
+            <>
+          {/* Narrative person */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs font-medium text-[var(--text-secondary)]">叙事人称</label>
+              <span className="text-[10px] text-[var(--text-muted)]">控制剧情旁白称呼主角的方式</span>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="叙事人称"
+              data-testid="narrative-person-group"
+              className="grid grid-cols-3 gap-1.5"
+            >
+              {(
+                [
+                  { id: 'second', label: '第二人称', sub: '你 · 推荐' },
+                  { id: 'third', label: '第三人称', sub: '他/她' },
+                  { id: 'first', label: '第一人称', sub: '我' },
+                ] as const
+              ).map((opt) => {
+                const active = (draft.narrativePerson ?? 'second') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    data-person={opt.id}
+                    onClick={() => setDraft((prev) => ({ ...prev, narrativePerson: opt.id }))}
+                    className={`min-w-0 px-1.5 py-2 rounded-xl border text-center cursor-pointer touch-manipulation select-none transition ${
+                      active
+                        ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    <div className="pointer-events-none text-[11px] font-bold leading-tight truncate">{opt.label}</div>
+                    <div className="pointer-events-none text-[10px] leading-tight opacity-85 truncate">{opt.sub}</div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
+
+          {/* Writing style */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs font-medium text-[var(--text-secondary)]">正文文风</label>
+              <span className="text-[10px] text-[var(--text-muted)]">控制剧情正文的写作风格</span>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="正文文风"
+              data-testid="writing-style-group"
+              className="grid grid-cols-2 gap-1.5"
+            >
+              {(
+                [
+                  { id: 'plain', label: '通俗大白话（推荐）', sub: '一眼看懂，直接讲透' },
+                  { id: 'classical', label: '典雅古风', sub: '白描冷峻仙侠风' },
+                ] as const
+              ).map((opt) => {
+                const active = (draft.writingStyle ?? 'plain') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    data-style={opt.id}
+                    onClick={() => setDraft((prev) => ({ ...prev, writingStyle: opt.id }))}
+                    className={`min-w-0 px-2 py-2 rounded-xl border text-center cursor-pointer touch-manipulation select-none transition ${
+                      active
+                        ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    <div className="pointer-events-none text-[11px] font-bold leading-tight truncate">{opt.label}</div>
+                    <div className="pointer-events-none text-[10px] leading-tight opacity-85 truncate">{opt.sub}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Story length */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs font-medium text-[var(--text-secondary)]">单轮篇幅长度</label>
+              <span className="text-[10px] text-[var(--text-muted)]">控制每回合剧情字数与出字速度</span>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="单轮篇幅长度"
+              data-testid="story-length-group"
+              className="grid grid-cols-3 gap-2"
+            >
+              {(
+                [
+                  { id: 'short', title: '精炼快速', sub: '约 400～600 字', hint: '出字更快 · 省 Token' },
+                  { id: 'medium', title: '标准', sub: '约 600～900 字', hint: '均衡节奏 · 默认' },
+                  { id: 'long', title: '详尽长文', sub: '约 900～1300 字', hint: '细节更丰富' },
+                ] as const
+              ).map((opt) => {
+                const active = (draft.storyLength ?? 'medium') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    data-testid={`story-length-${opt.id}`}
+                    onClick={() => setDraft((prev) => ({ ...prev, storyLength: opt.id as StoryLength }))}
+                    className={`px-2 py-2 rounded-xl border text-left transition flex flex-col gap-0.5 ${
+                      active
+                        ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)] hover:border-[var(--accent-gold-border)]'
+                    }`}
+                  >
+                    <div className="pointer-events-none text-xs font-semibold leading-tight truncate">{opt.title}</div>
+                    <div className="pointer-events-none text-[10px] leading-tight opacity-90 truncate">{opt.sub}</div>
+                    <div className="pointer-events-none text-[9px] leading-tight opacity-70 truncate">{opt.hint}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Body font */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs font-medium text-[var(--text-secondary)]">正文字体</label>
+              <span className="text-[10px] text-[var(--text-muted)]">仅切换阅读字体，不影响玩法</span>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="正文字体"
+              data-testid="body-font-group"
+              className="grid grid-cols-2 gap-1.5"
+            >
+              {(
+                [
+                  { id: 'serif', label: '古风宋体（默认）', sub: '古典沉浸，韵味悠长' },
+                  { id: 'sans', label: '清爽黑体', sub: '清晰利落，护眼易读' },
+                ] as const
+              ).map((opt) => {
+                const active = (draft.bodyFont ?? 'serif') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    data-font={opt.id}
+                    onClick={() => setDraft((prev) => ({ ...prev, bodyFont: opt.id }))}
+                    className={`min-w-0 px-2 py-2 rounded-xl border text-center cursor-pointer touch-manipulation select-none transition ${
+                      active
+                        ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    <div
+                      className="pointer-events-none text-[11px] font-bold leading-tight truncate"
+                      style={{
+                        fontFamily:
+                          opt.id === 'sans'
+                            ? '-apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif'
+                            : '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", Georgia, serif',
+                      }}
+                    >
+                      {opt.label}
+                    </div>
+                    <div className="pointer-events-none text-[10px] leading-tight opacity-85 truncate">{opt.sub}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Ancient Audio & Ambient Sound Section */}
           <div
             data-testid="audio-settings-section"
@@ -1496,6 +1547,8 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
                 </div>
               )}
             </div>
+          )}
+            </>
           )}
         </div>
 

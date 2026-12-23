@@ -413,7 +413,8 @@ export const GamePlay: React.FC<Props> = ({
             recalled: retrieval.recalled,
           },
           apiConfig.narrativePerson,
-          apiConfig.writingStyle
+          apiConfig.writingStyle,
+          apiConfig.storyLength
         );
         const chatMsgs = appendFormatReminder(
           isOpening
@@ -429,7 +430,8 @@ export const GamePlay: React.FC<Props> = ({
             hp: workingSave.state.hp,
             maxHp: workingSave.state.maxHp,
             actionText: isOpening ? '' : actionText,
-          }) ? THREE_EXITS_TAIL_REMINDER : ''
+          }) ? THREE_EXITS_TAIL_REMINDER : '',
+          apiConfig.storyLength
         );
         fullRaw = await streamCompletion(
           apiConfig,

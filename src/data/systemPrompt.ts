@@ -10,7 +10,7 @@ import {
   STATIC_OUTPUT_PROTOCOL_PREFIX,
 } from './worldbook';
 import { MEMORY_CATEGORY_META, type ScoredMemoryItem } from '../services/memoryRag';
-import type { MemoryItem, NarrativePerson, SaveSlot, WritingStyle } from '../types/game';
+import type { MemoryItem, NarrativePerson, SaveSlot, StoryLength, WritingStyle } from '../types/game';
 import { buildActiveEventsContext } from '../services/worldEvents';
 import { buildNpcsContext } from '../services/npcBook';
 import { buildWorldYearContext, resolveWorldYear } from '../services/chronicle';
@@ -196,14 +196,15 @@ export function buildSystemPrompt(
   save: SaveSlot,
   memoryContext?: PromptMemoryContext,
   narrativePerson?: NarrativePerson,
-  writingStyle?: WritingStyle
+  writingStyle?: WritingStyle,
+  storyLength?: StoryLength
 ): string {
   return `${SYSTEM_PROMPT_STATIC_PREFIX}
 ${buildDynamicContextBlock(save, memoryContext)}
 
 ${buildPersonRule(narrativePerson, save.state.identity.gender)}
 
-${buildStyleRule(writingStyle)}`;
+${buildStyleRule(writingStyle, storyLength)}`;
 }
 
 export function buildChatMessages(save: SaveSlot, maxTurns = 6): ChatMessage[] {
@@ -227,9 +228,10 @@ export function appendFormatReminder(
   narrativePerson?: NarrativePerson,
   gender?: string,
   writingStyle?: WritingStyle,
-  extraReminder = ''
+  extraReminder = '',
+  storyLength?: StoryLength
 ): ChatMessage[] {
-  const reminder = `（${GAME_STATE_FORMAT_REMINDER.slice(1, -1)}${shortPersonRule(narrativePerson, gender)}${styleTailReminder(writingStyle)}${extraReminder}）`;
+  const reminder = `（${GAME_STATE_FORMAT_REMINDER.slice(1, -1)}${shortPersonRule(narrativePerson, gender)}${styleTailReminder(writingStyle, storyLength)}${extraReminder}）`;
   const out = messages.map((m) => ({ ...m }));
   const last = out[out.length - 1];
   if (last && last.role === 'user') {
@@ -258,10 +260,25 @@ export const PLAIN_STYLE_RULE_BLOCK = `【通俗大白话网文风铁律】
 export const PLAIN_STYLE_TAIL_REMINDER =
   '正文用通俗直白的大白话网文风，把事情和关键信息直接讲透、不打哑谜，约 600~1000 字，每段 2~3 句；大白话推进实质修仙进展，多写现场对话与具体招数、少转述琐事；节奏张弛有度，严禁没事找事（刚摆平麻烦或闭关休整时允许安稳推进数月/数载收获进展，仅在险境或机缘当头时留紧迫悬念）；勿以「你没有…」起手，勿堆砌「骤然」「微微」等口水词，勿写战报说明腔或【真实判定】。';
 
-export function buildStyleRule(style: unknown): string {
-  return normalizeWritingStyle(style) === 'classical' ? STYLE_RULE_BLOCK : PLAIN_STYLE_RULE_BLOCK;
+export function normalizeStoryLength(v: unknown): StoryLength {
+  return v === 'short' || v === 'long' ? v : 'medium';
 }
 
-export function styleTailReminder(style: unknown): string {
-  return normalizeWritingStyle(style) === 'classical' ? STYLE_TAIL_REMINDER : PLAIN_STYLE_TAIL_REMINDER;
+export function getStoryLengthRange(v: unknown): string {
+  const len = normalizeStoryLength(v);
+  if (len === 'short') return '400~600';
+  if (len === 'long') return '900~1300';
+  return '600~900';
+}
+
+export function buildStyleRule(style: unknown, storyLength?: unknown): string {
+  const range = getStoryLengthRange(storyLength);
+  const base = normalizeWritingStyle(style) === 'classical' ? STYLE_RULE_BLOCK : PLAIN_STYLE_RULE_BLOCK;
+  return base.replace(/600~1000/g, range);
+}
+
+export function styleTailReminder(style: unknown, storyLength?: unknown): string {
+  const range = getStoryLengthRange(storyLength);
+  const base = normalizeWritingStyle(style) === 'classical' ? STYLE_TAIL_REMINDER : PLAIN_STYLE_TAIL_REMINDER;
+  return base.replace(/600~1000/g, range);
 }
