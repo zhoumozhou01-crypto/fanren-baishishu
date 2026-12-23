@@ -3,7 +3,8 @@ export const MAIN_CHAT_MAX_OUTPUT_TOKENS = 4096;
 
 import { clampCardLifespan, deriveQualityByRealm } from '../data/worldRules';
 import type { ApiConfig, ApiProtocol, BackgroundCard } from '../types/game';
-import { fetchWithNativeFallback } from './nativeFetch';
+import { Capacitor } from '@capacitor/core';
+import { fetchWithNativeFallback, isAbortError, requestViaCapacitorHttp } from './nativeFetch';
 import type { ChatMessage } from '../data/systemPrompt';
 
 export interface ApiPreset {
@@ -153,15 +154,114 @@ export async function streamCompletion(
   return streamOpenAI(config, systemPrompt, messages, onChunk, signal);
 }
 
-async function streamOpenAI(
-  config: ApiConfig,
-  systemPrompt: string,
-  messages: ChatMessage[],
+function isNativeCorsOrNetworkError(err: unknown, signal?: AbortSignal): boolean {
+  if (!Capacitor.isNativePlatform()) return false;
+  if (signal?.aborted || isAbortError(err)) return false;
+  if (err instanceof TypeError) return true;
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  return (
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('load failed') ||
+    msg.includes('cors')
+  );
+}
+
+function extractOpenAIMessageText(rawText: string): string {
+  const json = JSON.parse(rawText);
+  const msg = json?.choices?.[0]?.message;
+  if (typeof msg?.content === 'string' && msg.content.length > 0) {
+    return msg.content;
+  }
+  if (Array.isArray(msg?.content)) {
+    const joined = msg.content
+      .map((part: any) => (typeof part?.text === 'string' ? part.text : ''))
+      .join('');
+    if (joined) return joined;
+  }
+  if (typeof msg?.reasoning_content === 'string' && msg.reasoning_content.length > 0) {
+    return msg.reasoning_content;
+  }
+  if (typeof json?.choices?.[0]?.text === 'string') {
+    return json.choices[0].text;
+  }
+  return '';
+}
+
+function extractGeminiMessageText(rawText: string): string {
+  const json = JSON.parse(rawText);
+  const parts = json?.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return '';
+  return parts.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join('');
+}
+
+async function emitSmoothly(
+  fullText: string,
   onChunk: (fullTextSoFar: string) => void,
   signal?: AbortSignal
 ): Promise<string> {
+  if (!fullText) return '';
+  const total = fullText.length;
+  // 控制总渲染时长在 ~0.9s 以内，既平滑逐段呈现又不拖慢体验
+  const step = Math.max(24, Math.ceil(total / 48));
+  for (let end = step; end < total; end += step) {
+    if (signal?.aborted) {
+      const abortErr = new Error('The operation was aborted.');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+    onChunk(fullText.slice(0, end));
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 16));
+  }
+  if (signal?.aborted) {
+    const abortErr = new Error('The operation was aborted.');
+    abortErr.name = 'AbortError';
+    throw abortErr;
+  }
+  onChunk(fullText);
+  return fullText;
+}
+
+/** 非流式单次请求（支持安卓原生 CORS 回退，用于 AI 抽卡等场景） */
+async function completeNonStreaming(
+  config: ApiConfig,
+  systemPrompt: string,
+  messages: ChatMessage[],
+  signal?: AbortSignal,
+  directNative = false
+): Promise<string> {
+  const doReq = directNative ? requestViaCapacitorHttp : fetchWithNativeFallback;
+  if (config.protocol === 'gemini') {
+    const base = trimSlash(config.baseUrl || 'https://generativelanguage.googleapis.com/v1beta');
+    const modelId = config.model.trim().replace(/^models\//, '');
+    const endpoint = `${base}/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(config.apiKey.trim())}`;
+    const contents = messages.map((m) => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: m.content }],
+    }));
+    const resp = await doReq(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents,
+        generationConfig: {
+          temperature: config.temperature,
+          maxOutputTokens: MAIN_CHAT_MAX_OUTPUT_TOKENS,
+        },
+      }),
+      signal,
+    });
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      throw new Error(`Gemini 接口请求失败：${formatHttpError(resp.status, errText, resp.statusText)}`);
+    }
+    const rawText = await resp.text();
+    return extractGeminiMessageText(rawText);
+  }
+
   const endpoint = `${trimSlash(config.baseUrl)}/chat/completions`;
-  const resp = await fetch(endpoint, {
+  const resp = await doReq(endpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -171,7 +271,7 @@ async function streamOpenAI(
       model: config.model.trim(),
       temperature: config.temperature,
       max_tokens: MAIN_CHAT_MAX_OUTPUT_TOKENS,
-      stream: true,
+      stream: false,
       messages: [
         { role: 'system', content: systemPrompt },
         ...messages.map((m) => ({ role: m.role, content: m.content })),
@@ -179,6 +279,49 @@ async function streamOpenAI(
     }),
     signal,
   });
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    throw new Error(`接口请求失败：${formatHttpError(resp.status, errText, resp.statusText)}`);
+  }
+  const rawText = await resp.text();
+  return extractOpenAIMessageText(rawText);
+}
+
+async function streamOpenAI(
+  config: ApiConfig,
+  systemPrompt: string,
+  messages: ChatMessage[],
+  onChunk: (fullTextSoFar: string) => void,
+  signal?: AbortSignal
+): Promise<string> {
+  const endpoint = `${trimSlash(config.baseUrl)}/chat/completions`;
+  let resp: Response;
+  try {
+    resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${config.apiKey.trim()}`,
+      },
+      body: JSON.stringify({
+        model: config.model.trim(),
+        temperature: config.temperature,
+        max_tokens: MAIN_CHAT_MAX_OUTPUT_TOKENS,
+        stream: true,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          ...messages.map((m) => ({ role: m.role, content: m.content })),
+        ],
+      }),
+      signal,
+    });
+  } catch (err) {
+    if (isNativeCorsOrNetworkError(err, signal)) {
+      const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, true);
+      return emitSmoothly(fullText, onChunk, signal);
+    }
+    throw err;
+  }
 
   if (!resp.ok) {
     const errText = await resp.text().catch(() => '');
@@ -241,23 +384,32 @@ async function streamGemini(
     parts: [{ text: m.content }],
   }));
 
-  const resp = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      systemInstruction: {
-        parts: [{ text: systemPrompt }],
+  let resp: Response;
+  try {
+    resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
       },
-      contents,
-      generationConfig: {
-        temperature: config.temperature,
-        maxOutputTokens: MAIN_CHAT_MAX_OUTPUT_TOKENS,
-      },
-    }),
-    signal,
-  });
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: systemPrompt }],
+        },
+        contents,
+        generationConfig: {
+          temperature: config.temperature,
+          maxOutputTokens: MAIN_CHAT_MAX_OUTPUT_TOKENS,
+        },
+      }),
+      signal,
+    });
+  } catch (err) {
+    if (isNativeCorsOrNetworkError(err, signal)) {
+      const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, true);
+      return emitSmoothly(fullText, onChunk, signal);
+    }
+    throw err;
+  }
 
   if (!resp.ok) {
     const errText = await resp.text().catch(() => '');
@@ -419,14 +571,10 @@ export async function generateBackgroundsWithAI(config: ApiConfig): Promise<Back
     : `天快黑了，山里刮起冷风，${fallbackSubject}揣着黑书走进镇口，眼看一场变故正要找上门。`;
 
   try {
-    let raw = '';
-    await streamCompletion(
+    const raw = await completeNonStreaming(
       config,
       sys,
-      [{ role: 'user', content: '请生成 6 张截然不同的东方古典暗黑仙侠第一世背景卡 JSON 数组。' }],
-      (t) => {
-        raw = t;
-      }
+      [{ role: 'user', content: '请生成 6 张截然不同的东方古典暗黑仙侠第一世背景卡 JSON 数组。' }]
     );
     const cleaned = raw.replace(/^```(?:json)?s*/i, '').replace(/s*```$/i, '').trim();
     const s = cleaned.indexOf('[');
