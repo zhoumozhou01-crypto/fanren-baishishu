@@ -197,7 +197,10 @@ function extractGeminiMessageText(rawText: string): string {
   const json = JSON.parse(rawText);
   const parts = json?.candidates?.[0]?.content?.parts;
   if (!Array.isArray(parts)) return '';
-  return parts.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join('');
+  return parts
+    .filter((p: any) => p?.thought !== true && typeof p?.text === 'string')
+    .map((p: any) => p.text)
+    .join('');
 }
 
 async function emitSmoothly(
@@ -505,6 +508,7 @@ async function streamGemini(
         const parts = json?.candidates?.[0]?.content?.parts;
         if (Array.isArray(parts)) {
           for (const p of parts) {
+            if (p?.thought === true) continue;
             if (typeof p?.text === 'string' && p.text.length > 0) {
               fullText += p.text;
               onChunk(fullText);
@@ -826,7 +830,12 @@ function extractRepairContent(text: string, isGemini: boolean): string {
         const c = j?.choices?.[0]?.delta?.content ?? j?.choices?.[0]?.message?.content;
         if (typeof c === 'string') parts.push(c);
         const ps = j?.candidates?.[0]?.content?.parts;
-        if (Array.isArray(ps)) for (const p of ps) if (typeof p?.text === 'string') parts.push(p.text);
+        if (Array.isArray(ps)) {
+          for (const p of ps) {
+            if (p?.thought === true) continue;
+            if (typeof p?.text === 'string') parts.push(p.text);
+          }
+        }
       } catch {
         // ignore
       }
@@ -839,7 +848,12 @@ function extractRepairContent(text: string, isGemini: boolean): string {
   }
   if (isGemini) {
     const ps = json?.candidates?.[0]?.content?.parts;
-    const out = Array.isArray(ps) ? ps.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join('') : '';
+    const out = Array.isArray(ps)
+      ? ps
+          .filter((p: any) => p?.thought !== true && typeof p?.text === 'string')
+          .map((p: any) => p.text)
+          .join('')
+      : '';
     if (!out && json?.candidates?.[0]?.finishReason) {
       throw new Error('Gemini 补抽未返回内容（finishReason: ' + json.candidates[0].finishReason + '）');
     }
