@@ -30,6 +30,8 @@ interface Props {
   state: CharacterState;
   settlement: SettlementData;
   onConfirmNextLife: (plan: ReincarnationPurchasePlan) => void;
+  /** 正在推演跨世演化（按钮显示轻柔提示并禁止重复点击） */
+  evolving?: boolean;
   onReviewStory?: () => void;
   onExportBackup?: () => Promise<void> | void;
   onOpenPoster?: () => void;
@@ -40,6 +42,7 @@ export const ReincarnationModal: React.FC<Props> = ({
   state,
   settlement,
   onConfirmNextLife,
+  evolving = false,
   onReviewStory,
   onExportBackup,
   onOpenPoster,
@@ -546,7 +549,11 @@ export const ReincarnationModal: React.FC<Props> = ({
           >
             <button
               type="button"
-              onClick={() =>
+              disabled={evolving}
+              aria-busy={evolving}
+              data-testid="reincarnation-confirm"
+              onClick={() => {
+                if (evolving) return;
                 onConfirmNextLife({
                   aptitudeIndex: aptIdx,
                   comprehensionIndex: compIdx,
@@ -555,12 +562,14 @@ export const ReincarnationModal: React.FC<Props> = ({
                   singleLifeOptions: singleOpts,
                   singleLifeNotes: singleNotes,
                   remainingPoints: remaining,
-                })
-              }
+                });
+              }}
               className="w-full sm:w-auto py-2.5 px-4 rounded-2xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold text-[13px] whitespace-nowrap flex items-center justify-center gap-1.5 shadow-md active:scale-[0.98] transition"
             >
               <BookOpenCheck className="w-4 h-4 shrink-0" />
-              {isHundredth
+              {evolving ? (
+                <span data-testid="reincarnation-evolving" className="animate-pulse">正在推演数十载沧海桑田…</span>
+              ) : isHundredth
                 ? '合上终页 · 见证百世终局'
                 : `翻开下一页，开启第 ${state.lifeNumber + 1} 世`}
               <ArrowRight className="w-4 h-4 shrink-0" />

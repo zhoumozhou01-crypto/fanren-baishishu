@@ -10,8 +10,10 @@ import {
   STATIC_OUTPUT_PROTOCOL_PREFIX,
 } from './worldbook';
 import { MEMORY_CATEGORY_META, type ScoredMemoryItem } from '../services/memoryRag';
-import type { MemoryItem, NarrativePerson, SaveSlot, StoryLength, WorldbookMode, WritingStyle } from '../types/game';
+import type { FateRollResult, MemoryItem, NarrativePerson, SaveSlot, StoryLength, WorldbookMode, WritingStyle } from '../types/game';
 import { buildWorldbookPrefix, type WorldbookModuleName } from './worldbookModules';
+import { effectiveVisibility, normalizeKnownBy } from '../services/memoryDb';
+import { formatFateDicePromptBlock } from '../services/fateDice';
 import { buildActiveEventsContext } from '../services/worldEvents';
 import { buildNpcsContext } from '../services/npcBook';
 import { buildWorldYearContext, resolveWorldYear } from '../services/chronicle';
@@ -55,12 +57,23 @@ function shortenResolvedMemoryContent(content: string): string {
   return kept.replace(/[，、：\s]+$/, '') + '……';
 }
 
+/** 信息差前缀：secret / known_by 才标注，public 不加前缀以省字数 */
+export function visibilityPrefixForPrompt(m: Pick<MemoryItem, 'visibility' | 'knownBy'>): string {
+  const vis = effectiveVisibility(m);
+  if (vis === 'secret') return '[仅主角独知·严禁NPC未获告知便知晓] ';
+  if (vis === 'known_by') {
+    const kb = normalizeKnownBy(m.knownBy);
+    return kb.length > 0 ? `[仅知情者：${kb.join('、')}] ` : '[仅少数知情者知晓·其他NPC不知] ';
+  }
+  return '';
+}
+
 function formatMemoryLineForPrompt(m: MemoryItem): string {
   const cat = MEMORY_CATEGORY_META[m.category]?.label ?? '记事';
   const resolved = m.status === 'resolved';
   const st = resolved ? '【已了结】' : '';
   const content = resolved ? shortenResolvedMemoryContent(m.content) : m.content;
-  return `- [第${m.lifeNumber}世 · ${cat}] ${m.title}${st}：${content}`;
+  return `- [第${m.lifeNumber}世 · ${cat}] ${visibilityPrefixForPrompt(m)}${m.title}${st}：${content}`;
 }
 
 const PAST_LIFE_ARCHIVE_TITLE_RE = /^第\s*(\d+)\s*世生平纪要$/;
@@ -97,9 +110,15 @@ function dedupePastLifeArchiveMemory(
   return { ...m, content: extras.join('') };
 }
 
+export interface DynamicContextOptions {
+  /** 本回合暗骰结果（纯本地）；null/undefined 表示本回合未触发 */
+  fateRoll?: FateRollResult | null;
+}
+
 export function buildDynamicContextBlock(
   save: SaveSlot,
-  memoryContext?: PromptMemoryContext
+  memoryContext?: PromptMemoryContext,
+  dynamicOptions?: DynamicContextOptions
 ): string {
   const s = save.state;
   const apt = APTITUDE_TIERS[s.heritage.aptitudeIndex]?.name ?? '凡品下';
@@ -200,13 +219,14 @@ export function buildDynamicContextBlock(
   const compressedForPrompt = compressOldMessages(save, 14);
   const worldYear = resolveWorldYear(save);
   const worldYearLine = buildWorldYearContext(worldYear, save.eraChronicles, s.lifeNumber);
+  const evolutionBlock = buildCrossLifeEvolutionOpeningBlock(save);
 
   return `
 ---
 
 # 十、当前局势动态上下文（每次推演实时刷新）
 
-${worldYearLine}
+${worldYearLine}${evolutionBlock}
 
 【当前角色八大核心属性实时快照】
 1. 当前世数：第 ${s.lifeNumber} 世 / 100 世（${formatYearInline(worldYear)}）
@@ -227,6 +247,10 @@ ${pinnedMemoriesText}
 ${relationLinesText}【检索到的前尘与当世记忆】
 ${recalledMemoriesText}
 
+【信息差铁律】
+NPC 只能基于 public（未标注）记忆、或自己名字列在「仅知情者」中的记忆来行动与说话；标注「仅主角独知」的记忆，其他任何 NPC 在未被告知或未亲眼撞破前都不得知晓、暗示或据此行动。
+若主角当场泄露秘密或被撞破，请在 memory_updates 中更新该记忆（按原标题），并写 "visibility": "known_by" 与 "knownBy": ["知情NPC名"]，若已传开则写 "visibility": "public"。
+
 【前世纪要与早年压缩记忆】
 ${pastLivesText}${compressedForPrompt ? `\n\n本世早年压缩纪要：\n${compressedForPrompt}` : ''}
 
@@ -239,7 +263,24 @@ memory_updates 每条可附带可选字段：entities（相关实体名数组）
 
 【正文排版建议】
 正文中人物说话请使用中文双引号“……”；对重要人名、境界、功法宝物、关键线索与交易数额可适度使用 **重点** 或【专名】标注（每段控制在 2~5 处，保持古典克制质感）。
-3~4 个行动选项只能写在 <game_state> 的 choices 数组中，**严禁在剧情正文里写出【……你决定：】或 1. 2. 3. 4. 行动选项列表**。${buildActiveEventsContext(save.worldEvents, s.lifeNumber)}${buildNpcsContext(save.npcs, s.lifeNumber)}`;
+3~4 个行动选项只能写在 <game_state> 的 choices 数组中，**严禁在剧情正文里写出【……你决定：】或 1. 2. 3. 4. 行动选项列表**。${buildActiveEventsContext(save.worldEvents, s.lifeNumber)}${buildNpcsContext(save.npcs, s.lifeNumber)}${
+    dynamicOptions?.fateRoll ? `\n\n${formatFateDicePromptBlock(dynamicOptions.fateRoll)}` : ''
+  }`;
+}
+
+/** 新一世前 3 回合注入跨世演化摘要与关键故人变迁（精简 200 字内） */
+export function buildCrossLifeEvolutionOpeningBlock(save: SaveSlot): string {
+  const life = save.state?.lifeNumber ?? 1;
+  if (life <= 1) return '';
+  const turnsSoFar = (save.messages ?? []).filter((m) => m.role === 'assistant').length;
+  if (turnsSoFar >= 3) return '';
+  const chronicle = [...(save.eraChronicles ?? [])].reverse().find((c) => c.lifeNumber === life);
+  if (!chronicle || !chronicle.evolutionSource) return '';
+  const notes = (chronicle.evolutionNpcNotes ?? []).filter(Boolean);
+  let body = `沧海桑田：${chronicle.text}`;
+  if (notes.length > 0) body += `\n故人：${notes.join('；')}`;
+  if (body.length > 200) body = body.slice(0, 199) + '…';
+  return `\n【跨世演化 · 前世之后的江湖变迁（本世开篇参考）】\n${body}`;
 }
 
 function formatYearInline(year: number): string {
@@ -312,11 +353,12 @@ export function buildSystemPrompt(
   narrativePerson?: NarrativePerson,
   writingStyle?: WritingStyle,
   storyLength?: StoryLength,
-  worldbookOptions?: WorldbookPromptOptions
+  worldbookOptions?: WorldbookPromptOptions,
+  dynamicOptions?: DynamicContextOptions
 ): string {
   const prefix = buildWorldbookPrefixForTurn(save, memoryContext, worldbookOptions).text;
   return `${prefix}
-${buildDynamicContextBlock(save, memoryContext)}
+${buildDynamicContextBlock(save, memoryContext, dynamicOptions)}
 
 ${buildPersonRule(narrativePerson, save.state.identity.gender)}
 
@@ -339,7 +381,7 @@ export function buildChatMessages(save: SaveSlot, maxTurns = 6): ChatMessage[] {
 
 /** 末尾轻量格式提醒：附加在发给模型的最后一条用户消息尾部（不改动静态世界书前缀，不影响 Prompt Caching） */
 export const GAME_STATE_FORMAT_REMINDER =
-  '（文末必须严格输出合法 JSON 格式的 <game_state>...</game_state>，字符串内双引号需转义，不要用 Markdown 代码块包裹；3~4 个行动选项只能写在 <game_state> 的 choices 数组中，严禁在剧情正文里写出【……你决定：】或 1. 2. 3. 4. 行动选项列表。）';
+  '（文末必须严格输出合法 JSON 格式的 <game_state>...</game_state>，字符串内双引号需转义，不要用 Markdown 代码块包裹；3~4 个行动选项只能写在 <game_state> 的 choices 数组中，严禁在剧情正文里写出【……你决定：】或 1. 2. 3. 4. 行动选项列表。memory_updates 可选附带 \"visibility\": \"secret|known_by|public\", \"knownBy\": [\"知情NPC名\"]。）';
 
 /** 给请求消息列表的最后一条用户消息追加格式提醒与当前人称铁律；若末尾不是用户消息则补一条用户提醒。仅作用于请求，不写入存档。 */
 export function appendFormatReminder(

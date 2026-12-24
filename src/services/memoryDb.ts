@@ -5,6 +5,7 @@ import type {
   MemoryItem,
   MemoryStatus,
   MemoryUpdateInput,
+  MemoryVisibility,
 } from '../types/game';
 import {
   buildEdgesForMemory,
@@ -102,6 +103,71 @@ export function normalizeStatus(raw: unknown): MemoryStatus {
   return raw === 'resolved' ? 'resolved' : 'active';
 }
 
+
+// ───────────────────────── 信息差可见性（秘密 / 知情者 / 公开） ─────────────────────────
+
+/** 归一化可见性；无法识别时返回 undefined（调用方按缺省 public 处理） */
+export function normalizeVisibility(raw: unknown): MemoryVisibility | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const v = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (!v) return undefined;
+  if (v === 'secret' || v === 'private' || v.includes('独知') || v.includes('秘密') || v.includes('隐秘')) return 'secret';
+  if (v === 'known_by' || v === 'knownby' || v === 'known' || v.includes('知情')) return 'known_by';
+  if (v === 'public' || v.includes('公开') || v.includes('周知')) return 'public';
+  return undefined;
+}
+
+/** 读取记忆的有效可见性（旧记忆缺省 public） */
+export function effectiveVisibility(m: { visibility?: unknown } | null | undefined): MemoryVisibility {
+  return normalizeVisibility(m?.visibility) ?? 'public';
+}
+
+/** 归一化知情者名单：去空白、去重、最多 8 人 */
+export function normalizeKnownBy(raw: unknown): string[] {
+  const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[、,，;；\s]+/) : [];
+  return Array.from(
+    new Set(list.map((x) => String(x ?? '').trim().slice(0, 16)).filter(Boolean))
+  ).slice(0, 8);
+}
+
+const VISIBILITY_RANK: Record<MemoryVisibility, number> = { secret: 0, known_by: 1, public: 2 };
+
+/**
+ * 合并可见性：只允许「升级」（secret → known_by → public），不允许把已公开/已被他人知晓的记忆重新变回秘密，
+ * 避免模型偶发输出把旧状态倒退。知情者名单取并集（最多 8 人）。
+ */
+export function mergeVisibility(
+  prev: { visibility?: unknown; knownBy?: unknown },
+  incomingVisibility: unknown,
+  incomingKnownBy: unknown
+): { visibility?: MemoryVisibility; knownBy?: string[] } {
+  const prevVis = effectiveVisibility(prev);
+  const prevKnown = normalizeKnownBy(prev.knownBy);
+  let inVis = normalizeVisibility(incomingVisibility);
+  const inKnown = normalizeKnownBy(incomingKnownBy);
+  if (!inVis && inKnown.length > 0) inVis = 'known_by';
+  let nextVis = prevVis;
+  if (inVis && VISIBILITY_RANK[inVis] > VISIBILITY_RANK[prevVis]) nextVis = inVis;
+  if (nextVis === 'known_by') {
+    const merged = Array.from(new Set([...prevKnown, ...inKnown])).slice(0, 8);
+    return merged.length > 0 ? { visibility: 'known_by', knownBy: merged } : { visibility: 'known_by' };
+  }
+  if (nextVis === 'secret') return { visibility: 'secret' };
+  return {};
+}
+
+function applyVisibilityFields(target: MemoryItem, v: { visibility?: MemoryVisibility; knownBy?: string[] }): void {
+  if (v.visibility && v.visibility !== 'public') target.visibility = v.visibility;
+  else delete target.visibility;
+  if (v.visibility === 'known_by' && v.knownBy && v.knownBy.length > 0) target.knownBy = [...v.knownBy];
+  else delete target.knownBy;
+}
+
+function visibilityKey(m: { visibility?: unknown; knownBy?: unknown }): string {
+  const vis = effectiveVisibility(m);
+  return vis + '|' + (vis === 'known_by' ? normalizeKnownBy(m.knownBy).join('\u0000') : '');
+}
+
 export function sanitizeMemoryItem(raw: Partial<MemoryItem>, saveIdOverride?: string): MemoryItem | null {
   const title = typeof raw.title === 'string' ? raw.title.trim() : '';
   const content = typeof raw.content === 'string' ? raw.content.trim() : '';
@@ -149,6 +215,15 @@ export function sanitizeMemoryItem(raw: Partial<MemoryItem>, saveIdOverride?: st
     ...(typeof raw.supersededByTurnId === 'string' && raw.supersededByTurnId
       ? { supersededByTurnId: raw.supersededByTurnId }
       : {}),
+    ...(() => {
+      const vis = normalizeVisibility(raw.visibility);
+      if (vis === 'secret') return { visibility: 'secret' as const };
+      if (vis === 'known_by') {
+        const kb = normalizeKnownBy(raw.knownBy);
+        return kb.length > 0 ? { visibility: 'known_by' as const, knownBy: kb } : { visibility: 'known_by' as const };
+      }
+      return {};
+    })(),
   };
 }
 
@@ -367,6 +442,12 @@ export async function upsertMemoryUpdates(
       };
       if (becameResolved && turnId) updated.resolvedByTurnId = turnId;
       else if (nextStatus === 'active') delete updated.resolvedByTurnId;
+      // 信息差：合并可见性与知情者（只升级不倒退）
+      applyVisibilityFields(
+        updated,
+        mergeVisibility(matched, raw.visibility, raw.knownBy ?? raw.known_by)
+      );
+      const visibilityChanged = visibilityKey(updated) !== visibilityKey(matched);
       if (turnId) {
         const changed =
           updated.title !== matched.title ||
@@ -375,7 +456,8 @@ export async function upsertMemoryUpdates(
           updated.status !== matched.status ||
           updated.importance !== matched.importance ||
           updated.pinned !== matched.pinned ||
-          updated.tags.join('\u0000') !== matched.tags.join('\u0000');
+          updated.tags.join('\u0000') !== matched.tags.join('\u0000') ||
+          visibilityChanged;
         if (changed) {
           const prevSnaps = Array.isArray(matched.previousSnapshots) ? matched.previousSnapshots : [];
           // 同一回合多次修改同一条记忆时只保留该回合最早的修改前快照
@@ -394,6 +476,10 @@ export async function upsertMemoryUpdates(
               updatedAt: matched.updatedAt,
               ...(matched.resolvedByTurnId ? { resolvedByTurnId: matched.resolvedByTurnId } : {}),
               ...(Array.isArray(matched.entities) ? { entities: [...matched.entities] } : {}),
+              ...(effectiveVisibility(matched) !== 'public' ? { visibility: effectiveVisibility(matched) } : {}),
+              ...(effectiveVisibility(matched) === 'known_by' && Array.isArray(matched.knownBy)
+                ? { knownBy: [...matched.knownBy] }
+                : {}),
             };
             updated.previousSnapshots = [...prevSnaps, snap].slice(-MAX_MEMORY_SNAPSHOTS);
           }
@@ -424,6 +510,13 @@ export async function upsertMemoryUpdates(
         updatedAt: now,
         ...(turnId ? { sourceTurnId: turnId } : {}),
       };
+      {
+        // 新建记忆：直接采用模型给出的可见性（缺省 public）
+        let vis = normalizeVisibility(raw.visibility);
+        const kb = normalizeKnownBy(raw.knownBy ?? raw.known_by);
+        if (!vis && kb.length > 0) vis = 'known_by';
+        applyVisibilityFields(created, { visibility: vis ?? 'public', knownBy: kb });
+      }
       byId.set(created.id, created);
       byTitle.set(created.title.trim().toLowerCase(), created);
       const withEnts = attachEntities(created, ctx, raw.entities);
@@ -526,6 +619,12 @@ export async function rollbackMemoriesByTurnId(
       else delete next.resolvedByTurnId;
       if (sn.entities) next.entities = [...sn.entities];
       else delete next.entities;
+      // 还原该回合修改前的可见性与知情者（旧快照没有该字段时视为 public）
+      const snapVis = normalizeVisibility(sn.visibility);
+      if (snapVis && snapVis !== 'public') next.visibility = snapVis;
+      else delete next.visibility;
+      if (snapVis === 'known_by' && Array.isArray(sn.knownBy) && sn.knownBy.length > 0) next.knownBy = [...sn.knownBy];
+      else delete next.knownBy;
       const kept = snaps.slice(0, idx);
       if (kept.length > 0) next.previousSnapshots = kept;
       else delete next.previousSnapshots;

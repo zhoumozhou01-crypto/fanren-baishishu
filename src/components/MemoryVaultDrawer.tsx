@@ -23,6 +23,7 @@ import {
   putMemory,
 } from '../services/memoryDb';
 import { entitiesOf, extractEntitiesForMemory, isPastLifeArchiveMemory } from '../services/memoryGraph';
+import { effectiveVisibility, normalizeKnownBy } from '../services/memoryDb';
 import {
   embedMemoryItemsInBackground,
   hasUsableEmbeddingConfig,
@@ -76,6 +77,8 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
   const loadedSaveIdRef = useRef<string | null>(null);
 
   const [categoryFilter, setCategoryFilter] = useState<'all' | MemoryCategory>('all');
+  const [secretOnly, setSecretOnly] = useState(false);
+  const [knownByOpenId, setKnownByOpenId] = useState<string | null>(null);
   const [lifeFilter, setLifeFilter] = useState<'all' | number>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchScores, setSearchScores] = useState<Map<string, number> | null>(null);
@@ -204,6 +207,7 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
     let list = memories.filter((m) => {
       if (categoryFilter !== 'all' && m.category !== categoryFilter) return false;
       if (lifeFilter !== 'all' && m.lifeNumber !== lifeFilter) return false;
+      if (secretOnly && effectiveVisibility(m) === 'public') return false;
       return true;
     });
 
@@ -217,7 +221,7 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
       });
     }
     return list;
-  }, [memories, categoryFilter, lifeFilter, searchScores]);
+  }, [memories, categoryFilter, lifeFilter, searchScores, secretOnly]);
 
   const graphGroups = useMemo(() => {
     const degree = new Map<string, number>();
@@ -630,6 +634,19 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
             >
               全部
             </button>
+            <button
+              type="button"
+              data-testid="memory-secret-filter"
+              aria-pressed={secretOnly}
+              onClick={() => setSecretOnly((v) => !v)}
+              className={`px-2 py-0.5 rounded-full text-[11px] border transition ${
+                secretOnly
+                  ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
+              }`}
+            >
+              仅看隐秘
+            </button>
             {MEMORY_CATEGORIES_LIST.map((cat) => (
               <button
                 key={cat}
@@ -830,6 +847,11 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
                           已了结
                         </span>
                       )}
+                      <MemoryVisibilityBadge
+                        item={item}
+                        open={knownByOpenId === item.id}
+                        onToggle={() => setKnownByOpenId((cur) => (cur === item.id ? null : item.id))}
+                      />
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -1129,5 +1151,44 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
         )}
       </div>
     </div>
+  );
+};
+
+/** 信息差小徽章：secret 显示「密·独知」，known_by 显示「密·N人知」（点击展开知情者名单），public 不显示 */
+const MemoryVisibilityBadge: React.FC<{
+  item: MemoryItem;
+  open: boolean;
+  onToggle: () => void;
+}> = ({ item, open, onToggle }) => {
+  const vis = effectiveVisibility(item);
+  if (vis === 'public') return null;
+  const kb = normalizeKnownBy(item.knownBy);
+  if (vis === 'secret') {
+    return (
+      <span
+        data-testid="memory-secret-badge"
+        className="px-1.5 py-0.5 rounded border border-[var(--accent-gold-border)] text-[var(--accent-gold)] text-[10px] font-bold"
+      >
+        密·独知
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1 min-w-0">
+      <button
+        type="button"
+        data-testid="memory-knownby-badge"
+        aria-expanded={open}
+        onClick={onToggle}
+        className="px-1.5 py-0.5 rounded border border-[var(--accent-gold-border)] text-[var(--accent-gold)] text-[10px] font-bold"
+      >
+        密·{kb.length}人知
+      </button>
+      {open && (
+        <span data-testid="memory-knownby-list" className="text-[10px] text-[var(--text-secondary)] break-words">
+          知情者：{kb.length > 0 ? kb.join('、') : '未列出'}
+        </span>
+      )}
+    </span>
   );
 };

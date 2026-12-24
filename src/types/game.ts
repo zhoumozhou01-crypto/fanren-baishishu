@@ -102,6 +102,10 @@ export interface ApiConfig {
   bodyFont?: BodyFontMode;
   /** 世界书加载模式（全局偏好，不随渠道预设切换而改变）：modular 按需挂载（默认）/ full 全量静态 */
   worldbookMode?: WorldbookMode;
+  /** 转生时启用 AI 推演沧海桑田（全局偏好，默认 true；关闭则只用本地保底，零调用） */
+  crossLifeAiEvolution?: boolean;
+  /** 启用暗骰天命判定（全局偏好，默认 true；纯本地随机，零额外调用） */
+  fateDiceEnabled?: boolean;
   embedding: EmbeddingConfig;
   imageGen?: ImageGenConfig;
   audio?: AudioConfig;
@@ -116,6 +120,9 @@ export type MemoryCategory =
   | 'vow';
 
 export type MemoryStatus = 'active' | 'resolved';
+
+/** 记忆可见性（信息差）：secret 仅主角独知 / known_by 仅部分 NPC 知情 / public 公开（默认，旧记忆缺省按 public） */
+export type MemoryVisibility = 'secret' | 'known_by' | 'public';
 
 export interface MemoryItem {
   id: string;
@@ -144,6 +151,10 @@ export interface MemoryItem {
   supersededBy?: string;
   /** 标记 supersededBy 的回合（AI 消息 ID），用于撤回/重新生成时还原 */
   supersededByTurnId?: string;
+  /** 信息差可见性（可选；缺省视为 public） */
+  visibility?: MemoryVisibility;
+  /** 仅当 visibility === 'known_by' 时记录知情 NPC 名字（去重、最多 8 人） */
+  knownBy?: string[];
 }
 
 export interface MemorySnapshot {
@@ -160,6 +171,10 @@ export interface MemorySnapshot {
   updatedAt: number;
   resolvedByTurnId?: string;
   entities?: string[];
+  /** 修改前的可见性（缺省视为 public） */
+  visibility?: MemoryVisibility;
+  /** 修改前的知情者名单 */
+  knownBy?: string[];
 }
 
 export interface MemoryRelationInput {
@@ -184,6 +199,11 @@ export interface MemoryUpdateInput {
   relations?: MemoryRelationInput[];
   /** 可选：被本条替代的旧记忆标题 */
   supersedes?: string | string[];
+  /** 可选：信息差可见性 secret | known_by | public */
+  visibility?: MemoryVisibility | string;
+  /** 可选：知情 NPC 名字列表 */
+  knownBy?: string[];
+  known_by?: string[];
 }
 
 /** 实体关系图谱的一条边（按 saveId 隔离） */
@@ -457,6 +477,30 @@ export interface EraChronicle {
   year: number;
   lifeNumber: number;
   text: string;
+  /** 跨世演化的关键故人变迁（精简，可选；新一世前 3 回合注入） */
+  evolutionNpcNotes?: string[];
+  /** 跨世演化来源（可选） */
+  evolutionSource?: 'ai' | 'local_fallback';
+  /** 跨世跨越的年数（可选） */
+  yearJump?: number;
+}
+
+export type FateOutcome = '大失败' | '小挫折' | '平顺' | '顺遂' | '大成功';
+
+export interface FateRollModifier {
+  label: string;
+  value: number;
+}
+
+/** 暗骰天命结果（纯本地计算） */
+export interface FateRollResult {
+  rawRoll: number;
+  modifier: number;
+  finalRoll: number;
+  outcome: FateOutcome;
+  modifiers: FateRollModifier[];
+  /** 触发原因（命中的意图关键词等） */
+  trigger: string;
 }
 
 export interface StoryMessage {
@@ -481,6 +525,8 @@ export interface StoryMessage {
   npcChanges?: NpcChangePill[];
   rawAction?: string;
   memoryRecall?: MemoryRecallSnapshot;
+  /** 本回合触发的暗骰天命（仅用于回看；撤回时随消息一起丢弃） */
+  fateRoll?: FateRollResult;
 }
 
 export interface PastLifeRecord {

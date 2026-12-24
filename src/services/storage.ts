@@ -38,6 +38,8 @@ export const DEFAULT_API_CONFIG: ApiConfig = {
   storyLength: 'medium',
   bodyFont: 'serif',
   worldbookMode: 'modular',
+  crossLifeAiEvolution: true,
+  fateDiceEnabled: true,
   embedding: { ...DEFAULT_EMBEDDING_CONFIG },
   imageGen: { ...DEFAULT_IMAGE_GEN_CONFIG },
   audio: { ...DEFAULT_AUDIO_CONFIG },
@@ -57,11 +59,25 @@ function sanitizeEraChronicles(raw: unknown): EraChronicle[] {
       typeof obj.text === 'string' &&
       obj.text.trim()
     ) {
-      out.push({
+      const entry: EraChronicle = {
         year: Math.round(obj.year),
         lifeNumber: Math.max(1, Math.round(obj.lifeNumber)),
         text: obj.text.trim(),
-      });
+      };
+      // 跨世演化附加信息（可选字段，旧存档没有也不影响）
+      if (Array.isArray(obj.evolutionNpcNotes)) {
+        entry.evolutionNpcNotes = obj.evolutionNpcNotes
+          .filter((x): x is string => typeof x === 'string' && Boolean(x.trim()))
+          .map((x) => x.trim().slice(0, 60))
+          .slice(0, 6);
+      }
+      if (obj.evolutionSource === 'ai' || obj.evolutionSource === 'local_fallback') {
+        entry.evolutionSource = obj.evolutionSource;
+      }
+      if (typeof obj.yearJump === 'number' && Number.isFinite(obj.yearJump)) {
+        entry.yearJump = Math.round(obj.yearJump);
+      }
+      out.push(entry);
     }
   }
   return out;
@@ -215,6 +231,8 @@ export function loadApiConfig(): ApiConfig {
           : 'medium',
       bodyFont: parsed?.bodyFont === 'sans' ? 'sans' : 'serif',
       worldbookMode: parsed?.worldbookMode === 'full' ? 'full' : 'modular',
+      crossLifeAiEvolution: parsed?.crossLifeAiEvolution !== false,
+      fateDiceEnabled: parsed?.fateDiceEnabled !== false,
       embedding: {
         ...DEFAULT_EMBEDDING_CONFIG,
         ...(parsed?.embedding ?? {}),

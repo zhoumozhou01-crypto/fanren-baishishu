@@ -1,3 +1,5 @@
+import type { CrossLifeEvolutionResult } from './crossLifeEvolution';
+import { summarizeNpcFates } from './crossLifeEvolution';
 import { BLOODLINE_TIERS, getRealmBaseMaxAge,
   getSingleLifeOptionMeta,
 } from '../data/worldRules';
@@ -10,6 +12,7 @@ import {
 } from './chronicle';
 import type {
   CharacterState,
+  EraChronicle,
   GameStatePayload,
   KarmaEntry,
   PastLifeRecord,
@@ -608,7 +611,9 @@ export interface ReincarnationPurchasePlan {
 
 export function executeReincarnation(
   save: SaveSlot,
-  plan: ReincarnationPurchasePlan
+  plan: ReincarnationPurchasePlan,
+  evolution?: CrossLifeEvolutionResult | null,
+  yearJumpOverride?: number
 ): SaveSlot {
   const prev = save.state;
   const settlement = save.pendingSettlement ?? buildFallbackSettlement(prev);
@@ -650,7 +655,12 @@ export function executeReincarnation(
   }
 
   const nextLifeNumber = prev.lifeNumber + 1;
-  const yearJump = computeYearJumpForNewLife();
+  const yearJump =
+    typeof yearJumpOverride === 'number' && Number.isFinite(yearJumpOverride) && yearJumpOverride > 0
+      ? Math.round(yearJumpOverride)
+      : evolution && evolution.yearJump > 0
+        ? Math.round(evolution.yearJump)
+        : computeYearJumpForNewLife();
   const nextWorldYear = prevWorldYear + yearJump;
   const chronicleText = generateEraChronicleText({
     prevYear: prevWorldYear,
@@ -659,10 +669,18 @@ export function executeReincarnation(
     nextLife: nextLifeNumber,
     prevState: prev,
   });
-  const nextChronicles = [
-    ...(save.eraChronicles ?? []),
-    { year: nextWorldYear, lifeNumber: nextLifeNumber, text: chronicleText },
-  ];
+  const evoSummary = evolution && typeof evolution.eraSummary === 'string' ? evolution.eraSummary.trim() : '';
+  const nextChronicle: EraChronicle = {
+    year: nextWorldYear,
+    lifeNumber: nextLifeNumber,
+    text: evoSummary || chronicleText,
+  };
+  if (evolution && evoSummary) {
+    nextChronicle.evolutionSource = evolution.source;
+    nextChronicle.yearJump = yearJump;
+    nextChronicle.evolutionNpcNotes = summarizeNpcFates(evolution.npcFates ?? [], yearJump);
+  }
+  const nextChronicles = [...(save.eraChronicles ?? []), nextChronicle];
   const nextBaseMaxAge = BLOODLINE_TIERS[plan.bloodlineIndex]?.baseMaxAge ?? 80;
 
   const carriedSkills: SkillEntry[] = prev.skills

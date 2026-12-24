@@ -98,6 +98,8 @@ function hydrateConfig(config: ApiConfig): ApiConfig {
         : 'default',
     bodyFont: config.bodyFont === 'sans' ? 'sans' : 'serif',
     worldbookMode: config.worldbookMode === 'full' ? 'full' : 'modular',
+    crossLifeAiEvolution: config.crossLifeAiEvolution !== false,
+    fateDiceEnabled: config.fateDiceEnabled !== false,
     embedding: {
       ...DEFAULT_EMBEDDING_CONFIG,
       ...(config.embedding ?? {}),
@@ -712,6 +714,38 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
                 </div>
                 <div className="text-[10px] text-[var(--text-muted)] leading-relaxed mt-0.5">
                   部分中转站不支持流式（stream: true 会报 404）；勾选后主对话直接走非流式请求，避免每次先等待流式失败回退
+                </div>
+              </div>
+            </label>
+          </div>
+
+          {/* Cross-life AI evolution & fate dice (global preferences) */}
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 px-3 py-2.5 space-y-2.5">
+            <label data-testid="cross-life-evolution-toggle" className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={draft.crossLifeAiEvolution !== false}
+                onChange={(e) => setDraft((prev) => ({ ...prev, crossLifeAiEvolution: e.target.checked }))}
+                className="mt-0.5 w-4 h-4 accent-[var(--accent-gold)] shrink-0"
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-[var(--text-primary)]">转生时启用 AI 推演沧海桑田</div>
+                <div className="text-[10px] text-[var(--text-muted)] leading-relaxed mt-0.5">
+                  确认转生时额外推演一次数十载江湖变迁（最多 1 次请求，12 秒超时）；失败或关闭时自动改用本地推演，不影响转生。
+                </div>
+              </div>
+            </label>
+            <label data-testid="fate-dice-toggle" className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={draft.fateDiceEnabled !== false}
+                onChange={(e) => setDraft((prev) => ({ ...prev, fateDiceEnabled: e.target.checked }))}
+                className="mt-0.5 w-4 h-4 accent-[var(--accent-gold)] shrink-0"
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-[var(--text-primary)]">启用暗骰天命判定</div>
+                <div className="text-[10px] text-[var(--text-muted)] leading-relaxed mt-0.5">
+                  仅在高风险行动时由本机随机决定吉凶，不额外调用模型；正文底部只在结果不平顺时显示小印章。
                 </div>
               </div>
             </label>

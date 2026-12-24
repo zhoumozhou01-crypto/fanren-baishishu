@@ -33,7 +33,14 @@ import {
 import { audioEngine } from '../services/audioEngine';
 import { haptics } from '../services/haptics';
 import { registerBackHandler } from '../services/nativeBridge';
-import { formatWorldYear, resolveWorldYear } from '../services/chronicle';
+import { computeYearJumpForNewLife, formatWorldYear, resolveWorldYear } from '../services/chronicle';
+import {
+  applyCrossLifeNpcFates,
+  buildWorldSeedMemories,
+  runCrossLifeEvolution,
+  buildLocalCrossLifeEvolution,
+} from '../services/crossLifeEvolution';
+import { FATE_SEAL_LABEL, formatFateRollDetail, rollTurnFateDice } from '../services/fateDice';
 import { requestStateRepairDetailed, streamCompletion } from '../services/llmClient';
 import { streamMockCompletion } from '../services/mockEngine';
 import {
@@ -46,7 +53,7 @@ import {
 import type { CodexStore } from '../services/codex';
 import { exportSaveToJson } from '../services/storage';
 import { parseGameResponse, parseRepairResponse, stripGameStateForDisplay } from '../services/streamParser';
-import type { ApiConfig, CharacterState, NpcProfile, SaveSlot, StoryMessage, ThemeMode } from '../types/game';
+import type { ApiConfig, CharacterState, FateRollResult, NpcProfile, SaveSlot, StoryMessage, ThemeMode } from '../types/game';
 import {
   getMemoriesBySaveId,
   putMemory,
@@ -54,6 +61,7 @@ import {
   rollbackMemoriesByTurnId,
   ensureGraphMigrated,
   getRelationsBySaveId,
+  putMemoriesBulk,
 } from '../services/memoryDb';
 import {
   createPastLifeArchiveMemory,
@@ -218,6 +226,8 @@ export const GamePlay: React.FC<Props> = ({
   const [posterInput, setPosterInput] = useState<LifePosterInput | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const reincarnatingRef = useRef(false);
+  const [reincarnating, setReincarnating] = useState(false);
   /** 静默补抽进行中：正文已生成但状态标签缺失，正在轻量补抽 */
   const [stateSyncing, setStateSyncing] = useState(false);
   const saveIdRef = useRef(save.id);
@@ -436,6 +446,20 @@ export const GamePlay: React.FC<Props> = ({
 
       const recentTurns = apiConfig.embedding?.recentTurns ?? 6;
 
+      // 暗骰天命：纯本地真随机，零额外 API 调用；开局回合与关闭开关时不触发
+      let fateRoll: FateRollResult | null = null;
+      if (!isOpening && apiConfig.fateDiceEnabled !== false) {
+        try {
+          fateRoll = rollTurnFateDice({
+            actionText,
+            state: workingSave.state,
+            activeEvents: workingSave.worldEvents ?? [],
+          });
+        } catch {
+          fateRoll = null;
+        }
+      }
+
       let fullRaw = '';
       let rafId: number | null = null;
       let throttleTimer: number | null = null;
@@ -494,7 +518,8 @@ export const GamePlay: React.FC<Props> = ({
               worldbookMode: apiConfig.worldbookMode,
               actionText,
               isOpening,
-            }
+            },
+            { fateRoll }
           );
           const chatMsgs = appendFormatReminder(
             isOpening
@@ -672,6 +697,7 @@ export const GamePlay: React.FC<Props> = ({
         repairDiag: parsed.parseWarning && repairDiag ? repairDiag : undefined,
         rawAction: actionText,
         memoryRecall: retrieval.snapshot,
+        ...(fateRoll ? { fateRoll } : {}),
         addedEvents:
           eventResult.added.length > 0
             ? eventResult.added.map((e) => ({ id: e.id, title: e.title, category: e.category, risk: e.risk }))
@@ -916,7 +942,19 @@ export const GamePlay: React.FC<Props> = ({
     setPageTurnOverlay(null);
   };
 
-  const handleConfirmNextLife = (plan: ReincarnationPurchasePlan) => {
+  const handleConfirmNextLife = async (plan: ReincarnationPurchasePlan) => {
+    if (reincarnatingRef.current) return;
+    reincarnatingRef.current = true;
+    setReincarnating(true);
+    try {
+      await confirmNextLifeInner(plan);
+    } finally {
+      reincarnatingRef.current = false;
+      setReincarnating(false);
+    }
+  };
+
+  const confirmNextLifeInner = async (plan: ReincarnationPurchasePlan) => {
     const prevLife = save.state.lifeNumber;
     const settlement = save.pendingSettlement ?? buildFallbackSettlement(save.state);
     const archiveMem = createPastLifeArchiveMemory(save.id, save.state, settlement);
@@ -928,12 +966,62 @@ export const GamePlay: React.FC<Props> = ({
         });
       }
     });
-    const reincarnated = executeReincarnation(save, plan);
+    // 跨世世界演化：确认转生后最多调用 1 次轻量 AI 推演；失败/超时/关闭开关时自动走本地保底，绝不阻塞转生
+    let evolution: Awaited<ReturnType<typeof runCrossLifeEvolution>> | null = null;
+    let yearJump: number | undefined;
+    if (save.state.lifeNumber < 100) {
+      yearJump = computeYearJumpForNewLife();
+      const nextWorldYearPlanned = resolveWorldYear(save) + yearJump;
+      let prevMemories: Awaited<ReturnType<typeof getMemoriesBySaveId>> = [];
+      try {
+        prevMemories = await getMemoriesBySaveId(save.id);
+      } catch {
+        prevMemories = [];
+      }
+      try {
+        evolution = await runCrossLifeEvolution({
+          save,
+          yearJump,
+          nextWorldYear: nextWorldYearPlanned,
+          memories: prevMemories,
+          apiConfig,
+        });
+      } catch {
+        evolution = buildLocalCrossLifeEvolution({ save, yearJump, nextWorldYear: nextWorldYearPlanned, memories: prevMemories });
+      }
+    }
+    const reincarnated = executeReincarnation(save, plan, evolution, yearJump);
+    const evolvedNpcs = evolveNpcsForNewLife(reincarnated.npcs, reincarnated.state.lifeNumber);
     const nextSaveBase: SaveSlot = {
       ...reincarnated,
       worldEvents: archiveEventsForNewLife(reincarnated.worldEvents),
-      npcs: evolveNpcsForNewLife(reincarnated.npcs, reincarnated.state.lifeNumber),
+      npcs:
+        evolution && !reincarnated.isEnded
+          ? applyCrossLifeNpcFates(evolvedNpcs, evolution.npcFates, evolution.yearJump || yearJump || 0)
+          : evolvedNpcs,
     };
+    if (evolution && !reincarnated.isEnded) {
+      const seedMemories = buildWorldSeedMemories(save.id, reincarnated.state.lifeNumber, evolution.worldSeeds);
+      if (seedMemories.length > 0) {
+        try {
+          await putMemoriesBulk(seedMemories);
+          // 纯本地建图（零网络请求），让新写入的跨世伏笔进入关系图谱
+          await ensureGraphMigrated(
+            save.id,
+            {
+              region: reincarnated.state.identity.region,
+              faction: reincarnated.state.identity.faction,
+              npcNames: (nextSaveBase.npcs ?? []).map((n) => n.name).filter(Boolean),
+              karmaTitles: (reincarnated.state.karma ?? []).map((k) => k.title).filter(Boolean),
+            },
+            true
+          );
+          setMemoryRefreshToken((n) => n + 1);
+        } catch {
+          // 记忆写入失败不阻塞转生
+        }
+      }
+    }
     const nextSave = checkAndApplyAchievements(nextSaveBase);
     const nextYear = resolveWorldYear(nextSave);
     const newestChronicle = nextSave.eraChronicles?.[nextSave.eraChronicles.length - 1];
@@ -1475,6 +1563,11 @@ export const GamePlay: React.FC<Props> = ({
                   </div>
                 )}
 
+                {/* Fate dice seal pill (only when triggered and not 平顺) */}
+                {msg.fateRoll && msg.fateRoll.outcome !== '平顺' && FATE_SEAL_LABEL[msg.fateRoll.outcome] && (
+                  <FateSealPill roll={msg.fateRoll} />
+                )}
+
                 {/* Collapsible Memory Recall Insight Pill */}
                 {msg.memoryRecall && msg.memoryRecall.items.length > 0 && (
                   <div className="font-sans-ui">
@@ -1963,6 +2056,7 @@ export const GamePlay: React.FC<Props> = ({
           state={save.state}
           settlement={save.pendingSettlement}
           onConfirmNextLife={handleConfirmNextLife}
+          evolving={reincarnating}
           onReviewStory={() => setSettlementModalOpen(false)}
           onExportBackup={async () => {
             const mems = await getMemoriesBySaveId(save.id);
@@ -2011,6 +2105,37 @@ export const GamePlay: React.FC<Props> = ({
         defaultTheme={theme}
         onClose={() => setPosterInput(null)}
       />
+    </div>
+  );
+};
+
+/** 正文底部的极简古风天命印章胶囊，默认折叠，点击展开一行掷点详情 */
+const FateSealPill: React.FC<{ roll: FateRollResult }> = ({ roll }) => {
+  const [expanded, setExpanded] = useState(false);
+  const label = FATE_SEAL_LABEL[roll.outcome];
+  if (!label) return null;
+  const bad = roll.outcome === '大失败' || roll.outcome === '小挫折';
+  return (
+    <div className="font-sans-ui">
+      <button
+        type="button"
+        data-testid="fate-seal-pill"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+        className={`seal-stamp inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wider shrink-0 whitespace-nowrap ${
+          bad ? 'text-[var(--accent-cinnabar,var(--accent-gold))]' : 'text-[var(--accent-gold)]'
+        }`}
+      >
+        {label}
+      </button>
+      {expanded && (
+        <div
+          data-testid="fate-seal-detail"
+          className="mt-1 text-[10px] text-[var(--text-muted)] break-words"
+        >
+          {formatFateRollDetail(roll)}
+        </div>
+      )}
     </div>
   );
 };
