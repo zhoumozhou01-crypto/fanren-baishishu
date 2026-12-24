@@ -16,10 +16,13 @@ import {
   X,
 } from 'lucide-react';
 import {
-  deleteMemory,
+  deleteMemoryAndRestoreSuperseded,
+  ensureGraphMigrated,
   getMemoriesBySaveId,
+  getRelationsBySaveId,
   putMemory,
 } from '../services/memoryDb';
+import { entitiesOf, extractEntitiesForMemory, isPastLifeArchiveMemory } from '../services/memoryGraph';
 import {
   embedMemoryItemsInBackground,
   hasUsableEmbeddingConfig,
@@ -28,7 +31,7 @@ import {
   resolveEmbeddingCredentials,
   retrieveMemoriesForTurn,
 } from '../services/memoryRag';
-import type { ApiConfig, MemoryCategory, MemoryItem } from '../types/game';
+import type { ApiConfig, MemoryCategory, MemoryEdge, MemoryItem } from '../types/game';
 
 interface Props {
   open: boolean;
@@ -88,6 +91,10 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorForm, setEditorForm] = useState<EditorForm>(EMPTY_FORM);
 
+  const [vaultView, setVaultView] = useState<'cards' | 'graph'>('cards');
+  const [relations, setRelations] = useState<MemoryEdge[]>([]);
+  const [selectedEntity, setSelectedEntity] = useState<string | null>(null);
+
   const vectorReady = hasUsableEmbeddingConfig(apiConfig);
   const currentEmbModel = resolveEmbeddingCredentials(apiConfig).model.trim();
 
@@ -97,8 +104,18 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
       setMemories([]);
       setLoading(true);
     }
+    try {
+      await ensureGraphMigrated(saveId);
+    } catch {
+      // 本地建图失败不影响记忆展示
+    }
     const list = await getMemoriesBySaveId(saveId);
     setMemories(list);
+    try {
+      setRelations(await getRelationsBySaveId(saveId));
+    } catch {
+      setRelations([]);
+    }
     loadedSaveIdRef.current = saveId;
     setLoading(false);
   };
@@ -124,6 +141,7 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
     setSearchEngine(null);
     setSearching(false);
     setDeleteConfirmId(null);
+    setSelectedEntity(null);
   }, [saveId, currentLifeNumber]);
 
   // Live / debounced search recall with immediate subtle loading cue during debounce
@@ -149,7 +167,7 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
       if (!cancelled) {
         const map = new Map<string, number>();
         for (const r of res.recalled) {
-          map.set(r.item.id, r.score);
+          map.set(r.item.id, r.baseScore ?? Math.min(1, r.score));
         }
         setSearchScores(map);
         setSearchEngine(res.engine);
@@ -201,6 +219,43 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
     return list;
   }, [memories, categoryFilter, lifeFilter, searchScores]);
 
+  const graphGroups = useMemo(() => {
+    const degree = new Map<string, number>();
+    const bump = (e: string) => degree.set(e, (degree.get(e) ?? 0) + 1);
+    for (const e of relations) {
+      bump(e.fromEntity);
+      bump(e.toEntity);
+    }
+    for (const m of memories) {
+      for (const ent of entitiesOf(m)) {
+        if (!degree.has(ent)) degree.set(ent, 0);
+      }
+    }
+    const groups = Array.from(degree.entries())
+      .map(([entity, deg]) => ({
+        entity,
+        degree: deg,
+        edges: relations.filter((e) => e.fromEntity === entity || e.toEntity === entity),
+        memoryCount: memories.filter((m) => entitiesOf(m).includes(entity) || `${m.title} ${m.content}`.includes(entity)).length,
+      }))
+      .filter((g) => g.memoryCount > 0 || g.edges.length > 0)
+      .sort((a, b) => b.degree - a.degree || b.memoryCount - a.memoryCount || a.entity.localeCompare(b.entity, 'zh'));
+    return groups.slice(0, 60);
+  }, [relations, memories]);
+
+  const entityTimeline = useMemo(() => {
+    if (!selectedEntity) return [];
+    return memories
+      .filter(
+        (m) =>
+          entitiesOf(m).includes(selectedEntity) ||
+          `${m.title} ${m.content} ${m.tags.join(' ')}`.includes(selectedEntity)
+      )
+      .sort((a, b) => a.lifeNumber - b.lifeNumber || a.createdAt - b.createdAt);
+  }, [selectedEntity, memories]);
+
+  const supersededCount = useMemo(() => memories.filter((m) => m.supersededBy).length, [memories]);
+
   if (!open) return null;
 
   const handleTogglePin = async (item: MemoryItem) => {
@@ -226,8 +281,9 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
   };
 
   const handleConfirmDelete = async (id: string) => {
-    await deleteMemory(id);
-    setMemories((prev) => prev.filter((m) => m.id !== id));
+    await deleteMemoryAndRestoreSuperseded(saveId, id);
+    const fresh = await getMemoriesBySaveId(saveId);
+    setMemories(fresh);
     setDeleteConfirmId(null);
     onMemoriesChanged?.();
   };
@@ -295,15 +351,19 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
           updatedAt: now,
         };
 
-    await putMemory(item);
+    const withEntities: MemoryItem = {
+      ...item,
+      entities: extractEntitiesForMemory({ title, content, tags }),
+    };
+    await putMemory(withEntities);
     setMemories((prev) =>
-      existing ? prev.map((m) => (m.id === item.id ? item : m)) : [item, ...prev]
+      existing ? prev.map((m) => (m.id === item.id ? withEntities : m)) : [withEntities, ...prev]
     );
     setEditorOpen(false);
     onMemoriesChanged?.();
 
     if (vectorReady && contentChanged) {
-      void embedMemoryItemsInBackground(apiConfig, [item], (_d, _t, updated) => {
+      void embedMemoryItemsInBackground(apiConfig, [withEntities], (_d, _t, updated) => {
         if (updated) {
           setMemories((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
         }
@@ -391,6 +451,40 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
           </div>
         </div>
 
+        {/* View switch: 记忆卡片 / 因果关系网 */}
+        <div className="px-3.5 pt-2.5 pb-1 bg-[var(--bg-surface)] font-sans-ui">
+          <div
+            role="tablist"
+            aria-label="记忆阁视图切换"
+            className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]"
+          >
+            {(
+              [
+                ['cards', '记忆卡片'],
+                ['graph', '因果关系网'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={vaultView === key}
+                data-testid={`memory-view-${key}`}
+                onClick={() => setVaultView(key)}
+                className={`py-1.5 rounded-lg text-xs font-medium transition ${
+                  vaultView === key
+                    ? 'bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold shadow-sm'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {vaultView === 'cards' && (
+        <>
         {/* Top Overview & Rebuild Bar */}
         <div className="px-3.5 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] font-sans-ui text-xs space-y-2">
           <div className="flex items-center justify-between gap-2">
@@ -553,7 +647,133 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
           </div>
         </div>
 
+        </>
+        )}
+
+        {vaultView === 'graph' && (
+          <div
+            data-testid="memory-graph-view"
+            className="flex-1 overflow-y-auto overscroll-contain px-3.5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-2.5 font-sans-ui text-xs"
+          >
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-secondary)]">
+              <span>
+                实体 <strong className="text-[var(--text-primary)]">{graphGroups.length}</strong> 个
+              </span>
+              <span>
+                关系 <strong className="text-[var(--accent-gold)]">{relations.length}</strong> 条
+              </span>
+              {supersededCount > 0 && (
+                <span>
+                  已被新进展替代 <strong className="text-[var(--text-primary)]">{supersededCount}</strong> 条
+                </span>
+              )}
+            </div>
+            <p className="text-[10px] text-[var(--text-muted)] leading-relaxed">
+              关系网由剧情记忆在本地自动整理，不额外调用模型。点一个实体，可查看它的全部记忆演进时间线。
+            </p>
+
+            {selectedEntity && (
+              <div
+                data-testid="memory-entity-timeline"
+                className="scroll-card rounded-[18px] p-3 space-y-2 border-[var(--accent-gold-border)]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-[var(--accent-gold)] break-words">「{selectedEntity}」记忆演进</h3>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedEntity(null)}
+                    className="shrink-0 px-2 py-0.5 rounded-lg border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)]"
+                  >
+                    返回关系网
+                  </button>
+                </div>
+                {entityTimeline.length === 0 ? (
+                  <p className="text-[11px] text-[var(--text-muted)]">暂无挂在该实体上的记忆。</p>
+                ) : (
+                  <ol className="relative border-l border-[var(--accent-gold-border)] ml-1.5 space-y-2">
+                    {entityTimeline.map((m) => (
+                      <li key={m.id} className="pl-3 relative">
+                        <span className="absolute -left-[5px] top-1.5 w-2 h-2 rounded-full bg-[var(--accent-gold)]" />
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                          <span className="seal-stamp px-1.5 py-0.5 rounded font-bold">第 {m.lifeNumber} 世</span>
+                          <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface-2)] text-[var(--accent-gold)]">
+                            {MEMORY_CATEGORY_META[m.category]?.label ?? '记事'}
+                          </span>
+                          {m.status === 'resolved' && (
+                            <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface-2)] text-[var(--text-muted)]">已了结</span>
+                          )}
+                          {m.supersededBy && (
+                            <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface-2)] text-[var(--text-muted)]">已被新进展替代</span>
+                          )}
+                          {isPastLifeArchiveMemory(m) && (
+                            <span className="px-1.5 py-0.5 rounded bg-[var(--accent-jade-soft)] text-[var(--accent-jade)]">生平纪要</span>
+                          )}
+                        </div>
+                        <div className={`mt-0.5 text-xs font-bold text-[var(--text-primary)] break-words ${m.supersededBy ? 'line-through opacity-70' : ''}`}>
+                          {m.title}
+                        </div>
+                        <p className="text-[11px] leading-relaxed text-[var(--text-secondary)] break-words">{m.content}</p>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+            )}
+
+            {!selectedEntity && graphGroups.length === 0 && (
+              <div className="scroll-card rounded-2xl p-5 text-center space-y-1.5">
+                <p className="text-sm text-[var(--text-secondary)]">暂无关系网</p>
+                <p className="text-[11px] text-[var(--text-muted)]">继续游玩后，人物、地点与因果之间的关系会自动出现在这里。</p>
+              </div>
+            )}
+
+            {!selectedEntity &&
+              graphGroups.map((g) => (
+                <div key={g.entity} data-testid="memory-graph-entity" className="scroll-card rounded-[18px] p-3 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" className="shrink-0">
+                      <circle cx="11" cy="11" r="9" fill="var(--accent-gold-soft)" stroke="var(--accent-gold)" strokeWidth="1.2" />
+                      <circle cx="11" cy="11" r="3.2" fill="var(--accent-gold)" />
+                    </svg>
+                    <button
+                      type="button"
+                      data-testid="memory-graph-entity-button"
+                      onClick={() => setSelectedEntity(g.entity)}
+                      className="min-w-0 text-left text-sm font-bold font-serif text-[var(--text-primary)] break-words hover:text-[var(--accent-gold)]"
+                    >
+                      {g.entity}
+                    </button>
+                    <span className="ml-auto shrink-0 text-[10px] text-[var(--text-muted)]">{g.memoryCount} 条记忆</span>
+                  </div>
+                  {g.edges.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {g.edges.slice(0, 12).map((e) => {
+                        const other = e.fromEntity === g.entity ? e.toEntity : e.fromEntity;
+                        const outgoing = e.fromEntity === g.entity;
+                        return (
+                          <button
+                            key={e.id}
+                            type="button"
+                            onClick={() => setSelectedEntity(other)}
+                            className="max-w-full px-2 py-1 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] flex items-center gap-1"
+                            title={`第${e.lifeNumber}世`}
+                          >
+                            <span className="text-[var(--accent-gold)] shrink-0">
+                              {outgoing ? `-[${e.relation}]→` : `←[${e.relation}]-`}
+                            </span>
+                            <span className="truncate text-[var(--text-primary)]">{other}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ))}
+          </div>
+        )}
+
         {/* Memory List */}
+        {vaultView === 'cards' && (
         <div className="flex-1 overflow-y-auto overscroll-contain px-3.5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-2.5 font-sans-ui text-xs">
           {loading ? (
             <div className="text-center py-8 text-[var(--text-muted)]">正在翻阅前尘记忆…</div>
@@ -595,6 +815,14 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
                       {item.pinned && (
                         <span className="px-1.5 py-0.5 rounded bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] text-[10px] font-bold">
                           常驻置顶
+                        </span>
+                      )}
+                      {item.supersededBy && (
+                        <span
+                          data-testid="memory-superseded-badge"
+                          className="px-1.5 py-0.5 rounded bg-[var(--bg-surface-2)] text-[var(--text-muted)] text-[10px]"
+                        >
+                          已被新进展替代
                         </span>
                       )}
                       {item.status === 'resolved' && (
@@ -761,6 +989,7 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
             })
           )}
         </div>
+        )}
 
         {/* Bottom Sticky Add Button */}
         <div className="safe-bottom px-4 pt-2.5 pb-2.5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface-2)] font-sans-ui">

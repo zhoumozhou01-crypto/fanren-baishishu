@@ -27,6 +27,8 @@ export interface ChatMessage {
 export interface PromptMemoryContext {
   pinned: MemoryItem[];
   recalled: ScoredMemoryItem[];
+  /** 与本回合相关的精简图谱关系链（最多 6 条） */
+  relationLines?: string[];
 }
 
 /**
@@ -165,6 +167,12 @@ export function buildDynamicContextBlock(
     recalledForPrompt.push(d);
   }
 
+  const relationLines = (memoryContext?.relationLines ?? []).filter(Boolean).slice(0, 6);
+  const relationLinesText =
+    relationLines.length > 0 ? `【关系网】${relationLines.join('；')}
+
+` : '';
+
   const pinnedMemoriesText =
     memoryContext && memoryContext.pinned.length > 0
       ? pinnedForPrompt.length > 0
@@ -216,11 +224,14 @@ ${karmaText}
 【常驻核心记忆】
 ${pinnedMemoriesText}
 
-【检索到的前尘与当世记忆】
+${relationLinesText}【检索到的前尘与当世记忆】
 ${recalledMemoriesText}
 
 【前世纪要与早年压缩记忆】
 ${pastLivesText}${compressedForPrompt ? `\n\n本世早年压缩纪要：\n${compressedForPrompt}` : ''}
+
+【记忆图谱可选字段】
+memory_updates 每条可附带可选字段：entities（相关实体名数组）、relations（如 [{"from":"你","rel":"死仇","to":"紫衣门"}]）、supersedes（被本条新进展替代的旧记忆标题）；没有可不写。
 
 【面板同步铁律】
 1. 消耗品用完、损毁或交出务必写入 removeSkills 移除；数量减少时用同名就地更新（勿新旧并存）；丹药、符箓、令牌、玉简、法器等一律归类为「随身物」，勿误标为「功法」或「百艺」。

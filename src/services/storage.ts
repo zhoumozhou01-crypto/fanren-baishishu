@@ -8,7 +8,7 @@ import { DEFAULT_IMAGE_GEN_CONFIG, migrateStylePrompt } from './imageGenClient';
 import { DEFAULT_AUDIO_CONFIG } from './audioEngine';
 import { resolveWorldYear } from './chronicle';
 import { stripPortraitsForExport } from './npcBook';
-import { sanitizeMemoryItem } from './memoryDb';
+import { sanitizeMemoryEdge, sanitizeMemoryItem } from './memoryDb';
 import {
   extractSkillBaseName,
   extractSkillQuantityInfo,
@@ -16,7 +16,7 @@ import {
   isDepletedSkill,
   normalizeSkill,
 } from './stateEngine';
-import type { ApiConfig, EraChronicle, MemoryItem, SaveSlot, SkillEntry, ThemeMode } from '../types/game';
+import type { ApiConfig, EraChronicle, MemoryEdge, MemoryItem, SaveSlot, SkillEntry, ThemeMode } from '../types/game';
 
 const SAVES_KEY = 'fanren_baishishu_saves_v1';
 const API_KEY = 'fanren_baishishu_api_v1';
@@ -284,7 +284,7 @@ export function saveSaveSlots(slots: SaveSlot[]): void {
   }
 }
 
-export function exportSaveToJson(slot: SaveSlot, memories: MemoryItem[] = []): void {
+export function exportSaveToJson(slot: SaveSlot, memories: MemoryItem[] = [], relations: MemoryEdge[] = []): void {
   // Strip floating-point embeddings to keep JSON export compact & portable
   const portableMemories = memories.map((m) => ({
     ...m,
@@ -297,6 +297,7 @@ export function exportSaveToJson(slot: SaveSlot, memories: MemoryItem[] = []): v
     exportedAt: new Date().toISOString(),
     save: stripPortraitsForExport(slot),
     memories: portableMemories,
+    relations: relations.map((e) => ({ ...e })),
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], {
     type: 'application/json;charset=utf-8',
@@ -314,7 +315,7 @@ export function exportSaveToJson(slot: SaveSlot, memories: MemoryItem[] = []): v
 export function parseImportedSaveJson(
   text: string
 ):
-  | { ok: true; save: SaveSlot; memories: MemoryItem[] }
+  | { ok: true; save: SaveSlot; memories: MemoryItem[]; relations: MemoryEdge[] }
   | { ok: false; error: string } {
   try {
     const parsed = JSON.parse(text);
@@ -386,11 +387,15 @@ export function parseImportedSaveJson(
 
     const rawMemories = Array.isArray(parsed?.memories) ? parsed.memories : [];
     const restoredMemories: MemoryItem[] = [];
+    const idMap = new Map<string, string>();
+    let seq = 0;
     for (const rawM of rawMemories) {
+      const newId = `mem-${Date.now()}-${(seq++).toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+      if (rawM && typeof rawM.id === 'string' && rawM.id) idMap.set(rawM.id, newId);
       const m = sanitizeMemoryItem(
         {
           ...rawM,
-          id: `mem-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          id: newId,
           embedding: null,
           embeddingModel: null,
         },
@@ -398,9 +403,30 @@ export function parseImportedSaveJson(
       );
       if (m) restoredMemories.push(m);
     }
+    // 重映射「被替代」指针；指向不存在记忆的指针清除，避免旧记忆被永久隐藏
+    for (const m of restoredMemories) {
+      if (!m.supersededBy) continue;
+      const mapped = idMap.get(m.supersededBy);
+      if (mapped) m.supersededBy = mapped;
+      else {
+        delete m.supersededBy;
+        delete m.supersededByTurnId;
+      }
+    }
+
+    const restoredRelations: MemoryEdge[] = [];
+    const rawRelations = Array.isArray(parsed?.relations) ? parsed.relations : [];
+    for (const rawE of rawRelations) {
+      const e = sanitizeMemoryEdge(rawE, newSaveId);
+      if (!e) continue;
+      if (e.sourceMemoryIds) {
+        e.sourceMemoryIds = e.sourceMemoryIds.map((x) => idMap.get(x) ?? x);
+      }
+      restoredRelations.push(e);
+    }
 
     const cleaned = sanitizeSaveSlot(sanitized);
-    return { ok: true, save: cleaned, memories: restoredMemories };
+    return { ok: true, save: cleaned, memories: restoredMemories, relations: restoredRelations };
   } catch {
     return { ok: false, error: '无法解析 JSON 文件，请确认选择的是有效的存档文件。' };
   }

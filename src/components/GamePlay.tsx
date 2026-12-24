@@ -52,6 +52,8 @@ import {
   putMemory,
   upsertMemoryUpdates,
   rollbackMemoriesByTurnId,
+  ensureGraphMigrated,
+  getRelationsBySaveId,
 } from '../services/memoryDb';
 import {
   createPastLifeArchiveMemory,
@@ -387,7 +389,25 @@ export const GamePlay: React.FC<Props> = ({
 
     try {
       // 1. Retrieve relevant memories (vector hybrid or silent lexical fallback)
+      const graphCtx = {
+        region: workingSave.state.identity.region,
+        faction: workingSave.state.identity.faction,
+        npcNames: (workingSave.npcs ?? []).map((n) => n.name).filter(Boolean),
+        karmaTitles: (workingSave.state.karma ?? []).map((k) => k.title).filter(Boolean),
+      };
+      // 老存档首次加载：纯本地静默建图（幂等，不发任何请求）
+      try {
+        await ensureGraphMigrated(workingSave.id, graphCtx);
+      } catch {
+        // 建图失败不影响正常推演
+      }
       const allMemories = await getMemoriesBySaveId(workingSave.id);
+      let turnRelations: Awaited<ReturnType<typeof getRelationsBySaveId>> = [];
+      try {
+        turnRelations = await getRelationsBySaveId(workingSave.id);
+      } catch {
+        turnRelations = [];
+      }
       const recentAssistant = [...workingSave.messages]
         .reverse()
         .find((m) => m.role === 'assistant');
@@ -404,6 +424,8 @@ export const GamePlay: React.FC<Props> = ({
         queryText,
         currentLifeNumber: workingSave.state.lifeNumber,
         apiConfig,
+        relations: turnRelations,
+        graphContext: graphCtx,
       });
 
       if (retrieval.fallbackReason) {
@@ -463,6 +485,7 @@ export const GamePlay: React.FC<Props> = ({
             {
               pinned: retrieval.pinned,
               recalled: retrieval.recalled,
+              relationLines: retrieval.relationLines,
             },
             apiConfig.narrativePerson,
             apiConfig.writingStyle,
@@ -664,7 +687,8 @@ export const GamePlay: React.FC<Props> = ({
           workingSave.id,
           applied.nextState.lifeNumber,
           rawMemUpdates,
-          aiMessageId
+          aiMessageId,
+          graphCtx
         );
         setMemoryRefreshToken((n) => n + 1);
         if (hasUsableEmbeddingConfig(apiConfig) && persisted.length > 0) {
@@ -1942,7 +1966,8 @@ export const GamePlay: React.FC<Props> = ({
           onReviewStory={() => setSettlementModalOpen(false)}
           onExportBackup={async () => {
             const mems = await getMemoriesBySaveId(save.id);
-            exportSaveToJson(save, mems);
+            const rels = await getRelationsBySaveId(save.id).catch(() => []);
+            exportSaveToJson(save, mems, rels);
           }}
           onOpenPoster={() => {
             const settlement = save.pendingSettlement;

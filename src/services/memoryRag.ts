@@ -1,6 +1,18 @@
 import { formatHttpError } from './llmClient';
 import { fetchWithNativeFallback } from './nativeFetch';
-import { putMemory } from './memoryDb';
+import { getRelationsBySaveId, putMemory } from './memoryDb';
+import {
+  buildRelationLines,
+  collectKnownEntities,
+  entitiesOf,
+  expandOneHop,
+  isBroadEntity,
+  matchEntitiesInText,
+  type GraphContext,
+  type GraphExpansion,
+  extractEntitiesForMemory,
+} from './memoryGraph';
+import type { MemoryEdge } from '../types/game';
 import type {
   ApiConfig,
   CharacterState,
@@ -341,6 +353,8 @@ function computeRecencyOrCrossLifeBonus(item: MemoryItem, currentLifeNumber: num
 export interface ScoredMemoryItem {
   item: MemoryItem;
   score: number;
+  /** 不含图谱加分的原始相关度（0~1），用于界面显示 */
+  baseScore?: number;
 }
 
 export interface MemoryRetrievalResult {
@@ -349,6 +363,51 @@ export interface MemoryRetrievalResult {
   pinned: MemoryItem[];
   recalled: ScoredMemoryItem[];
   snapshot: MemoryRecallSnapshot;
+  /** 与本回合相关的精简图谱关系链（最多 6 条），注入提示词 */
+  relationLines: string[];
+}
+
+export interface GraphRetrievalInfo {
+  relations?: MemoryEdge[];
+  saveId?: string;
+  graphContext?: GraphContext;
+  /** 当前地域 */
+  region?: string;
+}
+
+/**
+ * 阶段 1：纯本地实体命中 + 1 跳图谱扩散（不发任何请求）。
+ */
+export function computeGraphExpansion(
+  memories: MemoryItem[],
+  edges: MemoryEdge[],
+  queryText: string,
+  ctx: GraphContext = {}
+): GraphExpansion {
+  const known = collectKnownEntities(memories, edges, ctx);
+  const direct = matchEntitiesInText(queryText, known);
+  return expandOneHop(direct, edges);
+}
+
+function graphBoostFor(item: MemoryItem, expansion: GraphExpansion, ctx: GraphContext): number {
+  if (expansion.direct.size === 0 && expansion.neighbors.size === 0) return 0;
+  const ents = entitiesOf(item, ctx);
+  let best = 0;
+  for (const e of ents) {
+    if (expansion.direct.has(e)) best = Math.max(best, isBroadEntity(e) ? 0.35 : 1);
+    else if (expansion.neighbors.has(e)) best = Math.max(best, 0.6);
+  }
+  if (best === 0) {
+    // 旧记忆尚未写入 entities 时，退回标题/正文包含判断
+    const text = `${item.title} ${item.content} ${item.tags.join(' ')}`;
+    for (const e of expansion.direct) {
+      if (e.length >= 2 && text.includes(e)) best = Math.max(best, isBroadEntity(e) ? 0.35 : 0.9);
+    }
+    for (const e of expansion.neighbors) {
+      if (e.length >= 2 && text.includes(e)) best = Math.max(best, 0.5);
+    }
+  }
+  return best;
 }
 
 export async function retrieveMemoriesForTurn(params: {
@@ -358,8 +417,27 @@ export async function retrieveMemoriesForTurn(params: {
   apiConfig: ApiConfig;
   topK?: number;
   includePinnedInSearch?: boolean;
-}): Promise<MemoryRetrievalResult> {
-  const { memories, queryText, currentLifeNumber, apiConfig, includePinnedInSearch = false } = params;
+} & GraphRetrievalInfo): Promise<MemoryRetrievalResult> {
+  const { queryText, currentLifeNumber, apiConfig, includePinnedInSearch = false } = params;
+  // 已被新进展替代的旧记忆不参与召回，避免新旧事实冲突
+  const memories = params.memories.filter((m) => !m.supersededBy);
+  const graphCtx: GraphContext = {
+    ...(params.graphContext ?? {}),
+    ...(params.region ? { region: params.region } : {}),
+  };
+  let edges: MemoryEdge[] = params.relations ?? [];
+  if (!params.relations) {
+    const sid = params.saveId ?? params.memories[0]?.saveId;
+    if (sid) {
+      try {
+        edges = await getRelationsBySaveId(sid);
+      } catch {
+        edges = [];
+      }
+    }
+  }
+  const expansion = computeGraphExpansion(memories, edges, queryText, graphCtx);
+
   const topK = params.topK ?? apiConfig.embedding?.topK ?? 5;
   const now = Date.now();
 
@@ -390,6 +468,7 @@ export async function retrieveMemoriesForTurn(params: {
           status: m.status,
         })),
       },
+      relationLines: buildRelationLines(edges, expansion, pinned),
     };
   }
 
@@ -433,8 +512,10 @@ export async function retrieveMemoriesForTurn(params: {
     if (item.status === 'resolved') {
       score *= 0.6;
     }
+    // 图谱关联分：直接命中实体的记忆优先，其次是 1 跳关联实体上的记忆
+    score += 0.3 * graphBoostFor(item, expansion, graphCtx);
 
-    return { item, score: Math.max(0, Math.min(1, score)) };
+    return { item, score: Math.max(0, Math.min(1.3, score)), baseScore: Math.max(0, Math.min(1, score - 0.3 * graphBoostFor(item, expansion, graphCtx))) };
   });
 
   scored.sort((a, b) => b.score - a.score);
@@ -473,6 +554,11 @@ export async function retrieveMemoriesForTurn(params: {
       recalledCount: recalled.length,
       items: snapshotItems,
     },
+    relationLines: buildRelationLines(
+      edges,
+      expansion,
+      [...pinned, ...recalled.map((r) => r.item)]
+    ),
   };
 }
 
@@ -583,5 +669,6 @@ export function createPastLifeArchiveMemory(
     embeddingModel: null,
     createdAt: now,
     updatedAt: now,
+    entities: extractEntitiesForMemory({ title: `第 ${state.lifeNumber} 世生平纪要`, content, tags }),
   };
 }

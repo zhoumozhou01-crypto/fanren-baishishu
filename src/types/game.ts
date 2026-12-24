@@ -138,6 +138,12 @@ export interface MemoryItem {
   resolvedByTurnId?: string;
   /** 后续回合就地修改本条记忆前的轻量快照（绑定修改回合 ID，用于撤回/重新生成还原） */
   previousSnapshots?: MemorySnapshot[];
+  /** 关联核心实体名（如 ["紫衣门", "青云集", "北坡枯松"]），由模型输出或本地自动提取 */
+  entities?: string[];
+  /** 被哪条新记忆替代（旧事实过时）；检索时自动排除，记忆阁仍可查看 */
+  supersededBy?: string;
+  /** 标记 supersededBy 的回合（AI 消息 ID），用于撤回/重新生成时还原 */
+  supersededByTurnId?: string;
 }
 
 export interface MemorySnapshot {
@@ -153,6 +159,13 @@ export interface MemorySnapshot {
   embeddingModel: string | null;
   updatedAt: number;
   resolvedByTurnId?: string;
+  entities?: string[];
+}
+
+export interface MemoryRelationInput {
+  from: string;
+  rel: string;
+  to: string;
 }
 
 export interface MemoryUpdateInput {
@@ -165,6 +178,29 @@ export interface MemoryUpdateInput {
   importance?: number;
   status?: MemoryStatus;
   pinned?: boolean;
+  /** 可选：本条记忆关联的核心实体名 */
+  entities?: string[];
+  /** 可选：本条记忆涉及的实体关系 */
+  relations?: MemoryRelationInput[];
+  /** 可选：被本条替代的旧记忆标题 */
+  supersedes?: string | string[];
+}
+
+/** 实体关系图谱的一条边（按 saveId 隔离） */
+export interface MemoryEdge {
+  id: string;
+  saveId: string;
+  fromEntity: string;
+  relation: string;
+  toEntity: string;
+  lifeNumber: number;
+  weight: number;
+  status: 'active' | 'resolved';
+  /** 首次写入该边的回合（AI 消息 ID）；撤回/重新生成该回合时删除 */
+  sourceTurnId?: string;
+  /** 产生该边的记忆 ID（手动删除记忆时不强制清理） */
+  sourceMemoryIds?: string[];
+  updatedAt: number;
 }
 
 export interface MemoryRecallSnapshotItem {

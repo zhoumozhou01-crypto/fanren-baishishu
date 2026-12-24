@@ -25,7 +25,7 @@ import SpotlightCard from './reactbits/SpotlightCard';
 import type { AchievementStore } from '../services/achievements';
 import type { CodexStore } from '../services/codex';
 import { formatWorldYear, resolveWorldYear } from '../services/chronicle';
-import { getMemoriesBySaveId, putMemoriesBulk } from '../services/memoryDb';
+import { getMemoriesBySaveId, getRelationsBySaveId, putMemoriesBulk, putRelationsBulk } from '../services/memoryDb';
 import { exportSaveToJson, parseImportedSaveJson } from '../services/storage';
 import type { ApiConfig, SaveSlot, ThemeMode } from '../types/game';
 
@@ -158,6 +158,9 @@ export const HomeLobby: React.FC<Props> = ({
       if (parsed.ok) {
         if (parsed.memories.length > 0) {
           await putMemoriesBulk(parsed.memories);
+        }
+        if (parsed.relations.length > 0) {
+          await putRelationsBulk(parsed.relations);
         }
         onImportSave(parsed.save);
         const memHint =
@@ -479,7 +482,7 @@ export const HomeLobby: React.FC<Props> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={async () => { const mems = await getMemoriesBySaveId(slot.id); exportSaveToJson(slot, mems); }}
+                        onClick={async () => { const mems = await getMemoriesBySaveId(slot.id); const rels = await getRelationsBySaveId(slot.id).catch(() => []); exportSaveToJson(slot, mems, rels); }}
                         className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 text-[var(--text-secondary)] hover:text-[var(--accent-gold)] active:scale-95 transition"
                         title="导出 JSON 存档"
                         aria-label="导出存档"
