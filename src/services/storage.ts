@@ -1,4 +1,9 @@
 import { DEFAULT_EMBEDDING_CONFIG } from './memoryRag';
+import {
+  migrateChatProfiles,
+  migrateEmbeddingProfiles,
+  migrateImageGenProfiles,
+} from './presetProfiles';
 import { DEFAULT_IMAGE_GEN_CONFIG, migrateStylePrompt } from './imageGenClient';
 import { DEFAULT_AUDIO_CONFIG } from './audioEngine';
 import { resolveWorldYear } from './chronicle';
@@ -190,7 +195,7 @@ export function loadApiConfig(): ApiConfig {
       rawAudio.ambient === 'rain' || rawAudio.ambient === 'wind' || rawAudio.ambient === 'furnace'
         ? rawAudio.ambient
         : 'off';
-    return {
+    const merged: ApiConfig = {
       ...DEFAULT_API_CONFIG,
       ...parsed,
       disableStreaming: Boolean(parsed?.disableStreaming),
@@ -227,6 +232,13 @@ export function loadApiConfig(): ApiConfig {
             : DEFAULT_AUDIO_CONFIG.volume,
       },
     };
+    // 老配置无损迁移：把当前正在使用的对话 / 向量 / 生图配置写入各自当前预设的独立档案
+    const migrated = migrateChatProfiles(merged);
+    return {
+      ...migrated,
+      embedding: migrateEmbeddingProfiles(migrated.embedding),
+      imageGen: migrateImageGenProfiles(migrated.imageGen ?? { ...DEFAULT_IMAGE_GEN_CONFIG }),
+    };
   } catch {
     return structuredClone(DEFAULT_API_CONFIG);
   }
@@ -234,7 +246,14 @@ export function loadApiConfig(): ApiConfig {
 
 export function saveApiConfig(config: ApiConfig): void {
   try {
-    localStorage.setItem(API_KEY, JSON.stringify(config));
+    // 保存时把当前表单内容同步进当前预设的独立档案，其余预设的档案原样保留
+    const synced = migrateChatProfiles(config);
+    const toStore: ApiConfig = {
+      ...synced,
+      embedding: migrateEmbeddingProfiles(synced.embedding ?? { ...DEFAULT_EMBEDDING_CONFIG }),
+      imageGen: migrateImageGenProfiles(synced.imageGen ?? { ...DEFAULT_IMAGE_GEN_CONFIG }),
+    };
+    localStorage.setItem(API_KEY, JSON.stringify(toStore));
   } catch {
     // ignore storage errors
   }

@@ -4,9 +4,19 @@ export type ApiProtocol = 'openai' | 'gemini';
 
 export type EmbeddingProtocol = 'openai' | 'gemini';
 
+/** 向量记忆某个预设独立保存的填写内容 */
+export interface EmbeddingPresetProfile {
+  protocol: EmbeddingProtocol;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
 export interface EmbeddingConfig {
   enabled: boolean;
   presetId: string;
+  /** 按向量预设 ID 独立保存各自填过的 protocol / baseUrl / apiKey / model */
+  presetProfiles?: Record<string, EmbeddingPresetProfile>;
   protocol: EmbeddingProtocol;
   reuseMainCredentials: boolean;
   baseUrl: string;
@@ -20,6 +30,14 @@ export type ImageGenProtocol = 'openai-images' | 'chat-image';
 export type ImageGenKeySource = 'custom' | 'chat' | 'embedding';
 export type ImageGenSize = '768x1024' | '1024x1024' | '1024x768';
 
+/** 立绘生图某个「协议 + 密钥来源」组合独立保存的填写内容 */
+export interface ImageGenProfile {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  stylePrompt: string;
+}
+
 export interface ImageGenConfig {
   protocol: ImageGenProtocol;
   keySource: ImageGenKeySource;
@@ -28,6 +46,8 @@ export interface ImageGenConfig {
   model: string;
   size: ImageGenSize;
   stylePrompt: string;
+  /** 按「协议::密钥来源」独立保存各自填过的 baseUrl / apiKey / model / stylePrompt */
+  profiles?: Record<string, ImageGenProfile>;
 }
 
 export type NarrativePerson = 'second' | 'third' | 'first';
@@ -45,8 +65,21 @@ export interface AudioConfig {
   volume: number; // 0 ~ 100
 }
 
+/** 对话模型某个渠道预设独立保存的配置 */
+export interface ApiPresetProfile {
+  protocol: ApiProtocol;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  temperature?: number;
+  disableStreaming?: boolean;
+  thinkingMode?: ThinkingMode;
+}
+
 export interface ApiConfig {
   presetId: string;
+  /** 按渠道预设 ID 独立保存各自的配置，切换预设互不覆盖 */
+  presetProfiles?: Record<string, ApiPresetProfile>;
   protocol: ApiProtocol;
   baseUrl: string;
   apiKey: string;

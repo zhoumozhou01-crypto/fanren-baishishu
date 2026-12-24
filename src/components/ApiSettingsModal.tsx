@@ -48,6 +48,15 @@ import {
   FetchModelsButton,
   useModelFetcher,
 } from './ModelPickerControl';
+import {
+  clearCurrentChatKey,
+  migrateChatProfiles,
+  migrateEmbeddingProfiles,
+  migrateImageGenProfiles,
+  switchChatPreset,
+  switchEmbeddingPreset,
+  switchImageGenOption,
+} from '../services/presetProfiles';
 import type {
   AmbientSoundMode,
   ApiConfig,
@@ -73,7 +82,7 @@ interface Props {
 
 function hydrateConfig(config: ApiConfig): ApiConfig {
   const rawAudio = config.audio;
-  return {
+  const hydrated: ApiConfig = {
     narrativePerson:
       config.narrativePerson === 'third' || config.narrativePerson === 'first'
         ? config.narrativePerson
@@ -107,6 +116,13 @@ function hydrateConfig(config: ApiConfig): ApiConfig {
           ? Math.max(0, Math.min(100, Math.round(rawAudio.volume)))
           : DEFAULT_AUDIO_CONFIG.volume,
     },
+  };
+  // 确保每个预设的独立档案存在，且当前预设的档案与当前表单一致
+  const migrated = migrateChatProfiles(hydrated);
+  return {
+    ...migrated,
+    embedding: migrateEmbeddingProfiles(migrated.embedding),
+    imageGen: migrateImageGenProfiles(migrated.imageGen ?? { ...DEFAULT_IMAGE_GEN_CONFIG }),
   };
 }
 
@@ -223,14 +239,8 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
   const handleSelectPreset = (presetId: string) => {
     const p = API_PRESETS.find((x) => x.id === presetId);
     if (!p) return;
-    setDraft((prev) => ({
-      ...prev,
-      presetId: p.id,
-      protocol: p.protocol,
-      baseUrl: p.baseUrl,
-      model: p.models[0] || prev.model,
-      ...(p.id === 'deepseek' ? { temperature: 0.7 } : {}),
-    }));
+    // 离开前存入旧预设档案；目标预设有档案则原样恢复，否则用默认值且 Key 置空
+    setDraft((prev) => switchChatPreset(prev, p.id));
     setTestResult(null);
     chatModelFetcher.reset();
   };
@@ -238,12 +248,7 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
   const handleSelectEmbPreset = (presetId: string) => {
     const p = EMBEDDING_PRESETS.find((x) => x.id === presetId);
     if (!p) return;
-    updateEmb({
-      presetId: p.id,
-      protocol: p.protocol,
-      baseUrl: p.baseUrl,
-      model: p.models[0] || emb.model,
-    });
+    setDraft((prev) => ({ ...prev, embedding: switchEmbeddingPreset(prev.embedding, p.id) }));
     setEmbTestResult(null);
     embModelFetcher.reset();
   };
@@ -267,6 +272,16 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
   const imgCfg: ImageGenConfig = {
     ...DEFAULT_IMAGE_GEN_CONFIG,
     ...(draft.imageGen ?? {}),
+  };
+
+  const handleSwitchImageGen = (patch: { protocol?: ImageGenProtocol; keySource?: ImageGenKeySource }) => {
+    setDraft((prev) => ({
+      ...prev,
+      imageGen: switchImageGenOption(
+        { ...DEFAULT_IMAGE_GEN_CONFIG, ...(prev.imageGen ?? {}) },
+        patch
+      ),
+    }));
   };
 
   const updateImageGen = (patch: Partial<ImageGenConfig>) => {
@@ -302,7 +317,8 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
   };
 
   const handleClearKey = () => {
-    const cleared = { ...draft, apiKey: '' };
+    // 仅清空当前选中预设的 apiKey，其他预设档案里的 Key 不动
+    const cleared = clearCurrentChatKey(draft);
     setDraft(cleared);
     setTestResult(null);
   };
@@ -1002,7 +1018,7 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
                       <button
                         key={p.id}
                         type="button"
-                        onClick={() => updateImageGen({ protocol: p.id })}
+                        onClick={() => handleSwitchImageGen({ protocol: p.id })}
                         className={
                           'py-1.5 px-2 rounded-lg text-[11px] font-medium border transition ' +
                           (imgCfg.protocol === p.id
@@ -1033,7 +1049,7 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
                         key={k.id}
                         type="button"
                         data-testid={`image-gen-keysource-${k.id}`}
-                        onClick={() => updateImageGen({ keySource: k.id })}
+                        onClick={() => handleSwitchImageGen({ keySource: k.id })}
                         className={
                           'py-1.5 px-1.5 rounded-lg text-[11px] font-medium border transition ' +
                           (imgCfg.keySource === k.id
