@@ -145,11 +145,26 @@ export async function streamCompletion(
   onChunk: (fullTextSoFar: string) => void,
   signal?: AbortSignal
 ): Promise<string> {
+  // 思考内容（<think> 块）绝不作为剧情正文展示
+  return stripThinkBlocks(await streamCompletionRaw(config, systemPrompt, messages, (t) => onChunk(stripThinkBlocks(t)), signal));
+}
+
+async function streamCompletionRaw(
+  config: ApiConfig,
+  systemPrompt: string,
+  messages: ChatMessage[],
+  onChunk: (fullTextSoFar: string) => void,
+  signal?: AbortSignal
+): Promise<string> {
   if (!config.apiKey.trim()) {
     throw new Error('尚未填写 API Key');
   }
 
   if (config.disableStreaming) {
+    if (shouldRouteGeminiModelViaNative(config)) {
+      const fullText = await completeGeminiModelViaNativeWithFallback(config, systemPrompt, messages, signal);
+      return emitSmoothly(fullText, onChunk, signal);
+    }
     const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, false);
     return emitSmoothly(fullText, onChunk, signal);
   }
@@ -157,7 +172,99 @@ export async function streamCompletion(
   if (config.protocol === 'gemini') {
     return streamGemini(config, systemPrompt, messages, onChunk, signal);
   }
+  if (shouldRouteGeminiModelViaNative(config)) {
+    return streamGeminiModelViaNativeWithFallback(config, systemPrompt, messages, onChunk, signal);
+  }
   return streamOpenAI(config, systemPrompt, messages, onChunk, signal);
+}
+
+/**
+ * OpenAI 兼容协议下，中转站往往忽略 reasoning_effort，Gemini 模型仍会先长时间思考。
+ * 当用户设置了思考强度（非默认）且模型名包含 gemini 时，改走 Gemini 原生端点，
+ * 以便 thinkingConfig.thinkingBudget 真正生效。
+ */
+export function shouldRouteGeminiModelViaNative(config: ApiConfig): boolean {
+  if (config.protocol === 'gemini') return false;
+  if (normalizeThinkingMode(config.thinkingMode) === 'default') return false;
+  return /gemini/i.test(config.model || '');
+}
+
+/** 由 OpenAI 兼容 Base URL 推导 Gemini 原生 Base URL */
+export function deriveGeminiNativeBaseUrl(baseUrl: string): string {
+  const base = trimSlash(baseUrl || '');
+  if (/\/v1beta$/i.test(base)) return base;
+  if (/\/v1$/i.test(base)) return `${base.slice(0, -2)}v1beta`;
+  return `${base}/v1beta`;
+}
+
+function toGeminiNativeConfig(config: ApiConfig): ApiConfig {
+  return {
+    ...config,
+    protocol: 'gemini',
+    baseUrl: deriveGeminiNativeBaseUrl(config.baseUrl),
+  };
+}
+
+class LlmHttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'LlmHttpError';
+    this.status = status;
+  }
+}
+
+function httpStatusOf(err: unknown): number | null {
+  if (err instanceof LlmHttpError) return err.status;
+  if (err instanceof NativeSseHttpError) return err.status;
+  if (err instanceof Error) {
+    const m = /HTTP (\d{3})/.exec(err.message);
+    if (m) return Number(m[1]);
+  }
+  return null;
+}
+
+/** 原生端点不存在 / 不支持 / 参数被拒时，回退一次 OpenAI 兼容请求；401/403 与中止不回退 */
+function shouldFallbackToOpenAI(err: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted || isAbortError(err)) return false;
+  const status = httpStatusOf(err);
+  return status === 400 || status === 404 || status === 405;
+}
+
+async function streamGeminiModelViaNativeWithFallback(
+  config: ApiConfig,
+  systemPrompt: string,
+  messages: ChatMessage[],
+  onChunk: (fullTextSoFar: string) => void,
+  signal?: AbortSignal
+): Promise<string> {
+  const nativeConfig = toGeminiNativeConfig(config);
+  try {
+    // streamGemini 内部已处理：思考参数 400 时先去掉 thinkingConfig 原生重试一次
+    return await streamGemini(nativeConfig, systemPrompt, messages, onChunk, signal);
+  } catch (err) {
+    if (shouldFallbackToOpenAI(err, signal)) {
+      return streamOpenAI(config, systemPrompt, messages, onChunk, signal);
+    }
+    throw err;
+  }
+}
+
+async function completeGeminiModelViaNativeWithFallback(
+  config: ApiConfig,
+  systemPrompt: string,
+  messages: ChatMessage[],
+  signal?: AbortSignal
+): Promise<string> {
+  const nativeConfig = toGeminiNativeConfig(config);
+  try {
+    return await completeNonStreaming(nativeConfig, systemPrompt, messages, signal, false);
+  } catch (err) {
+    if (shouldFallbackToOpenAI(err, signal)) {
+      return completeNonStreaming(config, systemPrompt, messages, signal, false);
+    }
+    throw err;
+  }
 }
 
 function isNativeCorsOrNetworkError(err: unknown, signal?: AbortSignal): boolean {
@@ -185,9 +292,7 @@ function extractOpenAIMessageText(rawText: string): string {
       .join('');
     if (joined) return joined;
   }
-  if (typeof msg?.reasoning_content === 'string' && msg.reasoning_content.length > 0) {
-    return msg.reasoning_content;
-  }
+  // 注意：reasoning_content 是模型思考过程，绝不能当作剧情正文返回
   if (typeof json?.choices?.[0]?.text === 'string') {
     return json.choices[0].text;
   }
@@ -383,7 +488,7 @@ async function completeNonStreaming(
       });
       if (compatResp.ok) {
         const compatRaw = await compatResp.text();
-        return extractOpenAIMessageText(compatRaw);
+        return stripThinkBlocks(extractOpenAIMessageText(compatRaw));
       }
       const compatErrText = await compatResp.text().catch(() => '');
       throw new Error(
@@ -393,7 +498,7 @@ async function completeNonStreaming(
     throw new Error(`接口请求失败：${formatHttpError(resp.status, errText, resp.statusText)}`);
   }
   const rawText = await resp.text();
-  return extractOpenAIMessageText(rawText);
+  return stripThinkBlocks(extractOpenAIMessageText(rawText));
 }
 
 export function parseOpenAISseLine(rawLine: string): string | null {
@@ -435,6 +540,94 @@ export function parseGeminiSseLine(rawLine: string): string | null {
   }
 }
 
+
+interface NativeBodyTrace {
+  lines: string[];
+  sawSse: boolean;
+  sawReasoning: boolean;
+}
+
+function createNativeBodyTrace(): NativeBodyTrace {
+  return { lines: [], sawSse: false, sawReasoning: false };
+}
+
+/** 记录 NativeSse 收到的每一行，用于判断响应是否为 SSE / 是否含思考内容 */
+function noteNativeLine(trace: NativeBodyTrace, line: string): void {
+  trace.lines.push(line);
+  const t = line.trim();
+  if (!t) return;
+  if (t.startsWith('data:') || t.startsWith('event:')) trace.sawSse = true;
+  const payload = t.startsWith('data:') ? t.slice(5).trim() : t;
+  if (!payload || payload === '[DONE]') return;
+  try {
+    const json = JSON.parse(payload);
+    const items = Array.isArray(json) ? json : [json];
+    for (const obj of items) {
+      const choice = obj?.choices?.[0];
+      const delta = choice?.delta ?? choice?.message;
+      if (delta && typeof delta === 'object') {
+        for (const k of ['reasoning_content', 'reasoning', 'reasoning_details']) {
+          const v = (delta as Record<string, unknown>)[k];
+          if ((typeof v === 'string' && v.length > 0) || (Array.isArray(v) && v.length > 0)) {
+            trace.sawReasoning = true;
+          }
+        }
+      }
+      const parts = obj?.candidates?.[0]?.content?.parts;
+      if (Array.isArray(parts) && parts.some((p: any) => p?.thought === true)) {
+        trace.sawReasoning = true;
+      }
+    }
+  } catch {
+    // 非 JSON 行忽略
+  }
+}
+
+/** 去掉正文中夹带的 <think>…</think> 思考块（含流式中尚未闭合的思考块） */
+export function stripThinkBlocks(text: string): string {
+  if (!text || !/<(think|thinking)>/i.test(text)) return text;
+  let out = text.replace(/<(think|thinking)>[\s\S]*?<\/\1>/gi, '');
+  out = out.replace(/<(think|thinking)>[\s\S]*$/i, '');
+  return out.replace(/^\s+/, '');
+}
+
+/** NativeSse 返回的不是流而是整段 JSON 时，直接从已收到的内容里解析正文（不再重复请求生成） */
+function recoverNonStreamNativeText(trace: NativeBodyTrace, gemini: boolean): string {
+  const raw = trace.lines.join('\n').trim();
+  if (!raw) return '';
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      // Gemini 不带 alt=sse 时返回分片数组
+      let out = '';
+      for (const item of parsed) {
+        if (gemini) {
+          const parts = item?.candidates?.[0]?.content?.parts;
+          if (Array.isArray(parts)) {
+            out += parts
+              .filter((p: any) => p?.thought !== true && typeof p?.text === 'string')
+              .map((p: any) => p.text)
+              .join('');
+          }
+        } else {
+          const c = item?.choices?.[0]?.delta?.content ?? item?.choices?.[0]?.message?.content;
+          if (typeof c === 'string') out += c;
+        }
+      }
+      return stripThinkBlocks(out);
+    }
+  } catch {
+    // 继续尝试其它形式
+  }
+  try {
+    const text = gemini ? extractGeminiMessageText(raw) : extractOpenAIMessageText(raw);
+    if (text) return stripThinkBlocks(text);
+  } catch {
+    // ignore
+  }
+  return '';
+}
+
 async function streamOpenAI(
   config: ApiConfig,
   systemPrompt: string,
@@ -456,6 +649,7 @@ async function streamOpenAI(
   // 安卓 APK 原生环境下优先直连 NativeSse，省去 WebView fetch 的 OPTIONS 预检与 CORS 撞墙延迟
   if (isNativeSseAvailable()) {
     let fullText = '';
+    const trace = createNativeBodyTrace();
     try {
       await streamViaNativeSse(
         endpoint,
@@ -466,6 +660,7 @@ async function streamOpenAI(
           signal,
         },
         (line) => {
+          noteNativeLine(trace, line);
           const delta = parseOpenAISseLine(line);
           if (delta) {
             fullText += delta;
@@ -493,11 +688,20 @@ async function streamOpenAI(
       throw nativeErr;
     }
     if (fullText) return fullText;
-    if (!signal?.aborted) {
-      const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true, omitThinking);
-      return emitSmoothly(fallbackText, onChunk, signal);
+    if (signal?.aborted) return fullText;
+    // 响应本身不是流（整段 JSON）时，先尝试直接解析已收到的内容
+    if (!trace.sawSse) {
+      const recovered = recoverNonStreamNativeText(trace, false);
+      if (recovered) {
+        onChunk(recovered);
+        return recovered;
+      }
     }
-    return fullText;
+    // 响应是 SSE 或只含思考内容：绝不自动再发起一次完整的非流式生成（避免重复扣费与翻倍等待）
+    if (trace.sawSse || trace.sawReasoning) return fullText;
+    // 仅当响应不是流、且没有解析出任何正文时，才回退非流式
+    const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true, omitThinking);
+    return emitSmoothly(fallbackText, onChunk, signal);
   }
 
   let resp: Response;
@@ -590,6 +794,7 @@ async function streamGemini(
   // 安卓 APK 原生环境下优先直连 NativeSse，跳过 WebView fetch 预检与 CORS 失败重试
   if (isNativeSseAvailable()) {
     let fullText = '';
+    const trace = createNativeBodyTrace();
     try {
       await streamViaNativeSse(
         endpoint,
@@ -600,6 +805,7 @@ async function streamGemini(
           signal,
         },
         (line) => {
+          noteNativeLine(trace, line);
           const delta = parseGeminiSseLine(line);
           if (delta) {
             fullText += delta;
@@ -622,11 +828,20 @@ async function streamGemini(
       throw nativeErr;
     }
     if (fullText) return fullText;
-    if (!signal?.aborted) {
-      const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true, omitThinking);
-      return emitSmoothly(fallbackText, onChunk, signal);
+    if (signal?.aborted) return fullText;
+    // 响应本身不是流（整段 JSON）时，先尝试直接解析已收到的内容
+    if (!trace.sawSse) {
+      const recovered = recoverNonStreamNativeText(trace, true);
+      if (recovered) {
+        onChunk(recovered);
+        return recovered;
+      }
     }
-    return fullText;
+    // 响应是 SSE 或只含思考内容：绝不自动再发起一次完整的非流式生成（避免重复扣费与翻倍等待）
+    if (trace.sawSse || trace.sawReasoning) return fullText;
+    // 仅当响应不是流、且没有解析出任何正文时，才回退非流式
+    const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true, omitThinking);
+    return emitSmoothly(fallbackText, onChunk, signal);
   }
 
   let resp: Response;
