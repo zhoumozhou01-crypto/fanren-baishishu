@@ -550,10 +550,30 @@ export function applyGameStatePayload(
   };
 }
 
+/** 去掉旧版本累积下来的完全重复纪要行（保留首次出现顺序），不删除任何独有内容 */
+function dedupeCompressedMemoryLines(text: string): string {
+  if (!text) return text;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const line of text.split('\n')) {
+    const key = line.trim();
+    if (key && seen.has(key)) continue;
+    if (key) seen.add(key);
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
+/**
+ * 旧版本的问题：超过 14 轮后，每回合都把「已有纪要 + 最近 10 条更早片段」再拼一次，
+ * 同一批片段被反复重复直到 1400 字上限，既浪费上下文，又把更早的独有片段挤掉。
+ * 现在：先去掉已累积的完全重复行，再只追加旧纪要里还没有的新片段，不再重复。
+ */
 export function compressOldMessages(save: SaveSlot, maxTurns = 14): string {
   const usable = save.messages.filter((m) => m.role === 'user' || m.role === 'assistant');
   const keepCount = maxTurns * 2;
-  if (usable.length <= keepCount) return save.compressedMemory;
+  const previous = dedupeCompressedMemoryLines(save.compressedMemory || '');
+  if (usable.length <= keepCount) return previous;
 
   const older = usable.slice(0, usable.length - keepCount);
   const snippets: string[] = [];
@@ -566,8 +586,14 @@ export function compressOldMessages(save: SaveSlot, maxTurns = 14): string {
       snippets.push(`· 行动「${act}」→ ${res}…`);
     }
   }
-  const merged = [save.compressedMemory, ...snippets.slice(-10)].filter(Boolean).join('\n');
-  return merged.slice(-1400);
+  const recent = snippets.slice(-10);
+  if (!previous.trim()) return recent.join('\n').slice(-1400);
+
+  const lines = previous.split('\n');
+  const known = new Set(lines.map((l) => l.trim()).filter(Boolean));
+  const appended = recent.filter((x) => !known.has(x.trim()));
+  if (appended.length === 0) return previous;
+  return [...lines, ...appended].join('\n').slice(-1400);
 }
 
 export interface ReincarnationPurchasePlan {

@@ -14,6 +14,9 @@ import type { MemoryItem, NarrativePerson, SaveSlot, StoryLength, WritingStyle }
 import { buildActiveEventsContext } from '../services/worldEvents';
 import { buildNpcsContext } from '../services/npcBook';
 import { buildWorldYearContext, resolveWorldYear } from '../services/chronicle';
+import { compressOldMessages } from '../services/stateEngine';
+import { stripTrailingChoiceBlock } from '../services/streamParser';
+import type { PastLifeRecord } from '../types/game';
 
 export interface ChatMessage {
   role: 'user' | 'assistant';
@@ -31,6 +34,65 @@ export interface PromptMemoryContext {
  */
 export const SYSTEM_PROMPT_STATIC_PREFIX = `${FULL_WORLDBOOK_STATIC_PREFIX}
 ${STATIC_OUTPUT_PROTOCOL_PREFIX}`;
+
+/** 已了结记忆在提示词中只保留开头要点（最多约 60 字），完整内容仍保存在记忆阁 */
+const RESOLVED_MEMORY_PROMPT_MAX_CHARS = 60;
+
+function shortenResolvedMemoryContent(content: string): string {
+  const text = (content || '').trim();
+  if (text.length <= RESOLVED_MEMORY_PROMPT_MAX_CHARS) return text;
+  const head = text.slice(0, RESOLVED_MEMORY_PROMPT_MAX_CHARS);
+  const lastStop = Math.max(
+    head.lastIndexOf('。'),
+    head.lastIndexOf('；'),
+    head.lastIndexOf('！'),
+    head.lastIndexOf('？')
+  );
+  const kept = lastStop >= 20 ? head.slice(0, lastStop + 1) : head;
+  return kept.replace(/[，、：\s]+$/, '') + '……';
+}
+
+function formatMemoryLineForPrompt(m: MemoryItem): string {
+  const cat = MEMORY_CATEGORY_META[m.category]?.label ?? '记事';
+  const resolved = m.status === 'resolved';
+  const st = resolved ? '【已了结】' : '';
+  const content = resolved ? shortenResolvedMemoryContent(m.content) : m.content;
+  return `- [第${m.lifeNumber}世 · ${cat}] ${m.title}${st}：${content}`;
+}
+
+const PAST_LIFE_ARCHIVE_TITLE_RE = /^第\s*(\d+)\s*世生平纪要$/;
+
+function formatPastLifeLine(p: PastLifeRecord): string {
+  return `第${p.lifeNumber}世「${p.name}」：终年${p.finalAge}岁，止步${p.finalRealm}，评定【${p.rating}】（+${p.pointsEarned}点）。${p.summary}`;
+}
+
+/**
+ * 轮回时会自动生成「第 N 世生平纪要」记忆，内容与【前世纪要】里同一世的记录基本重复。
+ * 若该世已在前世纪要中列出，则这条记忆不再重复发送；仅当记忆里额外记有死因 / 未了因果、
+ * 而前世纪要中没有时，保留这一小段补充。手动铭刻或玩家改写过的内容不视为重复。
+ */
+function dedupePastLifeArchiveMemory(
+  m: MemoryItem,
+  pastLives: PastLifeRecord[]
+): MemoryItem | null {
+  const match = PAST_LIFE_ARCHIVE_TITLE_RE.exec((m.title || '').trim());
+  if (!match) return m;
+  const life = Number(match[1]);
+  const record = pastLives.find((p) => p.lifeNumber === life);
+  if (!record) return m;
+  const content = (m.content || '').trim();
+  if (!content.startsWith(`第${life}世「`)) return m;
+  const summary = (record.summary || '').trim();
+  if (summary && !content.includes(summary)) return m;
+  const pastLine = formatPastLifeLine(record);
+  const extras: string[] = [];
+  const cause = /死因：([^。]*)。/.exec(content);
+  if (cause && !pastLine.includes(cause[1].trim())) extras.push(cause[0]);
+  const karma = /未了因果：[^。]*。/.exec(content);
+  if (karma) extras.push(karma[0]);
+  if (extras.length === 0) return null;
+  return { ...m, content: extras.join('') };
+}
 
 export function buildDynamicContextBlock(
   save: SaveSlot,
@@ -78,39 +140,55 @@ export function buildDynamicContextBlock(
           .filter(Boolean)
           .join('\n');
 
+  const pinnedForPrompt: MemoryItem[] = [];
+  const pinnedIds = new Set<string>();
+  const seenMemoryLines = new Set<string>();
+  for (const m of memoryContext?.pinned ?? []) {
+    const d = dedupePastLifeArchiveMemory(m, save.pastLives);
+    if (!d) continue;
+    const line = formatMemoryLineForPrompt(d);
+    if (seenMemoryLines.has(line)) continue;
+    seenMemoryLines.add(line);
+    pinnedIds.add(m.id);
+    pinnedForPrompt.push(d);
+  }
+  const recalledForPrompt: MemoryItem[] = [];
+  for (const r of memoryContext?.recalled ?? []) {
+    const m = r.item;
+    if (pinnedIds.has(m.id)) continue;
+    const d = dedupePastLifeArchiveMemory(m, save.pastLives);
+    if (!d) continue;
+    const line = formatMemoryLineForPrompt(d);
+    if (seenMemoryLines.has(line)) continue;
+    seenMemoryLines.add(line);
+    recalledForPrompt.push(d);
+  }
+
   const pinnedMemoriesText =
     memoryContext && memoryContext.pinned.length > 0
-      ? memoryContext.pinned
-          .map((m) => {
-            const cat = MEMORY_CATEGORY_META[m.category]?.label ?? '记事';
-            const st = m.status === 'resolved' ? '【已了结】' : '';
-            return `- [第${m.lifeNumber}世 · ${cat}] ${m.title}${st}：${m.content}`;
-          })
-          .join('\n')
+      ? pinnedForPrompt.length > 0
+        ? pinnedForPrompt.map(formatMemoryLineForPrompt).join('\n')
+        : '暂无常驻置顶记忆'
       : '暂无常驻置顶记忆';
 
   const recalledMemoriesText =
     memoryContext && memoryContext.recalled.length > 0
-      ? memoryContext.recalled
-          .map((r) => {
-            const m = r.item;
-            const cat = MEMORY_CATEGORY_META[m.category]?.label ?? '记事';
-            const st = m.status === 'resolved' ? '【已了结】' : '';
-            return `- [第${m.lifeNumber}世 · ${cat}] ${m.title}${st}：${m.content}`;
-          })
-          .join('\n')
+      ? recalledForPrompt.length > 0
+        ? recalledForPrompt.map(formatMemoryLineForPrompt).join('\n')
+        : '本回合暂未召回额外记忆'
       : '本回合暂未召回额外记忆';
 
+  const pastLivesUnique: PastLifeRecord[] = [];
+  for (const p of save.pastLives) {
+    if (!pastLivesUnique.some((x) => x.lifeNumber === p.lifeNumber)) pastLivesUnique.push(p);
+  }
   const pastLivesText =
-    save.pastLives.length > 0
-      ? save.pastLives
-          .map(
-            (p) =>
-              `第${p.lifeNumber}世「${p.name}」：终年${p.finalAge}岁，止步${p.finalRealm}，评定【${p.rating}】（+${p.pointsEarned}点）。${p.summary}`
-          )
-          .join('\n')
+    pastLivesUnique.length > 0
+      ? pastLivesUnique.map(formatPastLifeLine).join('\n')
       : '当前为第一世，尚无前世记录。';
 
+  // 旧存档里可能累积了重复的压缩纪要；发送前按原文重建/去重，不改存档
+  const compressedForPrompt = compressOldMessages(save, 14);
   const worldYear = resolveWorldYear(save);
   const worldYearLine = buildWorldYearContext(worldYear, save.eraChronicles, s.lifeNumber);
 
@@ -141,7 +219,7 @@ ${pinnedMemoriesText}
 ${recalledMemoriesText}
 
 【前世纪要与早年压缩记忆】
-${pastLivesText}${save.compressedMemory ? `\n\n本世早年压缩纪要：\n${save.compressedMemory}` : ''}
+${pastLivesText}${compressedForPrompt ? `\n\n本世早年压缩纪要：\n${compressedForPrompt}` : ''}
 
 【面板同步铁律】
 1. 消耗品用完、损毁或交出务必写入 removeSkills 移除；数量减少时用同名就地更新（勿新旧并存）；丹药、符箓、令牌、玉简、法器等一律归类为「随身物」，勿误标为「功法」或「百艺」。
@@ -212,10 +290,13 @@ export function buildChatMessages(save: SaveSlot, maxTurns = 6): ChatMessage[] {
     (m) => m.role === 'user' || m.role === 'assistant'
   );
   const slice = usable.slice(-maxTurns * 2);
-  return slice.map((m) => ({
-    role: m.role === 'user' ? 'user' : 'assistant',
-    content: m.content,
-  }));
+  return slice.map((m) => {
+    if (m.role === 'user') return { role: 'user' as const, content: m.content };
+    // 旧存档里可能存有正文末尾重复的「【……你决定：】+ 1. 2. 3. 4.」选项列表，发给模型前剥掉；
+    // 选项本身已由界面按钮提供，剥掉不会丢失剧情。只改请求，不改存档。
+    const cleaned = stripTrailingChoiceBlock(m.content, false).cleanedText.trim();
+    return { role: 'assistant' as const, content: cleaned || m.content };
+  });
 }
 
 /** 末尾轻量格式提醒：附加在发给模型的最后一条用户消息尾部（不改动静态世界书前缀，不影响 Prompt Caching） */
