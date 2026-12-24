@@ -37,6 +37,7 @@ export const DEFAULT_API_CONFIG: ApiConfig = {
   writingStyle: 'plain',
   storyLength: 'medium',
   bodyFont: 'serif',
+  worldbookMode: 'modular',
   embedding: { ...DEFAULT_EMBEDDING_CONFIG },
   imageGen: { ...DEFAULT_IMAGE_GEN_CONFIG },
   audio: { ...DEFAULT_AUDIO_CONFIG },
@@ -213,6 +214,7 @@ export function loadApiConfig(): ApiConfig {
           ? parsed.storyLength
           : 'medium',
       bodyFont: parsed?.bodyFont === 'sans' ? 'sans' : 'serif',
+      worldbookMode: parsed?.worldbookMode === 'full' ? 'full' : 'modular',
       embedding: {
         ...DEFAULT_EMBEDDING_CONFIG,
         ...(parsed?.embedding ?? {}),

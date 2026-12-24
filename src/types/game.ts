@@ -76,6 +76,9 @@ export interface ApiPresetProfile {
   thinkingMode?: ThinkingMode;
 }
 
+/** 世界书加载模式：modular 按需提速（默认）/ full 全量静态 */
+export type WorldbookMode = 'modular' | 'full';
+
 export interface ApiConfig {
   presetId: string;
   /** 按渠道预设 ID 独立保存各自的配置，切换预设互不覆盖 */
@@ -97,6 +100,8 @@ export interface ApiConfig {
   storyLength?: StoryLength;
   /** 正文字体：serif 古风宋体（默认）/ sans 清爽黑体 */
   bodyFont?: BodyFontMode;
+  /** 世界书加载模式（全局偏好，不随渠道预设切换而改变）：modular 按需挂载（默认）/ full 全量静态 */
+  worldbookMode?: WorldbookMode;
   embedding: EmbeddingConfig;
   imageGen?: ImageGenConfig;
   audio?: AudioConfig;

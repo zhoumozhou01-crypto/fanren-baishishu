@@ -466,7 +466,12 @@ export const GamePlay: React.FC<Props> = ({
             },
             apiConfig.narrativePerson,
             apiConfig.writingStyle,
-            apiConfig.storyLength
+            apiConfig.storyLength,
+            {
+              worldbookMode: apiConfig.worldbookMode,
+              actionText,
+              isOpening,
+            }
           );
           const chatMsgs = appendFormatReminder(
             isOpening

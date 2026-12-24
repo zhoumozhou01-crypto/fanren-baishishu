@@ -70,6 +70,7 @@ import type {
   ImageGenSize,
   StoryLength,
   ThinkingMode,
+  WorldbookMode,
 } from '../types/game';
 
 interface Props {
@@ -96,6 +97,7 @@ function hydrateConfig(config: ApiConfig): ApiConfig {
         ? config.thinkingMode
         : 'default',
     bodyFont: config.bodyFont === 'sans' ? 'sans' : 'serif',
+    worldbookMode: config.worldbookMode === 'full' ? 'full' : 'modular',
     embedding: {
       ...DEFAULT_EMBEDDING_CONFIG,
       ...(config.embedding ?? {}),
@@ -641,6 +643,52 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
             </div>
             <p className="mt-1.5 text-[10px] text-[var(--text-muted)] leading-relaxed">
               仅对支持思考参数的模型生效（如 Gemini 思考版/推理模型）；若接口不支持将自动忽略并回退。
+            </p>
+          </div>
+
+          {/* Worldbook loading mode */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs font-medium text-[var(--text-secondary)]">世界书加载模式</label>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="世界书加载模式"
+              data-testid="worldbook-mode-group"
+              className="grid grid-cols-2 gap-1.5"
+            >
+              {(
+                [
+                  { id: 'modular', title: '按需提速（推荐）', sub: '按地域/境界/行动挂载，省字数' },
+                  { id: 'full', title: '全量静态', sub: '发送完整世界书，适合前缀缓存' },
+                ] as const
+              ).map((opt) => {
+                const active = (draft.worldbookMode ?? 'modular') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    data-testid={`worldbook-mode-${opt.id}`}
+                    onClick={() => setDraft((prev) => ({ ...prev, worldbookMode: opt.id as WorldbookMode }))}
+                    className={`px-2.5 py-2 rounded-xl border text-left transition flex flex-col gap-0.5 ${
+                      active
+                        ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)] hover:border-[var(--accent-gold-border)]'
+                    }`}
+                  >
+                    <div className="pointer-events-none text-xs font-semibold leading-tight truncate">{opt.title}</div>
+                    <div className="pointer-events-none text-[10px] leading-tight opacity-80 truncate">{opt.sub}</div>
+                  </button>
+                );
+              })}
+            </div>
+            <p data-testid="worldbook-mode-hint" className="mt-1.5 text-[10px] text-[var(--text-muted)] leading-relaxed">
+              {(draft.worldbookMode ?? 'modular') === 'full'
+                ? '全量静态：发送完整一字不拆的世界书，适合支持自动前缀缓存的官方直连渠道。'
+                : '按需提速（推荐）：按当前地域、境界、行动精准挂载世界书模块，每回合减少无关字数，加快中转站首字响应并省 Token。'}
+              此选项为全局偏好，切换渠道预设不会改变它。
             </p>
           </div>
 

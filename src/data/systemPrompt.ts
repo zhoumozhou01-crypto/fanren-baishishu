@@ -10,7 +10,8 @@ import {
   STATIC_OUTPUT_PROTOCOL_PREFIX,
 } from './worldbook';
 import { MEMORY_CATEGORY_META, type ScoredMemoryItem } from '../services/memoryRag';
-import type { MemoryItem, NarrativePerson, SaveSlot, StoryLength, WritingStyle } from '../types/game';
+import type { MemoryItem, NarrativePerson, SaveSlot, StoryLength, WorldbookMode, WritingStyle } from '../types/game';
+import { buildWorldbookPrefix, type WorldbookModuleName } from './worldbookModules';
 import { buildActiveEventsContext } from '../services/worldEvents';
 import { buildNpcsContext } from '../services/npcBook';
 import { buildWorldYearContext, resolveWorldYear } from '../services/chronicle';
@@ -270,14 +271,40 @@ export const STYLE_RULE_BLOCK = `【白描冷峻仙侠文风铁律】
 export const STYLE_TAIL_REMINDER =
   '正文用通顺白描的古典白话，约 600~1000 字，节奏张弛有度、严禁没事找事（刚摆平麻烦或闭关休整时允许安稳发育收获进展，仅险境或机缘当头时留悬念）；勿以「你没有…」起手，勿堆砌「骤然」「微微」等口水词，勿写战报说明腔或【真实判定】。';
 
+export interface WorldbookPromptOptions {
+  /** 世界书加载模式：modular 按需提速（默认）/ full 全量静态 */
+  worldbookMode?: WorldbookMode;
+  /** 本回合玩家行动文本 */
+  actionText?: string;
+  /** 是否为本世开篇回合 */
+  isOpening?: boolean;
+}
+
+/** 返回本回合系统提示词开头的世界书部分；full 模式与原来的 SYSTEM_PROMPT_STATIC_PREFIX 完全一致 */
+export function buildWorldbookPrefixForTurn(
+  save: SaveSlot,
+  memoryContext?: PromptMemoryContext,
+  options?: WorldbookPromptOptions
+): { text: string; mode: WorldbookMode; modules: WorldbookModuleName[] } {
+  return buildWorldbookPrefix(options?.worldbookMode, {
+    save,
+    actionText: options?.actionText,
+    isOpening: options?.isOpening,
+    pinnedMemories: memoryContext?.pinned,
+    recalledMemories: memoryContext?.recalled?.map((r) => r.item),
+  });
+}
+
 export function buildSystemPrompt(
   save: SaveSlot,
   memoryContext?: PromptMemoryContext,
   narrativePerson?: NarrativePerson,
   writingStyle?: WritingStyle,
-  storyLength?: StoryLength
+  storyLength?: StoryLength,
+  worldbookOptions?: WorldbookPromptOptions
 ): string {
-  return `${SYSTEM_PROMPT_STATIC_PREFIX}
+  const prefix = buildWorldbookPrefixForTurn(save, memoryContext, worldbookOptions).text;
+  return `${prefix}
 ${buildDynamicContextBlock(save, memoryContext)}
 
 ${buildPersonRule(narrativePerson, save.state.identity.gender)}
