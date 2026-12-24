@@ -40,8 +40,8 @@ import {
   runCrossLifeEvolution,
   buildLocalCrossLifeEvolution,
 } from '../services/crossLifeEvolution';
-import { FATE_SEAL_LABEL, formatFateRollDetail, rollTurnFateDice } from '../services/fateDice';
-import { requestStateRepairDetailed, streamCompletion } from '../services/llmClient';
+import { fateSealLabel, formatFateRollDetail, evaluateTurnFateDice } from '../services/fateDice';
+import { requestStateRepairDetailed, streamCompletion, isAiFateJudgeEnabled } from '../services/llmClient';
 import { streamMockCompletion } from '../services/mockEngine';
 import {
   applyGameStatePayload,
@@ -192,6 +192,8 @@ export const GamePlay: React.FC<Props> = ({
     () => (save.eraChronicles?.length ?? 0) > 0 && save.messages.length <= 2
   );
   const [streaming, setStreaming] = useState(false);
+  // AI 天道裁判进行中（加载态显示「天道推演中…」）
+  const [fateJudging, setFateJudging] = useState(false);
   const [streamDisplay, setStreamDisplay] = useState('');
   const [waitElapsedSec, setWaitElapsedSec] = useState<number | null>(null);
   const hasStreamDisplay = Boolean(streamDisplay);
@@ -446,17 +448,35 @@ export const GamePlay: React.FC<Props> = ({
 
       const recentTurns = apiConfig.embedding?.recentTurns ?? 6;
 
-      // 暗骰天命：纯本地真随机，零额外 API 调用；开局回合与关闭开关时不触发
+      // AI 天道裁判 + 本地真暗骰：开启时先由后台辅助模型判断是否需要掷骰并定难度（4.5 秒超时），
+      // 再由本地真随机摇点；关闭、开局、未配置、超时或失败时跳过，直接进入主剧情
       let fateRoll: FateRollResult | null = null;
-      if (!isOpening && apiConfig.fateDiceEnabled !== false) {
+      const fateJudgeOn = !isOpening && isAiFateJudgeEnabled(apiConfig) && Boolean(apiConfig.apiKey.trim() || apiConfig.auxModel?.keySource === 'custom');
+      if (fateJudgeOn) {
+        setFateJudging(true);
         try {
-          fateRoll = rollTurnFateDice({
+          const recentContext = workingSave.messages
+            .filter((m) => m.role === 'assistant')
+            .slice(-2)
+            .map((m) => m.content)
+            .join('\n');
+          fateRoll = await evaluateTurnFateDice({
             actionText,
+            recentContext,
             state: workingSave.state,
             activeEvents: workingSave.worldEvents ?? [],
+            apiConfig,
+            signal: controller.signal,
           });
         } catch {
           fateRoll = null;
+        } finally {
+          setFateJudging(false);
+        }
+        if (controller.signal.aborted) {
+          const abortErr = new Error('The operation was aborted.');
+          abortErr.name = 'AbortError';
+          throw abortErr;
         }
       }
 
@@ -1564,7 +1584,7 @@ export const GamePlay: React.FC<Props> = ({
                 )}
 
                 {/* Fate dice seal pill (only when triggered and not 平顺) */}
-                {msg.fateRoll && msg.fateRoll.outcome !== '平顺' && FATE_SEAL_LABEL[msg.fateRoll.outcome] && (
+                {msg.fateRoll && fateSealLabel(msg.fateRoll) && (
                   <FateSealPill roll={msg.fateRoll} />
                 )}
 
@@ -1695,7 +1715,7 @@ export const GamePlay: React.FC<Props> = ({
                       <span className="ink-dot" />
                       <span className="ink-dot" />
                     </span>
-                    <span className="tracking-wider">墨迹凝聚，天机推演中…</span>
+                    <span className="tracking-wider">{fateJudging ? '天道推演中…' : '墨迹凝聚，天机推演中…'}</span>
                     {waitElapsedSec !== null && waitElapsedSec >= 0.1 && (
                       <span
                         data-testid="streaming-wait-timer"
@@ -2112,9 +2132,9 @@ export const GamePlay: React.FC<Props> = ({
 /** 正文底部的极简古风天命印章胶囊，默认折叠，点击展开一行掷点详情 */
 const FateSealPill: React.FC<{ roll: FateRollResult }> = ({ roll }) => {
   const [expanded, setExpanded] = useState(false);
-  const label = FATE_SEAL_LABEL[roll.outcome];
+  const label = fateSealLabel(roll);
   if (!label) return null;
-  const bad = roll.outcome === '大失败' || roll.outcome === '小挫折';
+  const bad = roll.outcome === '大失败' || roll.outcome === '小挫折' || roll.outcome === '失手';
   return (
     <div className="font-sans-ui">
       <button

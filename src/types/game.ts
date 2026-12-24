@@ -76,6 +76,16 @@ export interface ApiPresetProfile {
   thinkingMode?: ThinkingMode;
 }
 
+/** 后台辅助模型（天道裁判 / 跨世演化）配置 */
+export interface AuxModelConfig {
+  /** chat 复用当前对话模型（默认）/ custom 独立配置按量快模型 */
+  keySource: 'chat' | 'custom';
+  protocol?: ApiProtocol;
+  baseUrl?: string;
+  apiKey?: string;
+  model?: string;
+}
+
 /** 世界书加载模式：modular 按需提速（默认）/ full 全量静态 */
 export type WorldbookMode = 'modular' | 'full';
 
@@ -106,6 +116,12 @@ export interface ApiConfig {
   crossLifeAiEvolution?: boolean;
   /** 启用暗骰天命判定（全局偏好，默认 true；纯本地随机，零额外调用） */
   fateDiceEnabled?: boolean;
+  /** 后台辅助模型（天道裁判 / 跨世演化）配置（全局偏好，不随渠道预设切换而改变） */
+  auxModel?: AuxModelConfig;
+  /** 转生时启用 AI 推演沧海桑田（新字段，可选；未设置时沿用旧字段 crossLifeAiEvolution，默认 true） */
+  enableCrossLifeEvolution?: boolean;
+  /** 启用 AI 天道暗骰裁判（新字段，可选；未设置时沿用旧字段 fateDiceEnabled，默认 true） */
+  enableAiFateJudge?: boolean;
   embedding: EmbeddingConfig;
   imageGen?: ImageGenConfig;
   audio?: AudioConfig;
@@ -485,7 +501,8 @@ export interface EraChronicle {
   yearJump?: number;
 }
 
-export type FateOutcome = '大失败' | '小挫折' | '平顺' | '顺遂' | '大成功';
+/** 暗骰结果档位：新版为 大失败 / 失手 / 险胜 / 顺遂 / 大成功；小挫折 / 平顺 为旧版档位，仅用于兼容旧存档 */
+export type FateOutcome = '大失败' | '小挫折' | '平顺' | '顺遂' | '大成功' | '失手' | '险胜';
 
 export interface FateRollModifier {
   label: string;
@@ -499,8 +516,16 @@ export interface FateRollResult {
   finalRoll: number;
   outcome: FateOutcome;
   modifiers: FateRollModifier[];
-  /** 触发原因（命中的意图关键词等） */
+  /** 触发原因（旧版为命中的意图关键词等；新版为裁判局势分析） */
   trigger: string;
+  /** 新版标记：'ai_judge' 表示由 AI 天道裁判 + 本地真随机产生 */
+  kind?: 'ai_judge';
+  /** AI 裁判定出的难度（15~92） */
+  dc?: number;
+  /** AI 裁判的局势分析 */
+  reason?: string;
+  onSuccessHint?: string;
+  onFailHint?: string;
 }
 
 export interface StoryMessage {

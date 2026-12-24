@@ -16,7 +16,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { API_PRESETS, testApiConnection } from '../services/llmClient';
+import { API_PRESETS, testApiConnection, isAiFateJudgeEnabled, isCrossLifeEvolutionEnabled, resolveAuxModelConfig } from '../services/llmClient';
 import {
   AMBIENT_OPTIONS,
   audioEngine,
@@ -177,6 +177,9 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
   const chatModelFetcher = useModelFetcher('chat');
   const embModelFetcher = useModelFetcher('embedding');
   const imgModelFetcher = useModelFetcher('image');
+  const auxModelFetcher = useModelFetcher('chat');
+  const [auxTesting, setAuxTesting] = useState(false);
+  const [auxTestResult, setAuxTestResult] = useState<{ ok: boolean; message: string } | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -313,6 +316,31 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
         imgResultRef.current?.scrollIntoView({ behavior: 'instant', block: 'end' });
       });
     });
+  };
+
+  const updateAux = (patch: Partial<NonNullable<ApiConfig['auxModel']>>) => {
+    setDraft((prev) => ({
+      ...prev,
+      auxModel: { keySource: 'chat', ...(prev.auxModel ?? {}), ...patch },
+    }));
+    setAuxTestResult(null);
+  };
+
+  const handleTestAux = async () => {
+    setAuxTesting(true);
+    setAuxTestResult(null);
+    const resolved = resolveAuxModelConfig({
+      ...draft,
+      auxModel: { keySource: 'custom', ...(draft.auxModel ?? {}) },
+    });
+    if (!resolved) {
+      setAuxTestResult({ ok: false, message: '请先填写独立后台模型的 Base URL、API Key 和模型名称。' });
+      setAuxTesting(false);
+      return;
+    }
+    const res = await testApiConnection(resolved);
+    setAuxTestResult({ ok: res.ok, message: res.message });
+    setAuxTesting(false);
   };
 
   const handleSave = () => {
@@ -719,13 +747,39 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
             </label>
           </div>
 
-          {/* Cross-life AI evolution & fate dice (global preferences) */}
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 px-3 py-2.5 space-y-2.5">
+          {/* 天道裁判与跨世演化（后台辅助模型，全局偏好） */}
+          <div
+            data-testid="aux-model-card"
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 px-3 py-2.5 space-y-2.5"
+          >
+            <div className="text-xs font-semibold text-[var(--accent-gold)]">天道裁判与跨世演化</div>
+            <label data-testid="fate-dice-toggle" className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isAiFateJudgeEnabled(draft)}
+                onChange={(e) =>
+                  setDraft((prev) => ({ ...prev, enableAiFateJudge: e.target.checked, fateDiceEnabled: e.target.checked }))
+                }
+                className="mt-0.5 w-4 h-4 accent-[var(--accent-gold)] shrink-0"
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-[var(--text-primary)]">启用 AI 天道暗骰裁判</div>
+                <div className="text-[10px] text-[var(--text-muted)] leading-relaxed mt-0.5">
+                  有风险的行动先由后台模型判断难度，再由本机随机摇点决定成败（最多等 4.5 秒）；超时、失败或日常行动时直接跳过，不影响剧情。
+                </div>
+              </div>
+            </label>
             <label data-testid="cross-life-evolution-toggle" className="flex items-start gap-2.5 cursor-pointer">
               <input
                 type="checkbox"
-                checked={draft.crossLifeAiEvolution !== false}
-                onChange={(e) => setDraft((prev) => ({ ...prev, crossLifeAiEvolution: e.target.checked }))}
+                checked={isCrossLifeEvolutionEnabled(draft)}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    enableCrossLifeEvolution: e.target.checked,
+                    crossLifeAiEvolution: e.target.checked,
+                  }))
+                }
                 className="mt-0.5 w-4 h-4 accent-[var(--accent-gold)] shrink-0"
               />
               <div className="min-w-0">
@@ -735,20 +789,150 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
                 </div>
               </div>
             </label>
-            <label data-testid="fate-dice-toggle" className="flex items-start gap-2.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={draft.fateDiceEnabled !== false}
-                onChange={(e) => setDraft((prev) => ({ ...prev, fateDiceEnabled: e.target.checked }))}
-                className="mt-0.5 w-4 h-4 accent-[var(--accent-gold)] shrink-0"
-              />
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-[var(--text-primary)]">启用暗骰天命判定</div>
-                <div className="text-[10px] text-[var(--text-muted)] leading-relaxed mt-0.5">
-                  仅在高风险行动时由本机随机决定吉凶，不额外调用模型；正文底部只在结果不平顺时显示小印章。
-                </div>
+
+            <div>
+              <div className="text-[11px] font-medium text-[var(--text-secondary)] mb-1">后台辅助模型来源</div>
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    { id: 'chat', label: '复用当前对话模型' },
+                    { id: 'custom', label: '独立后台快模型（推荐按量）' },
+                  ] as { id: 'chat' | 'custom'; label: string }[]
+                ).map((item) => {
+                  const active = (draft.auxModel?.keySource ?? 'chat') === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-testid={'aux-source-' + item.id}
+                      onClick={() => updateAux({ keySource: item.id })}
+                      className={
+                        'py-2 px-2 rounded-xl text-[11px] font-medium border transition leading-snug ' +
+                        (active
+                          ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]')
+                      }
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
               </div>
-            </label>
+              <p className="text-[10px] text-[var(--text-muted)] leading-relaxed mt-1">
+                此设置为全局偏好，切换渠道预设不会改变它。
+              </p>
+            </div>
+
+            {(draft.auxModel?.keySource ?? 'chat') === 'chat' && isAiFateJudgeEnabled(draft) && (
+              <p data-testid="aux-chat-billing-hint" className="text-[10px] text-[var(--text-muted)] leading-relaxed">
+                若主接口为按次计费，开启暗骰每回合会多计 1 次调用，建议配一个按量快模型（如 deepseek-flash）。
+              </p>
+            )}
+
+            {draft.auxModel?.keySource === 'custom' && (
+              <div className="space-y-2.5 pt-1" data-testid="aux-custom-fields">
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { id: 'openai', label: 'OpenAI 兼容格式' },
+                      { id: 'gemini', label: 'Google Gemini 原生' },
+                    ] as { id: ApiProtocol; label: string }[]
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => updateAux({ protocol: item.id })}
+                      className={
+                        'py-2 px-2 rounded-xl text-[11px] font-medium border transition ' +
+                        ((draft.auxModel?.protocol ?? 'openai') === item.id
+                          ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]')
+                      }
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">Base URL（接口地址）</label>
+                  <input
+                    type="url"
+                    data-testid="aux-base-url"
+                    value={draft.auxModel?.baseUrl ?? ''}
+                    onChange={(e) => updateAux({ baseUrl: e.target.value })}
+                    placeholder={
+                      draft.auxModel?.protocol === 'gemini'
+                        ? 'https://generativelanguage.googleapis.com/v1beta'
+                        : 'https://api.deepseek.com/v1'
+                    }
+                    className="w-full rounded-xl px-3 py-2.5 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-gold)] text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">API Key</label>
+                  <input
+                    type="password"
+                    data-testid="aux-api-key"
+                    value={draft.auxModel?.apiKey ?? ''}
+                    onChange={(e) => updateAux({ apiKey: e.target.value })}
+                    placeholder="独立后台模型的 API Key"
+                    className="w-full rounded-xl px-3 py-2.5 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-gold)] text-xs"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="min-w-0 text-xs font-medium text-[var(--text-secondary)] truncate">模型名称</label>
+                    <FetchModelsButton
+                      controller={auxModelFetcher}
+                      testId="fetch-aux-models-btn"
+                      onFetch={() => {
+                        void auxModelFetcher.fetchModels({
+                          protocol: draft.auxModel?.protocol ?? 'openai',
+                          baseUrl: draft.auxModel?.baseUrl ?? '',
+                          apiKey: draft.auxModel?.apiKey ?? '',
+                        });
+                      }}
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    data-testid="aux-model-input"
+                    value={draft.auxModel?.model ?? ''}
+                    onChange={(e) => updateAux({ model: e.target.value })}
+                    placeholder="例如 deepseek-flash"
+                    className="w-full rounded-xl px-3 py-2.5 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-gold)] text-xs"
+                  />
+                  <FetchedModelsPanel
+                    controller={auxModelFetcher}
+                    testId="aux-models-panel"
+                    selectedModel={draft.auxModel?.model ?? ''}
+                    onSelect={(m) => updateAux({ model: m })}
+                  />
+                </div>
+                <button
+                  type="button"
+                  data-testid="aux-test-btn"
+                  disabled={auxTesting}
+                  onClick={() => void handleTestAux()}
+                  className="w-full flex items-center justify-center gap-2 py-2 px-4 rounded-xl border border-[var(--accent-gold-border)] bg-[var(--bg-surface-2)] text-[var(--accent-gold)] font-medium text-xs hover:bg-[var(--accent-gold-soft)] disabled:opacity-50 transition"
+                >
+                  {auxTesting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wifi className="w-4 h-4" />}
+                  {auxTesting ? '正在测试连接…' : '测试连接'}
+                </button>
+                {auxTestResult && (
+                  <div
+                    role="status"
+                    data-testid="aux-test-result"
+                    className={
+                      'text-[11px] leading-relaxed break-words ' +
+                      (auxTestResult.ok ? 'text-emerald-500' : 'text-[var(--accent-seal)]')
+                    }
+                  >
+                    {auxTestResult.message}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Test connection */}

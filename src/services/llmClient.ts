@@ -1480,3 +1480,238 @@ export async function fetchAvailableModels(params: FetchModelsParams): Promise<F
     window.clearTimeout(timer);
   }
 }
+
+// ============================================================================
+// 后台辅助模型（天道裁判 / 跨世演化）：解析配置 + 非流式轻量 JSON 请求
+// ============================================================================
+
+function auxStr(v: unknown): string {
+  return typeof v === 'string' ? v.trim() : '';
+}
+
+/** 是否启用 AI 天道暗骰裁判：新字段优先；新字段未设置时沿用旧字段 fateDiceEnabled；都没有则默认开启 */
+export function isAiFateJudgeEnabled(apiConfig: Partial<ApiConfig> | null | undefined): boolean {
+  if (!apiConfig) return true;
+  if (typeof apiConfig.enableAiFateJudge === 'boolean') return apiConfig.enableAiFateJudge;
+  return apiConfig.fateDiceEnabled !== false;
+}
+
+/** 是否启用转生 AI 推演：新字段优先；新字段未设置时沿用旧字段 crossLifeAiEvolution；都没有则默认开启 */
+export function isCrossLifeEvolutionEnabled(apiConfig: Partial<ApiConfig> | null | undefined): boolean {
+  if (!apiConfig) return true;
+  if (typeof apiConfig.enableCrossLifeEvolution === 'boolean') return apiConfig.enableCrossLifeEvolution;
+  return apiConfig.crossLifeAiEvolution !== false;
+}
+
+/**
+ * 解析后台辅助模型配置，返回可直接用于请求的 ApiConfig；未配置（缺 Key / 地址 / 模型）时返回 null。
+ * keySource 为 'custom' 时使用独立填写的协议、地址、Key、模型；否则复用当前对话模型。
+ */
+export function resolveAuxModelConfig(apiConfig: ApiConfig): ApiConfig | null {
+  if (!apiConfig) return null;
+  const aux = apiConfig.auxModel;
+  if (aux && aux.keySource === 'custom') {
+    const protocol: ApiProtocol = aux.protocol === 'gemini' ? 'gemini' : 'openai';
+    const baseUrl = auxStr(aux.baseUrl);
+    const apiKey = auxStr(aux.apiKey);
+    const model = auxStr(aux.model);
+    if (!apiKey || !model) return null;
+    if (protocol === 'openai' && !baseUrl) return null;
+    return {
+      ...apiConfig,
+      protocol,
+      baseUrl,
+      apiKey,
+      model,
+      // 后台裁判要求极速：独立模型不继承主对话的思考强度
+      thinkingMode: 'off',
+    };
+  }
+  const apiKey = auxStr(apiConfig.apiKey);
+  const model = auxStr(apiConfig.model);
+  if (!apiKey || !model) return null;
+  if (apiConfig.protocol !== 'gemini' && !auxStr(apiConfig.baseUrl)) return null;
+  // 裁判只有 4.5 秒：复用主对话模型时同样不继承主对话的思考强度，避免思考耗时导致总是超时跳过
+  return { ...apiConfig, thinkingMode: 'off' };
+}
+
+/** 从辅助模型原始响应中取出正文（兼容普通 JSON 与少数仍返回 SSE 的网关） */
+function extractAuxContent(text: string, isGemini: boolean): string {
+  let json: any = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    const parts: string[] = [];
+    for (const line of (text || '').split('\n')) {
+      const l = line.trim();
+      if (!l.startsWith('data:')) continue;
+      const d = l.slice(5).trim();
+      if (!d || d === '[DONE]') continue;
+      try {
+        const j = JSON.parse(d);
+        const c = j?.choices?.[0]?.delta?.content ?? j?.choices?.[0]?.message?.content;
+        if (typeof c === 'string') parts.push(c);
+        const ps = j?.candidates?.[0]?.content?.parts;
+        if (Array.isArray(ps)) {
+          for (const p of ps) if (p?.thought !== true && typeof p?.text === 'string') parts.push(p.text);
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return parts.join('');
+  }
+  if (json && typeof json === 'object' && json.error && !json.choices && !json.candidates) {
+    throw new Error('辅助模型返回错误');
+  }
+  if (isGemini) {
+    const ps = json?.candidates?.[0]?.content?.parts;
+    return Array.isArray(ps)
+      ? ps.filter((p: any) => p?.thought !== true && typeof p?.text === 'string').map((p: any) => p.text).join('')
+      : '';
+  }
+  const c = json?.choices?.[0]?.message?.content ?? json?.choices?.[0]?.text ?? '';
+  if (typeof c === 'string') return c;
+  if (Array.isArray(c)) return c.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join('');
+  if (c && typeof c === 'object') return JSON.stringify(c);
+  // 少数网关直接返回目标 JSON
+  if (json && typeof json === 'object') return JSON.stringify(json);
+  return '';
+}
+
+/** 剥离思考标签与 markdown 代码块后解析 JSON 对象 / 数组 */
+export function parseAuxJsonText<T = unknown>(text: string): T | null {
+  let cleaned = stripThinkBlocks(text || '');
+  cleaned = cleaned.replace(/`+(?:json)?/gi, '').trim();
+  if (!cleaned) return null;
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    // continue
+  }
+  const starts = [cleaned.indexOf('{'), cleaned.indexOf('[')].filter((i) => i >= 0);
+  if (starts.length === 0) return null;
+  const start = Math.min(...starts);
+  const end = Math.max(cleaned.lastIndexOf('}'), cleaned.lastIndexOf(']'));
+  if (end <= start) return null;
+  try {
+    return JSON.parse(cleaned.slice(start, end + 1)) as T;
+  } catch {
+    return null;
+  }
+}
+
+function buildAuxRequest(
+  config: ApiConfig,
+  systemPrompt: string,
+  userPrompt: string,
+  maxTokens: number,
+  temperature: number,
+  jsonMode: boolean
+): { endpoint: string; headers: Record<string, string>; body: Record<string, unknown> } {
+  if (config.protocol === 'gemini') {
+    const base = trimSlash(config.baseUrl || 'https://generativelanguage.googleapis.com/v1beta');
+    const modelId = config.model.trim().replace(/^models\//, '');
+    return {
+      endpoint: base + '/models/' + encodeURIComponent(modelId) + ':generateContent?key=' + encodeURIComponent(config.apiKey.trim()),
+      headers: { 'Content-Type': 'application/json' },
+      body: {
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          temperature,
+          maxOutputTokens: maxTokens,
+          ...(jsonMode ? { responseMimeType: 'application/json' } : {}),
+        },
+      },
+    };
+  }
+  return {
+    endpoint: trimSlash(config.baseUrl) + '/chat/completions',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + config.apiKey.trim() },
+    body: {
+      model: config.model.trim(),
+      temperature,
+      max_tokens: maxTokens,
+      stream: false,
+      ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+    },
+  };
+}
+
+/**
+ * 后台辅助模型非流式轻量 JSON 请求。
+ * 严格超时（timeoutMs）；未配置、网络错误、HTTP 错误、超时或解析失败一律返回 null，绝不抛错。
+ */
+export async function requestAuxJsonCompletion<T = unknown>(params: {
+  apiConfig: ApiConfig;
+  systemPrompt: string;
+  userPrompt: string;
+  maxTokens: number;
+  temperature: number;
+  timeoutMs: number;
+  /** 可选：外部中止信号（如玩家点「停止」） */
+  signal?: AbortSignal;
+}): Promise<T | null> {
+  const timeoutMs = Number.isFinite(params.timeoutMs) && params.timeoutMs > 0 ? params.timeoutMs : 10000;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let timedOut = false;
+  try {
+    const cfg = resolveAuxModelConfig(params.apiConfig);
+    if (!cfg) return null;
+    if (params.signal?.aborted) return null;
+    const ctrl = new AbortController();
+    const onOuterAbort = () => ctrl.abort();
+    params.signal?.addEventListener('abort', onOuterAbort, { once: true });
+    const deadline = new Promise<null>((resolve) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        try {
+          ctrl.abort();
+        } catch {
+          // ignore
+        }
+        resolve(null);
+      }, timeoutMs);
+    });
+    const work = (async (): Promise<T | null> => {
+      const isGemini = cfg.protocol === 'gemini';
+      let jsonMode = true;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const req = buildAuxRequest(cfg, params.systemPrompt, params.userPrompt, params.maxTokens, params.temperature, jsonMode);
+        const resp = await fetchWithNativeFallback(req.endpoint, {
+          method: 'POST',
+          headers: req.headers,
+          body: JSON.stringify(req.body),
+          signal: ctrl.signal,
+        });
+        if (!resp.ok) {
+          // 少数接口不支持 JSON 模式：HTTP 400 时去掉该字段重试一次（仍受同一超时约束）
+          if (resp.status === 400 && jsonMode && attempt === 0 && !ctrl.signal.aborted) {
+            jsonMode = false;
+            continue;
+          }
+          return null;
+        }
+        const raw = await resp.text();
+        const content = extractAuxContent(raw, isGemini);
+        return parseAuxJsonText<T>(content);
+      }
+      return null;
+    })();
+    // 超时后 work 可能因中止而 reject，这里吞掉，避免未处理的 Promise 异常
+    work.catch(() => null);
+    const result = await Promise.race([work, deadline]);
+    params.signal?.removeEventListener('abort', onOuterAbort);
+    if (timedOut) return null;
+    return result;
+  } catch {
+    return null;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}

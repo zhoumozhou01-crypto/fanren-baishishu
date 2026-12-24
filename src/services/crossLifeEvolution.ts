@@ -6,7 +6,7 @@ import type {
   NpcStatus,
   SaveSlot,
 } from '../types/game';
-import { fetchWithNativeFallback } from './nativeFetch';
+import { isCrossLifeEvolutionEnabled, requestAuxJsonCompletion } from './llmClient';
 import { effectiveVisibility } from './memoryDb';
 import { generateEraChronicleText, resolveWorldYear } from './chronicle';
 
@@ -41,10 +41,6 @@ export const CROSS_LIFE_EVOLUTION_TEMPERATURE = 0.7;
 export const CROSS_LIFE_EVOLUTION_MAX_TOKENS = 1000;
 
 const VALID_CATEGORIES: MemoryCategory[] = ['character', 'location', 'karma', 'technique', 'event', 'vow'];
-
-function trimSlash(url: string): string {
-  return (url || '').replace(/\/+$/, '');
-}
 
 function clip(text: unknown, max: number): string {
   const t = typeof text === 'string' ? text.replace(/\s+/g, ' ').trim() : '';
@@ -279,86 +275,6 @@ export function buildCrossLifeEvolutionUserPrompt(params: {
   ].join('\n\n');
 }
 
-function buildEvolutionRequest(
-  config: ApiConfig,
-  userPrompt: string
-): { endpoint: string; headers: Record<string, string>; body: Record<string, unknown> } {
-  if (config.protocol === 'gemini') {
-    const base = trimSlash(config.baseUrl || 'https://generativelanguage.googleapis.com/v1beta');
-    const modelId = config.model.trim().replace(/^models\//, '');
-    return {
-      endpoint: `${base}/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(config.apiKey.trim())}`,
-      headers: { 'Content-Type': 'application/json' },
-      body: {
-        systemInstruction: { parts: [{ text: EVOLUTION_SYSTEM_PROMPT }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          temperature: CROSS_LIFE_EVOLUTION_TEMPERATURE,
-          maxOutputTokens: CROSS_LIFE_EVOLUTION_MAX_TOKENS,
-          responseMimeType: 'application/json',
-        },
-      },
-    };
-  }
-  return {
-    endpoint: `${trimSlash(config.baseUrl)}/chat/completions`,
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.apiKey.trim()}` },
-    body: {
-      model: config.model.trim(),
-      temperature: CROSS_LIFE_EVOLUTION_TEMPERATURE,
-      max_tokens: CROSS_LIFE_EVOLUTION_MAX_TOKENS,
-      stream: false,
-      messages: [
-        { role: 'system', content: EVOLUTION_SYSTEM_PROMPT },
-        { role: 'user', content: userPrompt },
-      ],
-    },
-  };
-}
-
-function extractContent(text: string, isGemini: boolean): string {
-  let json: any = null;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    const parts: string[] = [];
-    for (const line of text.split('\n')) {
-      const l = line.trim();
-      if (!l.startsWith('data:')) continue;
-      const d = l.slice(5).trim();
-      if (!d || d === '[DONE]') continue;
-      try {
-        const j = JSON.parse(d);
-        const c = j?.choices?.[0]?.delta?.content ?? j?.choices?.[0]?.message?.content;
-        if (typeof c === 'string') parts.push(c);
-        const ps = j?.candidates?.[0]?.content?.parts;
-        if (Array.isArray(ps)) {
-          for (const p of ps) if (p?.thought !== true && typeof p?.text === 'string') parts.push(p.text);
-        }
-      } catch {
-        // ignore
-      }
-    }
-    return parts.join('');
-  }
-  if (json && typeof json === 'object' && json.error && !json.choices && !json.candidates) {
-    throw new Error('演化接口返回错误');
-  }
-  if (isGemini) {
-    const ps = json?.candidates?.[0]?.content?.parts;
-    return Array.isArray(ps)
-      ? ps.filter((p: any) => p?.thought !== true && typeof p?.text === 'string').map((p: any) => p.text).join('')
-      : '';
-  }
-  const c = json?.choices?.[0]?.message?.content ?? json?.choices?.[0]?.text ?? '';
-  if (typeof c === 'string') return c;
-  if (Array.isArray(c)) return c.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join('');
-  if (c && typeof c === 'object') return JSON.stringify(c);
-  // 少数网关直接返回目标 JSON
-  if (json && typeof json === 'object' && (json.eraSummary || json.worldSeeds)) return JSON.stringify(json);
-  return '';
-}
-
 function extractJsonObject(text: string): any {
   const cleaned = (text || '').replace(/```(?:json)?/gi, '').trim();
   try {
@@ -459,37 +375,29 @@ export async function runCrossLifeEvolution(params: {
     });
   try {
     const cfg = params.apiConfig;
-    if (cfg?.crossLifeAiEvolution === false) return local('已关闭 AI 推演');
-    if (!cfg || !cfg.apiKey || !cfg.apiKey.trim()) return local('未配置 API Key');
+    if (!isCrossLifeEvolutionEnabled(cfg)) return local('已关闭 AI 推演');
+    if (!cfg) return local('未配置 API');
     // 第 100 世之后进入终局，不再转生，不调用
     if ((params.save.state?.lifeNumber ?? 1) >= 100) return local('百世终局');
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), CROSS_LIFE_EVOLUTION_TIMEOUT_MS);
-    try {
-      const userPrompt = buildCrossLifeEvolutionUserPrompt(params);
-      const req = buildEvolutionRequest(cfg, userPrompt);
-      const resp = await fetchWithNativeFallback(req.endpoint, {
-        method: 'POST',
-        headers: req.headers,
-        body: JSON.stringify(req.body),
-        signal: controller.signal,
+    const userPrompt = buildCrossLifeEvolutionUserPrompt(params);
+    const aiJson = await requestAuxJsonCompletion<unknown>({
+        apiConfig: cfg,
+        systemPrompt: EVOLUTION_SYSTEM_PROMPT,
+        userPrompt,
+        maxTokens: CROSS_LIFE_EVOLUTION_MAX_TOKENS,
+        temperature: CROSS_LIFE_EVOLUTION_TEMPERATURE,
+        timeoutMs: CROSS_LIFE_EVOLUTION_TIMEOUT_MS,
       });
-      if (!resp.ok) return local(`接口返回 HTTP ${resp.status}`);
-      const text = await resp.text();
-      const content = extractContent(text, cfg.protocol === 'gemini');
-      const fallbackBase = local('');
-      return parseCrossLifeEvolutionJson(
-        content,
-        fallbackBase,
-        pickImportantNpcs(params.save.npcs).map((n) => n.name)
-      );
-    } finally {
-      clearTimeout(timer);
-    }
+    if (!aiJson || typeof aiJson !== 'object') return local('辅助模型未配置、超时、失败或结果无法解析');
+    const fallbackBase = local('');
+    return parseCrossLifeEvolutionJson(
+      JSON.stringify(aiJson),
+      fallbackBase,
+      pickImportantNpcs(params.save.npcs).map((n) => n.name)
+    );
   } catch (err) {
-    const aborted = (err as Error)?.name === 'AbortError';
-    return local(aborted ? '推演超时' : `推演失败：${err instanceof Error ? err.message : String(err)}`);
+    return local(`推演失败：${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
