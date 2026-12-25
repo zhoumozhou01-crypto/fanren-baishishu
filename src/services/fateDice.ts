@@ -16,7 +16,7 @@ import { isAiFateJudgeEnabled, requestAuxJsonCompletion } from './llmClient';
 
 export const FATE_JUDGE_TIMEOUT_MS = 4500;
 export const FATE_JUDGE_TEMPERATURE = 0.2;
-export const FATE_JUDGE_MAX_TOKENS = 260;
+export const FATE_JUDGE_MAX_TOKENS = 420;
 
 export interface FateJudgeVerdict {
   needRoll: boolean;
@@ -91,16 +91,17 @@ export function normalizeJudgeVerdict(raw: unknown): FateJudgeVerdict | null {
   return {
     needRoll: true,
     dc: clampDc(o.dc ?? o.DC ?? o.difficulty),
-    reason: clip(o.reason, 80),
-    onSuccessHint: clip(o.onSuccessHint ?? o.on_success_hint, 60),
-    onFailHint: clip(o.onFailHint ?? o.on_fail_hint, 60),
+    reason: clip(o.reason, 200),
+    onSuccessHint: clip(o.onSuccessHint ?? o.on_success_hint, 140),
+    onFailHint: clip(o.onFailHint ?? o.on_fail_hint, 140),
   };
 }
 
 export const FATE_JUDGE_SYSTEM_PROMPT =
   '你是文字修仙游戏《凡人百世书》的天道裁判。请根据主角状态、当前局势、最近剧情与玩家本回合行动，判断这件事是否存在真实风险或不确定性，并给出难度。' +
   '若玩家只是日常闲聊、买菜、睡觉、休息、纯赶路、吃饭喝茶等没有风险的动作，必须返回 {"needRoll": false}。' +
-  '否则返回严格 JSON：{"needRoll": true, "dc": 15~92 的整数（越大越难，普通对抗约 50~65）, "reason": "一句话局势分析，含敌我实力与玩家谋划的利弊", "onSuccessHint": "成功时的合理走向", "onFailHint": "失败时的合理走向与代价"}。' +
+  '否则返回严格 JSON：{"needRoll": true, "dc": 15~92 的整数（越大越难，普通对抗约 50~65）, "reason": "两到三句局势分析，用古风叙事的口吻写清敌我实力、眼前处境与玩家谋划的利弊，约 80~160 字", "onSuccessHint": "若此事得手，局势会如何展开，写成一到两句像剧情旁白的话，约 40~100 字", "onFailHint": "若此事失手，会遭遇什么阻碍、付出什么代价，写成一到两句像剧情旁白的话，约 40~100 字"}。' +
+  'reason 与两个走向提示都不要出现数字点数、难度、骰子、判定之类的说法，只写局势与人物。' +
   '只输出 JSON，不要解释，不要 Markdown 代码块。';
 
 /** 只送入：主角境界/气血/寿元/关键功法、当前高险事件摘要、最近 2 轮剧情末尾（600 字内）、玩家本回合输入 */
@@ -233,16 +234,87 @@ export function fateSealLabel(roll: FateRollResult | null | undefined): string |
   return FATE_SEAL_LABEL[roll.outcome] ?? null;
 }
 
-/** 点击印章后展开的一行详情 */
+/** 各档结果对应的一段旁白，用来把展开内容写成一小段像剧情的说明 */
+const OUTCOME_NARRATION: Record<string, string> = {
+  大失败: '然而天意在此急转直下。这一步非但没能如愿，反而弄巧成拙，代价来得又急又重，连退路都显得逼仄起来。',
+  失手: '然而天意并未站在这一边。事情行到半途便生出阻碍，不得不多付出一份代价，原本的打算没能圆满，好在仍留着一线周旋的余地。',
+  小挫折: '然而天意并未全然顺遂。事情行到半途便生出阻碍，不得不多付出一份代价，原本的打算没能圆满，好在仍留着一线周旋的余地。',
+  险胜: '天意在毫厘之间偏向了这一边。过程惊险，几次几乎功亏一篑，最终仍是险之又险地达成了目的，只是身上也留下了一点不大不小的代价。',
+  平顺: '天意不偏不倚，事情顺着原本的情势往下走。既没有意外的眷顾，也没有突如其来的横祸，成败全看各人的本事与当下的处境。',
+  顺遂: '天意在此悄然相助。先机落在了这一边，事情顺着谋划一步步走了下去，还因此多得了一分优势。',
+  大成功: '天意在此格外眷顾。事情不但成了，还似有神来之笔，或在不经意间撞上了一线意外的机缘，只是这一切仍落在情理之中。',
+};
+
+const OLD_MODIFIER_NARRATION: Record<string, string> = {
+  气血低于三成: '当时身上气血已不足三成，出手难免力有不逮',
+  身陷高险事件: '当时正身处险局之中，四面都有变数',
+  寿元将尽: '当时寿元已近尽头，气力与心神都不如往昔',
+  有对应功法傍身: '所幸有对应的功法傍身，手上多了几分把握',
+};
+
+function endSentence(text: string): string {
+  const t = text.trim();
+  if (!t) return '';
+  return /[。！？…」』]$/.test(t) ? t : t + '。';
+}
+
+/** 去掉裁判文字里可能夹带的点数、难度等出戏说法 */
+function stripDiceWords(text: string): string {
+  return text
+    .replace(/(掷点|点数|难度|DC|dc)\s*[:：]?\s*\d+/g, '')
+    .replace(/[（(][^（）()]*(掷点|骰子|难度|DC)[^（）()]*[）)]/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/** 旧版本地暗骰的触发原因，改写成一句叙事 */
+function narrateOldTrigger(trigger: unknown): string {
+  const t = typeof trigger === 'string' ? trigger.replace(/\s+/g, ' ').trim().slice(0, 40) : '';
+  if (!t || t === '旧版') return '此番行事暗藏凶险，冥冥之中，天道在无人看见的地方落下了一笔。';
+  const intent = t.match(/^高风险意图「(.+)」$/);
+  if (intent) return '此番举动并非寻常，「' + intent[1] + '」之中藏着凶险，稍有不慎便会牵动杀机。';
+  const ev = t.match(/^应对高险事件「(.+)」$/);
+  if (ev) return '眼前正对着「' + ev[1] + '」这桩凶险之事，局势本就绷得极紧，一步走错便难以回头。';
+  return endSentence('此事的由来，是' + t.replace(/[。！？]+$/, ''));
+}
+
+function narrateOldModifiers(mods: unknown): string {
+  if (!Array.isArray(mods)) return '';
+  const parts = mods
+    .map((m) => (m && typeof m.label === 'string' ? m.label.trim() : ''))
+    .filter(Boolean)
+    .slice(0, 3)
+    .map((label) => {
+      if (OLD_MODIFIER_NARRATION[label]) return OLD_MODIFIER_NARRATION[label];
+      const realm = label.match(/^境界「(.+)」$/);
+      if (realm) return '一身「' + realm[1] + '」的修为，也在暗中添了几分底气';
+      return '当时还带着「' + label.slice(0, 20) + '」的牵绊';
+    });
+  return parts.length ? endSentence(parts.join('；')) : '';
+}
+
+/**
+ * 点击印章后展开的内容：一段像剧情旁白的说明。
+ * 只用已经存在这条记录里的裁判文字与结果，不再请求模型；不展示掷点、难度等算式。
+ * 旧存档里的本地暗骰记录和早先保存的裁判记录都能安全展开。
+ */
 export function formatFateRollDetail(roll: FateRollResult): string {
-  if (roll.kind === 'ai_judge' || typeof roll.dc === 'number') {
-    const reason = clip(roll.reason || roll.trigger, 80);
-    return '掷点 ' + roll.rawRoll + ' / 难度 ' + (roll.dc ?? '?') + (reason ? ' · ' + reason : '');
+  if (!roll || typeof roll !== 'object') return '';
+  const outcomeText = OUTCOME_NARRATION[roll.outcome] || OUTCOME_NARRATION['平顺'];
+  const isNew = roll.kind === 'ai_judge' || typeof roll.dc === 'number';
+  const parts: string[] = [];
+  if (isNew) {
+    const reason = stripDiceWords(clip(roll.reason || roll.trigger, 200));
+    parts.push(reason ? endSentence(reason) : '此番行事暗藏凶险，局势之中处处都有变数。');
+    parts.push(outcomeText);
+    const failed = isFailureOutcome(roll.outcome);
+    const hint = stripDiceWords(clip(failed ? roll.onFailHint : roll.onSuccessHint, 140));
+    if (hint) parts.push(endSentence('自此，' + hint.replace(/^(自此|于是|此后)[，,]?/, '')));
+  } else {
+    parts.push(narrateOldTrigger(roll.trigger));
+    const mods = narrateOldModifiers(roll.modifiers);
+    if (mods) parts.push(mods);
+    parts.push(outcomeText);
   }
-  const mods =
-    Array.isArray(roll.modifiers) && roll.modifiers.length > 0
-      ? roll.modifiers.map((m) => m.label + ' ' + (m.value > 0 ? '+' : '') + m.value).join('，')
-      : '无';
-  const sign = roll.modifier > 0 ? '+' : '';
-  return '基础掷点 ' + roll.rawRoll + ' + 状态修正 ' + sign + roll.modifier + '（' + mods + '）= ' + roll.finalRoll;
+  return parts.join('');
 }

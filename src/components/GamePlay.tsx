@@ -2129,7 +2129,7 @@ export const GamePlay: React.FC<Props> = ({
   );
 };
 
-/** 正文底部的极简古风天命印章胶囊，默认折叠，点击展开一行掷点详情 */
+/** 正文底部的极简古风天命印章胶囊，默认折叠，点击展开一段像剧情旁白的说明 */
 const FateSealPill: React.FC<{ roll: FateRollResult }> = ({ roll }) => {
   const [expanded, setExpanded] = useState(false);
   const label = fateSealLabel(roll);
@@ -2151,7 +2151,7 @@ const FateSealPill: React.FC<{ roll: FateRollResult }> = ({ roll }) => {
       {expanded && (
         <div
           data-testid="fate-seal-detail"
-          className="mt-1 text-[10px] text-[var(--text-muted)] break-words"
+          className="mt-1.5 max-w-full rounded-md border-l-2 border-[var(--accent-gold)]/50 bg-[var(--bg-card,transparent)] px-2.5 py-2 font-serif text-[12.5px] leading-[1.9] tracking-wide text-[var(--text-secondary,var(--text-muted))] break-words"
         >
           {formatFateRollDetail(roll)}
         </div>
