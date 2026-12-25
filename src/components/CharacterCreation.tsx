@@ -75,14 +75,16 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
     setDrawing(true);
     setDrawNotice(null);
     if (apiConfig.apiKey.trim()) {
-      const aiCards = await generateBackgroundsWithAI(apiConfig);
+      const aiResult = await generateBackgroundsWithAI(apiConfig);
+      const aiCards = aiResult.cards;
       if (aiCards && aiCards.length >= 3) {
         setCards(aiCards);
         setDrawNotice('已由当前大模型实时推演 6 张全新第一世背景。');
         setDrawing(false);
         return;
       }
-      setDrawNotice('AI 抽卡暂未返回有效格式，已从内置精选池为您抽取 6 张背景。');
+      const reason = (aiResult.reason || '返回格式异常').trim();
+      setDrawNotice(`AI 抽卡失败（${reason}），已从内置精选池为您抽取 6 张背景。`);
     }
     const next = drawRandomBackgrounds(6, cards.map((c) => c.id));
     setCards(next);

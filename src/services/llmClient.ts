@@ -583,11 +583,11 @@ function noteNativeLine(trace: NativeBodyTrace, line: string): void {
   }
 }
 
-/** 去掉正文中夹带的 <think>…</think> 思考块（含流式中尚未闭合的思考块） */
+/** 去掉正文中夹带的 <think> / <thinking> / <thought> 思考块（含流式中尚未闭合的思考块） */
 export function stripThinkBlocks(text: string): string {
-  if (!text || !/<(think|thinking)>/i.test(text)) return text;
-  let out = text.replace(/<(think|thinking)>[\s\S]*?<\/\1>/gi, '');
-  out = out.replace(/<(think|thinking)>[\s\S]*$/i, '');
+  if (!text || !/<(think|thinking|thought)>/i.test(text)) return text;
+  let out = text.replace(/<(think|thinking|thought)>[\s\S]*?<\/\1>/gi, '');
+  out = out.replace(/<(think|thinking|thought)>[\s\S]*$/i, '');
   return out.replace(/^\s+/, '');
 }
 
@@ -976,8 +976,109 @@ export async function testApiConnection(
   }
 }
 
-export async function generateBackgroundsWithAI(config: ApiConfig): Promise<BackgroundCard[] | null> {
-  if (!config.apiKey.trim()) return null;
+export interface BackgroundGenerationResult {
+  cards: BackgroundCard[] | null;
+  /** 失败时的简短中文原因，成功时为 null */
+  reason: string | null;
+}
+
+/** 去掉 JSON 里对象或数组末尾多余的逗号，字符串内部的逗号不动 */
+function stripTrailingCommas(text: string): string {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === ',') {
+      let j = i + 1;
+      while (j < text.length && /\s/.test(text[j])) j++;
+      if (text[j] === '}' || text[j] === ']') continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function extractJsonFence(text: string): string | null {
+  const jsonFence = /```json\s*([\s\S]*?)```/i.exec(text);
+  if (jsonFence) return jsonFence[1].trim();
+  const anyFence = /```[a-zA-Z0-9_-]*\s*([\s\S]*?)```/.exec(text);
+  if (anyFence) return anyFence[1].trim();
+  const openJson = /```json\s*([\s\S]+)$/i.exec(text);
+  if (openJson) return openJson[1].replace(/```\s*$/, '').trim();
+  return null;
+}
+
+function cardsFromParsed(parsed: unknown): unknown[] | null {
+  if (Array.isArray(parsed)) return parsed;
+  if (parsed && typeof parsed === 'object') {
+    const obj = parsed as Record<string, unknown>;
+    if (Array.isArray(obj.cards)) return obj.cards;
+    if (Array.isArray(obj.backgrounds)) return obj.backgrounds;
+  }
+  return null;
+}
+
+function tryParseCards(text: string): unknown[] | null {
+  const cleaned = stripTrailingCommas(text.trim());
+  if (!cleaned) return null;
+  const attempts = [cleaned];
+  const starts = [cleaned.indexOf('['), cleaned.indexOf('{')].filter((n) => n >= 0).sort((a, b) => a - b);
+  for (const start of starts) {
+    const endArr = cleaned.lastIndexOf(']');
+    const endObj = cleaned.lastIndexOf('}');
+    const end = Math.max(endArr, endObj);
+    if (end > start) attempts.push(cleaned.slice(start, end + 1));
+  }
+  for (const candidate of attempts) {
+    try {
+      const parsed = JSON.parse(stripTrailingCommas(candidate));
+      const cards = cardsFromParsed(parsed);
+      if (cards) return cards;
+    } catch {
+      // 试下一种截取
+    }
+  }
+  return null;
+}
+
+/** 从模型原文里取出背景卡数组：先剥思考块，再优先取 ```json 代码块，兼容数组和 cards/backgrounds 包裹。 */
+export function parseBackgroundCardsFromModelText(raw: string): unknown[] | null {
+  const stripped = stripThinkBlocks(raw || '');
+  const fenced = extractJsonFence(stripped);
+  if (fenced) {
+    const fromFence = tryParseCards(fenced);
+    if (fromFence) return fromFence;
+  }
+  return tryParseCards(stripped);
+}
+
+/** 把抽卡失败收成短原因，不带接口原文，避免把密钥带进提示。 */
+export function describeBackgroundGenerationFailure(err: unknown): string {
+  if (isAbortError(err)) return '接口超时';
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  if (/timeout|timed out|超时|aborted/i.test(msg)) return '接口超时';
+  const status = httpStatusOf(err);
+  if (status) return 'HTTP ' + status;
+  if (err instanceof SyntaxError || /unexpected token|json|格式/i.test(msg)) return '返回格式异常';
+  if (/failed to fetch|networkerror|network error|load failed|cors|网络/i.test(msg)) return '网络失败';
+  return '网络失败';
+}
+
+export async function generateBackgroundsWithAI(config: ApiConfig): Promise<BackgroundGenerationResult> {
+  if (!config.apiKey.trim()) return { cards: null, reason: '未填写 API Key' };
 
   const isClassical = config.writingStyle === 'classical';
   const personMode =
@@ -1017,42 +1118,59 @@ export async function generateBackgroundsWithAI(config: ApiConfig): Promise<Back
     ? `天色将暮，山风渐紧，${fallbackSubject}怀揣黑书踏入青州地界。`
     : `天快黑了，山里刮起冷风，${fallbackSubject}揣着黑书走进镇口，眼看一场变故正要找上门。`;
 
+  const userMessages: ChatMessage[] = [
+    { role: 'user', content: '请生成 6 张截然不同的东方古典暗黑仙侠第一世背景卡 JSON 数组。' },
+  ];
+  const baseTemperature =
+    typeof config.temperature === 'number' && Number.isFinite(config.temperature) ? config.temperature : 0.8;
+  const leanConfig: ApiConfig = {
+    ...config,
+    thinkingMode: 'off',
+    temperature: Math.min(baseTemperature, 0.8),
+  };
+  const leanSameAsOriginal =
+    normalizeThinkingMode(config.thinkingMode) === 'off' && leanConfig.temperature === config.temperature;
+
+  let raw = '';
   try {
-    const raw = await completeNonStreaming(
-      config,
-      sys,
-      [{ role: 'user', content: '请生成 6 张截然不同的东方古典暗黑仙侠第一世背景卡 JSON 数组。' }]
-    );
-    const cleaned = raw.replace(/^```(?:json)?s*/i, '').replace(/s*```$/i, '').trim();
-    const s = cleaned.indexOf('[');
-    const e = cleaned.lastIndexOf(']');
-    if (s === -1 || e <= s) return null;
-    const arr = JSON.parse(cleaned.slice(s, e + 1));
-    if (!Array.isArray(arr) || arr.length < 3) return null;
-    return arr.slice(0, 6).map((item, idx) => {
-      const realm = String(item.initialRealm || '凡人');
-      const clamped = clampCardLifespan(realm, Number(item.initialAge) || 18, Number(item.initialMaxAge) || 80);
+    try {
+      raw = await completeNonStreaming(leanConfig, sys, userMessages);
+    } catch (err) {
+      // 关闭思考或改温度后若被接口以 400 拒绝，用原来的配置再请求一次
+      if (httpStatusOf(err) === 400 && !leanSameAsOriginal) {
+        raw = await completeNonStreaming(config, sys, userMessages);
+      } else {
+        throw err;
+      }
+    }
+    const arr = parseBackgroundCardsFromModelText(raw);
+    if (!arr || arr.length < 3) return { cards: null, reason: '返回格式异常' };
+    const cards = arr.slice(0, 6).map((item, idx) => {
+      const row = item && typeof item === 'object' ? (item as Record<string, any>) : {};
+      const realm = String(row.initialRealm || '凡人');
+      const clamped = clampCardLifespan(realm, Number(row.initialAge) || 18, Number(row.initialMaxAge) || 80);
       return {
       id: `ai-bg-${Date.now()}-${idx}`,
-      title: String(item.title || '无名游子'),
+      title: String(row.title || '无名游子'),
       quality: deriveQualityByRealm(realm),
       initialRealm: realm,
       initialAge: clamped.initialAge,
       initialMaxAge: clamped.initialMaxAge,
-      gender: item.gender === '女' ? '女' : '男',
-      suggestedName: String(item.suggestedName || '沈砚'),
-      origin: String(item.origin || '山野散人'),
-      faction: String(item.faction || '无门无派'),
-      region: String(item.region || '青州·百草镇'),
-      wealth: String(item.wealth || '碎银数两'),
-      items: Array.isArray(item.items) ? item.items.map(String) : ['粗布行囊'],
-      skills: Array.isArray(item.skills) ? item.skills.map(String) : ['粗浅吐纳'],
-      summary: String(item.summary || fallbackSummary),
-      openingHook: String(item.openingHook || fallbackHook),
+      gender: (row.gender === '女' ? '女' : '男') as '男' | '女',
+      suggestedName: String(row.suggestedName || '沈砚'),
+      origin: String(row.origin || '山野散人'),
+      faction: String(row.faction || '无门无派'),
+      region: String(row.region || '青州·百草镇'),
+      wealth: String(row.wealth || '碎银数两'),
+      items: Array.isArray(row.items) ? row.items.map(String) : ['粗布行囊'],
+      skills: Array.isArray(row.skills) ? row.skills.map(String) : ['粗浅吐纳'],
+      summary: String(row.summary || fallbackSummary),
+      openingHook: String(row.openingHook || fallbackHook),
       };
     });
-  } catch {
-    return null;
+    return { cards, reason: null };
+  } catch (err) {
+    return { cards: null, reason: describeBackgroundGenerationFailure(err) };
   }
 }
 
