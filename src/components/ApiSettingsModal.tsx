@@ -39,7 +39,10 @@ import {
 } from '../services/memoryRag';
 import {
   DEFAULT_IMAGE_GEN_CONFIG,
+  DEFAULT_TAG_STYLE_PROMPT,
   IMAGE_GEN_MODEL_PRESETS,
+  isTagStyleImageModel,
+  stylePromptForImageModel,
   resolveImageGenConfig,
   testImageGenConnection,
 } from '../services/imageGenClient';
@@ -126,7 +129,11 @@ function hydrateConfig(config: ApiConfig): ApiConfig {
   return {
     ...migrated,
     embedding: migrateEmbeddingProfiles(migrated.embedding),
-    imageGen: migrateImageGenProfiles(migrated.imageGen ?? { ...DEFAULT_IMAGE_GEN_CONFIG }),
+    imageGen: (() => {
+      const img = migrateImageGenProfiles(migrated.imageGen ?? { ...DEFAULT_IMAGE_GEN_CONFIG });
+      // 已保存为 NovelAI / FLUX 且画风仍是旧默认中文前缀：打开设置时直接显示英文默认画风 Tag
+      return { ...img, stylePrompt: stylePromptForImageModel(img.model, img.stylePrompt) };
+    })(),
   };
 }
 
@@ -282,24 +289,32 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
   };
 
   const handleSwitchImageGen = (patch: { protocol?: ImageGenProtocol; keySource?: ImageGenKeySource }) => {
-    setDraft((prev) => ({
-      ...prev,
-      imageGen: switchImageGenOption(
+    setDraft((prev) => {
+      const switched = switchImageGenOption(
         { ...DEFAULT_IMAGE_GEN_CONFIG, ...(prev.imageGen ?? {}) },
         patch
-      ),
-    }));
+      );
+      // 切换后恢复出的档案若是英文 Tag 模型 + 旧默认中文前缀，同样换成英文
+      return {
+        ...prev,
+        imageGen: { ...switched, stylePrompt: stylePromptForImageModel(switched.model, switched.stylePrompt) },
+      };
+    });
   };
 
   const updateImageGen = (patch: Partial<ImageGenConfig>) => {
-    setDraft((prev) => ({
-      ...prev,
-      imageGen: {
+    setDraft((prev) => {
+      const merged: ImageGenConfig = {
         ...DEFAULT_IMAGE_GEN_CONFIG,
         ...(prev.imageGen ?? {}),
         ...patch,
-      },
-    }));
+      };
+      // 切到 nai / novelai / flux：旧默认中文画风前缀自动换成英文默认画风 Tag
+      if (patch.model !== undefined) {
+        merged.stylePrompt = stylePromptForImageModel(merged.model, merged.stylePrompt);
+      }
+      return { ...prev, imageGen: merged };
+    });
   };
 
   const handleTestImageGen = async () => {
@@ -1466,10 +1481,26 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
                   </label>
                   <textarea
                     rows={2}
+                    data-testid="image-gen-style-prompt"
                     value={imgCfg.stylePrompt}
                     onChange={(e) => updateImageGen({ stylePrompt: e.target.value })}
                     className="w-full rounded-xl px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-gold)]"
                   />
+                  {isTagStyleImageModel(imgCfg.model) && /[\u3400-\u9fff]/.test(imgCfg.stylePrompt) && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                      <span className="text-[10px] text-[var(--text-muted)] leading-relaxed">
+                        当前是英文 Tag 模型，这段中文画风不会拼进立绘描述词。
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="use-english-style-btn"
+                        onClick={() => updateImageGen({ stylePrompt: DEFAULT_TAG_STYLE_PROMPT })}
+                        className="px-2 py-0.5 rounded-full text-[10px] border border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]"
+                      >
+                        换成英文画风
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* Test Image Gen Button */}

@@ -11,7 +11,9 @@ import {
 } from 'lucide-react';
 import {
   buildNpcPortraitPrompt,
+  buildNpcTagSourceText,
   buildProtagonistPortraitPrompt,
+  buildProtagonistTagSourceText,
   clampAffinity,
   getAffinityTier,
 } from '../services/npcBook';
@@ -68,6 +70,7 @@ export const NpcBookDrawer: React.FC<Props> = ({
   const [promptTarget, setPromptTarget] = useState<{
     title: string;
     initialPrompt: string;
+    tagSourceText?: string;
     imageKey: string;
     npcId?: string;
   } | null>(null);
@@ -114,6 +117,7 @@ export const NpcBookDrawer: React.FC<Props> = ({
     setPromptTarget({
       title: `绘制第 ${state.lifeNumber} 世主角形象`,
       initialPrompt: buildProtagonistPortraitPrompt(state, resolvedImg.stylePrompt, { model: resolvedImg.model }),
+      tagSourceText: buildProtagonistTagSourceText(state),
       imageKey: heroKey,
     });
   };
@@ -123,6 +127,7 @@ export const NpcBookDrawer: React.FC<Props> = ({
     setPromptTarget({
       title: `绘制「${npc.name}」古风立绘`,
       initialPrompt: buildNpcPortraitPrompt(npc, resolvedImg.stylePrompt, { model: resolvedImg.model }),
+      tagSourceText: buildNpcTagSourceText(npc),
       imageKey: key,
       npcId: npc.id,
     });
@@ -572,6 +577,7 @@ export const NpcBookDrawer: React.FC<Props> = ({
         open={Boolean(promptTarget)}
         title={promptTarget?.title || '绘制古风立绘'}
         initialPrompt={promptTarget?.initialPrompt || ''}
+        tagSourceText={promptTarget?.tagSourceText || ''}
         apiConfig={apiConfig}
         onClose={() => setPromptTarget(null)}
         onOpenSettings={() => {

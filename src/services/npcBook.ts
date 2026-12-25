@@ -486,6 +486,8 @@ function realmAuraTag(realm: string | undefined): string {
 function heldItemTag(text: string): string {
   if (/剑/.test(text)) return 'holding sword';
   if (/刀/.test(text)) return 'holding blade';
+  if (/枪|矛|戟/.test(text)) return 'holding polearm';
+  if (/棍|杖|棒/.test(text)) return 'holding staff';
   if (/扇/.test(text)) return 'holding folding fan';
   if (/拂尘/.test(text)) return 'holding horsetail whisk';
   if (/笛|箫|琴|琵琶/.test(text)) return 'holding musical instrument';
@@ -493,10 +495,144 @@ function heldItemTag(text: string): string {
   return '';
 }
 
+/**
+ * 常用中文外貌 / 身份 / 随身物 / 神态 → 纯英文 Danbooru Tag。
+ * 按关键词长度从长到短匹配，命中后从文本中抹去，避免长词里的短词被重复命中。
+ */
+const FEATURE_TAG_MAP: Array<[string, string]> = [
+  // 发型发色
+  ['白发', 'white hair'], ['银发', 'silver hair'], ['灰发', 'grey hair'], ['黑发', 'black hair'],
+  ['金发', 'blonde hair'], ['红发', 'red hair'], ['青丝', 'black hair'], ['鹤发', 'white hair'],
+  ['花白', 'grey hair'], ['长发', 'long hair'], ['短发', 'short hair'], ['披发', 'hair down'],
+  ['散发', 'hair down'], ['束发', 'hair bun'], ['发髻', 'hair bun'], ['高马尾', 'high ponytail'],
+  ['马尾', 'ponytail'], ['辫', 'braid'], ['双髻', 'double bun'], ['刘海', 'bangs'],
+  ['光头', 'bald'],
+  // 胡须
+  ['白须', 'white beard'], ['长须', 'long beard'], ['胡须', 'facial hair'], ['络腮', 'beard'],
+  ['山羊胡', 'goatee'],
+  // 眼睛
+  ['丹凤眼', 'tareme'], ['凤眼', 'tareme'], ['细眼', 'narrow eyes'], ['独眼', 'eyepatch'],
+  ['眼罩', 'eyepatch'], ['红瞳', 'red eyes'], ['金瞳', 'yellow eyes'], ['蓝瞳', 'blue eyes'],
+  ['碧眼', 'green eyes'], ['异色瞳', 'heterochromia'],
+  // 面部与身体特征
+  ['伤疤', 'scar'], ['刀疤', 'scar on face'], ['疤痕', 'scar'], ['疤', 'scar'],
+  ['胎记', 'mole'], ['痣', 'mole'], ['雀斑', 'freckles'], ['皱纹', 'wrinkles'],
+  ['面纱', 'veil'], ['面具', 'mask'], ['蒙面', 'mask'], ['苍白', 'pale skin'],
+  ['黝黑', 'dark skin'], ['小麦色', 'dark skin'], ['白皙', 'pale skin'],
+  ['魁梧', 'muscular male'], ['壮硕', 'muscular male'], ['高大', 'tall'], ['瘦削', 'skinny'],
+  ['消瘦', 'skinny'], ['清瘦', 'skinny'], ['肥胖', 'fat'], ['矮小', 'short stature'],
+  ['俊美', 'handsome'], ['英俊', 'handsome'], ['俊朗', 'handsome'], ['清秀', 'delicate features'],
+  ['美貌', 'beautiful'], ['绝美', 'beautiful'], ['妩媚', 'seductive smile'],
+  // 状态
+  ['受伤', 'injured'], ['负伤', 'injured'], ['重伤', 'injured, blood'], ['带伤', 'injured'],
+  ['血迹', 'blood'], ['染血', 'blood'], ['流血', 'blood'], ['绷带', 'bandages'],
+  ['病容', 'sick'], ['憔悴', 'tired'], ['疲惫', 'tired'],
+  // 神态性格
+  ['冷峻', 'serious, cold expression'], ['冷漠', 'expressionless'], ['冷酷', 'cold expression'],
+  ['冰冷', 'cold expression'], ['温和', 'gentle smile'], ['温柔', 'gentle smile'],
+  ['和蔼', 'smile'], ['慈祥', 'smile'], ['微笑', 'smile'], ['笑容', 'smile'],
+  ['严肃', 'serious'], ['威严', 'serious'], ['阴沉', 'frown'], ['阴鸷', 'glaring'],
+  ['凶狠', 'angry'], ['愤怒', 'angry'], ['悲伤', 'sad'], ['哀伤', 'sad'],
+  ['忧郁', 'sad'], ['狡黠', 'smirk'], ['邪笑', 'smirk'], ['傲慢', 'smug'], ['慵懒', 'sleepy'],
+  ['羞涩', 'blush'], ['惊恐', 'scared'], ['沉稳', 'calm expression'],
+  ['平静', 'calm expression'], ['淡然', 'calm expression'],
+  // 衣着
+  ['白衣', 'white clothes'], ['白袍', 'white robe'], ['黑衣', 'black clothes'], ['黑袍', 'black robe'],
+  ['青衣', 'blue clothes'], ['青衫', 'blue robe'], ['红衣', 'red clothes'], ['红裙', 'red dress'],
+  ['紫衣', 'purple clothes'], ['灰衣', 'grey clothes'], ['锦袍', 'embroidered robe'],
+  ['锦衣', 'embroidered clothes'], ['粗布', 'simple clothes'], ['布衣', 'simple clothes'],
+  ['蓑衣', 'raincoat'], ['斗笠', 'rice hat'], ['披风', 'cloak'], ['斗篷', 'cloak, hood'],
+  ['铠甲', 'armor'], ['盔甲', 'armor'], ['甲胄', 'armor'], ['软甲', 'armor'],
+  ['长裙', 'long dress'], ['襦裙', 'hanfu, skirt'], ['汉服', 'hanfu'], ['劲装', 'martial arts uniform'],
+  ['夜行衣', 'black clothes'], ['袈裟', 'kesa'], ['道袍', 'taoist robe'],
+  ['发冠', 'hair ornament'], ['玉冠', 'hair ornament'], ['发簪', 'hair stick'], ['簪', 'hair stick'],
+  ['头饰', 'hair ornament'], ['耳环', 'earrings'], ['项链', 'necklace'], ['玉佩', 'jade pendant'],
+  // 身份
+  ['镖师', 'martial artist, escort guard'], ['书生', 'scholar, holding scroll'], ['书童', 'young scholar'],
+  ['道士', 'taoist'], ['道人', 'taoist'], ['道长', 'taoist'], ['道姑', 'taoist'],
+  ['僧人', 'monk'], ['和尚', 'monk'], ['高僧', 'monk'], ['尼姑', 'nun'], ['女尼', 'nun'],
+  ['剑客', 'swordsman, holding sword'], ['剑修', 'swordsman, holding sword'], ['刀客', 'holding blade'],
+  ['侠客', 'martial artist'], ['武者', 'martial artist'], ['武夫', 'martial artist'],
+  ['刺客', 'assassin'], ['杀手', 'assassin'], ['护卫', 'guard'], ['侍卫', 'guard'],
+  ['将军', 'general, armor'], ['士兵', 'soldier, armor'], ['捕快', 'constable'],
+  ['掌柜', 'shopkeeper'], ['商人', 'merchant'], ['铁匠', 'blacksmith'], ['农夫', 'farmer'],
+  ['猎户', 'hunter, bow'], ['樵夫', 'woodcutter, axe'], ['郎中', 'doctor'], ['大夫', 'doctor'],
+  ['药师', 'herbalist'], ['炼丹师', 'alchemist'], ['琴师', 'musician'],
+  ['乞丐', 'beggar, ragged clothes'], ['渔夫', 'fisherman'], ['船夫', 'boatman'],
+  ['公主', 'princess'], ['皇子', 'prince'], ['皇帝', 'emperor'], ['官员', 'official'],
+  ['仙子', 'fairy'], ['魔修', 'dark cultivator'], ['妖女', 'demon girl'], ['鬼修', 'ghost'],
+  ['散修', 'rogue cultivator'], ['长老', 'elder'], ['宗主', 'sect leader'], ['掌门', 'sect leader'],
+  ['弟子', 'disciple'],
+  // 随身器物
+  ['长剑', 'holding sword'], ['宝剑', 'holding sword'], ['佩剑', 'sword at side'], ['剑', 'holding sword'],
+  ['大刀', 'holding blade'], ['弯刀', 'holding blade'], ['刀', 'holding blade'],
+  ['长枪', 'holding polearm'], ['红缨枪', 'holding polearm'], ['枪', 'holding polearm'], ['矛', 'holding polearm'],
+  ['长棍', 'holding staff'], ['棍', 'holding staff'], ['禅杖', 'holding staff'], ['拐杖', 'cane'],
+  ['折扇', 'holding folding fan'], ['扇', 'holding folding fan'], ['拂尘', 'holding horsetail whisk'],
+  ['笛子', 'holding flute'], ['箫', 'holding flute'], ['古琴', 'holding musical instrument'],
+  ['琵琶', 'holding musical instrument'], ['弓', 'holding bow'], ['飞镖', 'throwing darts'],
+  ['暗器', 'hidden weapon'], ['葫芦', 'gourd'], ['酒葫芦', 'gourd'],
+  ['书卷', 'holding scroll'], ['毛笔', 'holding brush'], ['灯笼', 'lantern'],
+  ['伞', 'umbrella'], ['药篓', 'basket'], ['背篓', 'basket'],
+  ['符箓', 'ofuda'], ['令牌', 'token'],
+];
+
+const FEATURE_TAG_SORTED = [...FEATURE_TAG_MAP].sort((a, b) => b[0].length - a[0].length);
+
+/** 把一段中文描述里能识别的特征翻成本地英文 Tag；识别不了的汉字直接丢弃，绝不输出中文 */
+function featureTagsFromText(text: string): string[] {
+  let rest = text || '';
+  if (!rest.trim()) return [];
+  const out: string[] = [];
+  for (const [zh, en] of FEATURE_TAG_SORTED) {
+    if (!zh || !rest.includes(zh)) continue;
+    rest = rest.split(zh).join(' ');
+    if (en) out.push(...en.split(',').map((t) => t.trim()).filter(Boolean));
+  }
+  return out;
+}
+
+const HAN_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/;
+
+/** 含任何汉字或中文标点即视为非英文 */
+export function containsChinese(text: string | undefined | null): boolean {
+  return HAN_RE.test(text || '');
+}
+
 function styleTagFromUser(stylePrompt: string): string {
   const s = (stylePrompt || '').trim();
   if (!s || s === DEFAULT_STYLE_PROMPT_FOR_TAGS || s === LEGACY_STYLE_PROMPT_FOR_TAGS) return '';
-  return s.replace(/暗黑/g, '');
+  // 英文 Tag 模型：用户手写的中文画风前缀不原样拼接，只拼接纯英文的自定义前缀
+  if (containsChinese(s)) return '';
+  return s;
+}
+
+/** 合并 Tag 并去重（忽略大小写），保持先后顺序 */
+function joinUniqueTags(parts: Array<string | string[]>): string {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of parts) {
+    const list = Array.isArray(part) ? part : part.split(',');
+    for (const raw of list) {
+      const t = raw.trim();
+      if (!t) continue;
+      const key = t.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(t);
+    }
+  }
+  return out.join(', ');
+}
+
+/** 兜底：万一仍残留汉字或中文标点，整段剔除，保证输出 100% 纯英文 */
+function stripChineseFromTags(prompt: string): string {
+  if (!containsChinese(prompt)) return prompt;
+  return joinUniqueTags([
+    prompt
+      .replace(/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+/g, ' ')
+      .replace(/[\u3000-\u303f\uff00-\uffef]/g, ','),
+  ]);
 }
 
 function buildProtagonistTagPrompt(state: CharacterState, stylePrompt: string): string {
@@ -505,7 +641,12 @@ function buildProtagonistTagPrompt(state: CharacterState, stylePrompt: string): 
   const itemNames = items.map((k) => k.name).filter(Boolean);
   const id = state.identity;
   const contextText = [id.origin, id.faction, state.realm, ...itemNames].filter(Boolean).join(' ');
-  const tags = [
+  const featureTags = featureTagsFromText(
+    [id.origin, id.faction && id.faction !== '无门无派' ? id.faction : '', ...itemNames]
+      .filter(Boolean)
+      .join(' ')
+  );
+  const tags = joinUniqueTags([
     gender,
     'solo',
     ageTagByNumber(Number.isFinite(state.age) ? state.age : 20, kind),
@@ -513,24 +654,19 @@ function buildProtagonistTagPrompt(state: CharacterState, stylePrompt: string): 
     outfitTag(contextText),
     realmAuraTag(state.realm),
     heldItemTag(itemNames.join(' ')),
+    featureTags,
     TAG_QUALITY_SUFFIX,
     styleTagFromUser(stylePrompt),
-  ].filter(Boolean);
-  const extras = [
-    id.name ? '主角「' + id.name + '」' : '',
-    state.realm ? '境界：' + state.realm : '',
-    id.origin ? '出身：' + id.origin : '',
-    id.faction && id.faction !== '无门无派' ? '势力：' + id.faction : '',
-    itemNames.length ? '随身物：' + itemNames.join('、') : '',
-  ].filter(Boolean);
-  return tags.join(', ') + (extras.length ? ', ' + extras.join('，') : '');
+  ]);
+  return stripChineseFromTags(tags);
 }
 
 function buildNpcTagPrompt(npc: NpcProfile, stylePrompt: string): string {
   const { gender, kind } = genderTags(npc.gender);
   const text = [npc.title, npc.realm, npc.appearance, npc.personality].filter(Boolean).join(' ');
   const lookText = [npc.appearance, npc.title].filter(Boolean).join(' ');
-  const tags = [
+  const featureTags = featureTagsFromText(text);
+  const tags = joinUniqueTags([
     gender,
     'solo',
     ageTagByText(lookText, kind),
@@ -538,15 +674,44 @@ function buildNpcTagPrompt(npc: NpcProfile, stylePrompt: string): string {
     outfitTag(text),
     realmAuraTag(npc.realm),
     heldItemTag(lookText),
+    featureTags,
     TAG_QUALITY_SUFFIX,
     styleTagFromUser(stylePrompt),
-  ].filter(Boolean);
-  const extras = [
-    npc.name ? '角色「' + npc.name + '」' : '',
+  ]);
+  return stripChineseFromTags(tags);
+}
+
+/** 给「AI 转英文 Tag」用的主角中文资料，只发给辅助模型，不直接进入生图提示词 */
+export function buildProtagonistTagSourceText(state: CharacterState): string {
+  const id = state.identity;
+  const items = (state.skills ?? [])
+    .filter((k) => k.category === '随身物')
+    .slice(0, 4)
+    .map((k) => k.name)
+    .filter(Boolean);
+  return [
+    '主角',
+    id.gender ? '性别：' + id.gender : '',
+    Number.isFinite(state.age) ? '年龄：' + state.age : '',
+    state.realm ? '境界：' + state.realm : '',
+    id.origin ? '出身：' + id.origin : '',
+    id.faction && id.faction !== '无门无派' ? '势力：' + id.faction : '',
+    id.region ? '所在：' + id.region : '',
+    items.length ? '随身物：' + items.join('、') : '',
+  ]
+    .filter(Boolean)
+    .join('；');
+}
+
+/** 给「AI 转英文 Tag」用的 NPC 中文资料，只发给辅助模型，不直接进入生图提示词 */
+export function buildNpcTagSourceText(npc: NpcProfile): string {
+  return [
+    npc.gender && npc.gender !== '未知' ? '性别：' + npc.gender : '',
     npc.title ? '身份：' + npc.title : '',
     npc.realm ? '境界：' + npc.realm : '',
     npc.appearance ? '外貌与衣着：' + npc.appearance : '',
     npc.personality ? '神态性格：' + npc.personality : '',
-  ].filter(Boolean);
-  return tags.join(', ') + (extras.length ? ', ' + extras.join('，') : '');
+  ]
+    .filter(Boolean)
+    .join('；');
 }

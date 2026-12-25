@@ -3,9 +3,12 @@ import React, { useEffect, useState } from 'react';
 import { Image as ImageIcon, Loader2, Palette, Settings, Sparkles, X } from 'lucide-react';
 import {
   generatePortraitImage,
+  isTagStyleImageModel,
   resolveImageGenConfig,
   type GeneratedPortraitResult,
 } from '../services/imageGenClient';
+import { containsChinese } from '../services/npcBook';
+import { requestAuxJsonCompletion } from '../services/llmClient';
 import type { ApiConfig } from '../types/game';
 
 /** 未生成立绘时的雅致古风剪影占位 */
@@ -57,6 +60,8 @@ interface PromptModalProps {
   open: boolean;
   title: string;
   initialPrompt: string;
+  /** 角色的中文外貌 / 身份 / 随身物资料，供「AI 转英文 Tag」翻译使用 */
+  tagSourceText?: string;
   apiConfig: ApiConfig;
   onClose: () => void;
   onOpenSettings: () => void;
@@ -67,6 +72,7 @@ export const PortraitPromptModal: React.FC<PromptModalProps> = ({
   open,
   title,
   initialPrompt,
+  tagSourceText,
   apiConfig,
   onClose,
   onOpenSettings,
@@ -75,18 +81,93 @@ export const PortraitPromptModal: React.FC<PromptModalProps> = ({
   const [prompt, setPrompt] = useState(initialPrompt);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [translating, setTranslating] = useState(false);
+  const [tagHint, setTagHint] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
       setPrompt(initialPrompt);
       setError(null);
       setGenerating(false);
+      setTranslating(false);
+      setTagHint(null);
     }
   }, [open, initialPrompt]);
 
   if (!open) return null;
 
   const resolved = resolveImageGenConfig(apiConfig);
+
+  const tagModel = isTagStyleImageModel(resolved.model);
+
+  /** 从辅助模型返回里取出 Tag 文本 */
+  const pickTags = (raw: unknown): string => {
+    if (!raw) return '';
+    if (typeof raw === 'string') return raw;
+    if (Array.isArray(raw)) return raw.filter((t) => typeof t === 'string').join(', ');
+    if (typeof raw === 'object') {
+      const o = raw as Record<string, unknown>;
+      for (const k of ['tags', 'prompt', 'english_tags', 'result']) {
+        const v = o[k];
+        if (typeof v === 'string' && v.trim()) return v;
+        if (Array.isArray(v)) return v.filter((t) => typeof t === 'string').join(', ');
+      }
+    }
+    return '';
+  };
+
+  const cleanEnglishTags = (text: string): string => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of text.replace(/[\n\r]+/g, ',').split(/[,，]/)) {
+      const t = raw.trim().replace(/^[\"'\s]+|[\"'\s.]+$/g, '');
+      if (!t || containsChinese(t)) continue;
+      const key = t.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(t);
+    }
+    return out.join(', ');
+  };
+
+  const handleTranslateTags = async () => {
+    if (translating || generating) return;
+    setTranslating(true);
+    setTagHint(null);
+    const fallback = containsChinese(prompt) ? initialPrompt : prompt;
+    try {
+      const raw = await requestAuxJsonCompletion<unknown>({
+        apiConfig,
+        systemPrompt:
+          'You translate Chinese character descriptions into NovelAI / Danbooru style English tags for an image model. ' +
+          'Output JSON only: {"tags":"tag1, tag2, tag3"}. Use only lowercase English tags separated by commas. ' +
+          'Never output any Chinese characters, names in Chinese, or explanations. Keep it a single character portrait. ' +
+          'Describe gender, age, hair, eyes, face, scars or injuries, clothing, held items, identity and expression precisely.',
+        userPrompt:
+          'Character information (Chinese):\n' +
+          (tagSourceText || '').trim() +
+          '\n\nCurrent prompt box:\n' +
+          prompt.trim() +
+          '\n\nReturn clean English Danbooru tags only.',
+        maxTokens: 400,
+        temperature: 0.2,
+        timeoutMs: 12000,
+      });
+      const tags = cleanEnglishTags(pickTags(raw));
+      if (tags && tags.split(',').length >= 3) {
+        setPrompt(tags);
+        setTagHint('已转成英文 Tag，可继续微调。');
+      } else {
+        setPrompt(fallback);
+        setTagHint('转换没有成功，已保留本地英文 Tag。');
+      }
+    } catch {
+      setPrompt(fallback);
+      setTagHint('转换没有成功，已保留本地英文 Tag。');
+    } finally {
+      setTranslating(false);
+    }
+  };
 
   const handleGenerate = async () => {
     if (!prompt.trim() || generating) return;
@@ -177,9 +258,23 @@ export const PortraitPromptModal: React.FC<PromptModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs text-[var(--text-secondary)] mb-1">
-                立绘描述词（已按角色档案自动拼好，可自由微调）
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1 min-w-0">
+                <label className="block text-xs text-[var(--text-secondary)] min-w-0 leading-snug">
+                  立绘描述词（已按角色档案自动拼好，可自由微调）
+                </label>
+                {tagModel && (
+                  <button
+                    type="button"
+                    data-testid="portrait-ai-tag-btn"
+                    disabled={translating || generating}
+                    onClick={handleTranslateTags}
+                    className="shrink-0 px-2 py-0.5 rounded-full text-[10px] border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] disabled:opacity-50 flex items-center gap-1"
+                  >
+                    {translating ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
+                    ✨ AI转英文Tag
+                  </button>
+                )}
+              </div>
               <textarea
                 data-testid="portrait-prompt-textarea"
                 rows={4}
@@ -189,6 +284,12 @@ export const PortraitPromptModal: React.FC<PromptModalProps> = ({
                 className="w-full rounded-xl px-3 py-2 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] leading-relaxed focus:outline-none focus:border-[var(--accent-gold)]"
               />
             </div>
+
+            {tagHint && (
+              <div data-testid="portrait-ai-tag-hint" className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+                {tagHint}
+              </div>
+            )}
 
             {error && (
               <div className="rounded-xl px-3 py-2 bg-[var(--accent-seal-soft)] border border-[var(--accent-seal)]/40 text-xs text-[var(--accent-seal)] break-words">

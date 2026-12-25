@@ -14,6 +14,22 @@ export const DEFAULT_IMAGE_GEN_CONFIG: ImageGenConfig = {
 /** 旧版默认画风前缀（含「暗黑」，易导致 NAI 欠曝发黑），加载时自动迁移为新默认 */
 export const LEGACY_DEFAULT_STYLE_PROMPT = '东方古典暗黑仙侠水墨厚涂立绘，精致古风服饰，氛围光影，无文字水印';
 
+/** 英文 Tag 生图模型（NovelAI / FLUX）的默认英文画风 Tag */
+export const DEFAULT_TAG_STYLE_PROMPT =
+  'ink wash illustration style, soft rim lighting, cinematic lighting, misty mountain background, masterpiece, best quality, very aesthetic, no text, no watermark';
+
+/**
+ * 生图模型切到 nai / novelai / flux 时：若画风前缀仍是旧的默认中文前缀（或为空），换成英文默认画风 Tag。
+ * 用户自己写的内容不动。
+ */
+export function stylePromptForImageModel(model: string | undefined | null, stylePrompt: string | undefined | null): string {
+  const s = typeof stylePrompt === 'string' ? stylePrompt : '';
+  if (!isTagStyleImageModel(model)) return s;
+  const t = s.trim();
+  if (!t || t === DEFAULT_IMAGE_GEN_CONFIG.stylePrompt || t === LEGACY_DEFAULT_STYLE_PROMPT) return DEFAULT_TAG_STYLE_PROMPT;
+  return s;
+}
+
 export function migrateStylePrompt(stylePrompt: string | undefined | null): string {
   if (typeof stylePrompt !== 'string' || !stylePrompt.trim()) return DEFAULT_IMAGE_GEN_CONFIG.stylePrompt;
   if (stylePrompt.trim() === LEGACY_DEFAULT_STYLE_PROMPT) return DEFAULT_IMAGE_GEN_CONFIG.stylePrompt;
@@ -242,7 +258,9 @@ export async function generatePortraitImage(
           messages: [
             {
               role: 'user',
-              content: `请根据以下描述生成一张古风人物立绘（尺寸建议 ${resolved.size}）：${prompt}`,
+              content: isTagStyleImageModel(resolved.model)
+              ? `Generate one ancient Chinese fantasy character portrait (suggested size ${resolved.size}): ${prompt}`
+              : `请根据以下描述生成一张古风人物立绘（尺寸建议 ${resolved.size}）：${prompt}`,
             },
           ],
         }),
