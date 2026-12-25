@@ -2129,20 +2129,20 @@ export const GamePlay: React.FC<Props> = ({
   );
 };
 
-/** 正文底部的极简古风天命印章胶囊，默认折叠，点击展开一段像剧情旁白的说明 */
+/** 正文底部的极简古风天命印章胶囊，默认折叠，点击展开一张与剧情正文同样样式的卡片 */
 const FateSealPill: React.FC<{ roll: FateRollResult }> = ({ roll }) => {
   const [expanded, setExpanded] = useState(false);
   const label = fateSealLabel(roll);
   if (!label) return null;
   const bad = roll.outcome === '大失败' || roll.outcome === '小挫折' || roll.outcome === '失手';
   return (
-    <div className="font-sans-ui">
+    <div>
       <button
         type="button"
         data-testid="fate-seal-pill"
         aria-expanded={expanded}
         onClick={() => setExpanded((v) => !v)}
-        className={`seal-stamp inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wider shrink-0 whitespace-nowrap ${
+        className={`seal-stamp font-sans-ui inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wider shrink-0 whitespace-nowrap ${
           bad ? 'text-[var(--accent-cinnabar,var(--accent-gold))]' : 'text-[var(--accent-gold)]'
         }`}
       >
@@ -2151,9 +2151,13 @@ const FateSealPill: React.FC<{ roll: FateRollResult }> = ({ roll }) => {
       {expanded && (
         <div
           data-testid="fate-seal-detail"
-          className="mt-1.5 max-w-full rounded-md border-l-2 border-[var(--accent-gold)]/50 bg-[var(--bg-card,transparent)] px-2.5 py-2 font-serif text-[12.5px] leading-[1.9] tracking-wide text-[var(--text-secondary,var(--text-muted))] break-words"
+          className="scroll-card ancient-card rounded-2xl px-4 py-4 mt-2 max-w-full overflow-hidden"
         >
-          {formatFateRollDetail(roll)}
+          <AncientCorners />
+          <StoryRichText
+            text={formatFateRollDetail(roll)}
+            className="relative z-10 text-[15px] text-[var(--text-primary)] narrative-prose"
+          />
         </div>
       )}
     </div>

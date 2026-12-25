@@ -316,5 +316,6 @@ export function formatFateRollDetail(roll: FateRollResult): string {
     if (mods) parts.push(mods);
     parts.push(outcomeText);
   }
-  return parts.join('');
+  // 每部分单独成段（局势 / 成败 / 后续走向），展开时按剧情正文的分段样式显示
+  return parts.filter(Boolean).join('\n');
 }
