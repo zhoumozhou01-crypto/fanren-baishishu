@@ -395,11 +395,23 @@ export function buildOpenAIChatRequestBody(
   return body;
 }
 
+/**
+ * Gemini 原生接口文档中的可调安全过滤类别。阈值 OFF 表示关闭该类过滤。
+ * 关闭过滤不等于模型一定不会自行拒绝；若中转站不认识该字段并返回 400，会去掉后重试一次。
+ */
+export const GEMINI_SAFETY_SETTINGS_OFF: ReadonlyArray<{ category: string; threshold: string }> = [
+  { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'OFF' },
+  { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'OFF' },
+  { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'OFF' },
+  { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'OFF' },
+];
+
 export function buildGeminiRequestBody(
   config: ApiConfig,
   systemPrompt: string,
   messages: ChatMessage[],
-  omitThinking = false
+  omitThinking = false,
+  omitSafety = false
 ): Record<string, unknown> {
   const contents = messages.map((m) => ({
     role: m.role === 'assistant' ? 'model' : 'user',
@@ -415,11 +427,28 @@ export function buildGeminiRequestBody(
     else if (mode === 'low') generationConfig.thinkingConfig = { thinkingBudget: 512 };
     else if (mode === 'high') generationConfig.thinkingConfig = { thinkingBudget: 4096 };
   }
-  return {
+  const body: Record<string, unknown> = {
     systemInstruction: { parts: [{ text: systemPrompt }] },
     contents,
     generationConfig,
   };
+  if (!omitSafety) {
+    body.safetySettings = GEMINI_SAFETY_SETTINGS_OFF.map((item) => ({ ...item }));
+  }
+  return body;
+}
+
+/**
+ * Gemini 原生请求收到 HTTP 400 时的下一步：
+ * 先按原逻辑去掉思考参数；若仍是 400 且本次带了 safetySettings，再去掉 safetySettings 重试一次。
+ */
+function nextGemini400Retry(
+  hasThinking: boolean,
+  omitSafety: boolean
+): { omitThinking: boolean; omitSafety: boolean } | null {
+  if (hasThinking) return { omitThinking: true, omitSafety };
+  if (!omitSafety) return { omitThinking: true, omitSafety: true };
+  return null;
 }
 
 /** 非流式单次请求（支持安卓原生 CORS 回退，用于 AI 抽卡等场景） */
@@ -429,7 +458,8 @@ async function completeNonStreaming(
   messages: ChatMessage[],
   signal?: AbortSignal,
   directNative = false,
-  omitThinking = false
+  omitThinking = false,
+  omitSafety = false
 ): Promise<string> {
   const doReq = directNative ? requestViaCapacitorHttp : fetchWithNativeFallback;
   const hasThinking = !omitThinking && normalizeThinkingMode(config.thinkingMode) !== 'default';
@@ -441,13 +471,25 @@ async function completeNonStreaming(
     const resp = await doReq(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(buildGeminiRequestBody(config, systemPrompt, messages, omitThinking)),
+      body: JSON.stringify(buildGeminiRequestBody(config, systemPrompt, messages, omitThinking, omitSafety)),
       signal,
     });
     if (!resp.ok) {
-      // 若思考参数导致 HTTP 400，静默去掉 thinkingConfig 重试一次
-      if (resp.status === 400 && hasThinking && !signal?.aborted) {
-        return completeNonStreaming(config, systemPrompt, messages, signal, directNative, true);
+      // 若思考参数导致 HTTP 400，静默去掉 thinkingConfig 重试一次；
+      // 若仍 400 且带了 safetySettings（中转站不支持该字段），再去掉 safetySettings 重试一次
+      if (resp.status === 400 && !signal?.aborted) {
+        const next = nextGemini400Retry(hasThinking, omitSafety);
+        if (next) {
+          return completeNonStreaming(
+            config,
+            systemPrompt,
+            messages,
+            signal,
+            directNative,
+            next.omitThinking,
+            next.omitSafety
+          );
+        }
       }
       const errText = await resp.text().catch(() => '');
       throw new Error(`Gemini 接口请求失败：${formatHttpError(resp.status, errText, resp.statusText)}`);
@@ -777,7 +819,8 @@ async function streamGemini(
   messages: ChatMessage[],
   onChunk: (fullTextSoFar: string) => void,
   signal?: AbortSignal,
-  omitThinking = false
+  omitThinking = false,
+  omitSafety = false
 ): Promise<string> {
   const base = trimSlash(config.baseUrl || 'https://generativelanguage.googleapis.com/v1beta');
   const modelId = config.model.trim().replace(/^models\//, '');
@@ -788,7 +831,7 @@ async function streamGemini(
   };
   const hasThinking = !omitThinking && normalizeThinkingMode(config.thinkingMode) !== 'default';
   const requestBody = JSON.stringify(
-    buildGeminiRequestBody(config, systemPrompt, messages, omitThinking)
+    buildGeminiRequestBody(config, systemPrompt, messages, omitThinking, omitSafety)
   );
 
   // 安卓 APK 原生环境下优先直连 NativeSse，跳过 WebView fetch 预检与 CORS 失败重试
@@ -818,8 +861,11 @@ async function streamGemini(
         throw nativeErr;
       }
       if (nativeErr instanceof NativeSseHttpError) {
-        if (nativeErr.status === 400 && hasThinking) {
-          return streamGemini(config, systemPrompt, messages, onChunk, signal, true);
+        if (nativeErr.status === 400) {
+          const next = nextGemini400Retry(hasThinking, omitSafety);
+          if (next) {
+            return streamGemini(config, systemPrompt, messages, onChunk, signal, next.omitThinking, next.omitSafety);
+          }
         }
         throw new Error(
           `Gemini 接口请求失败：${formatHttpError(nativeErr.status, nativeErr.body, nativeErr.statusText)}`
@@ -840,7 +886,7 @@ async function streamGemini(
     // 响应是 SSE 或只含思考内容：绝不自动再发起一次完整的非流式生成（避免重复扣费与翻倍等待）
     if (trace.sawSse || trace.sawReasoning) return fullText;
     // 仅当响应不是流、且没有解析出任何正文时，才回退非流式
-    const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true, omitThinking);
+    const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true, omitThinking, omitSafety);
     return emitSmoothly(fallbackText, onChunk, signal);
   }
 
@@ -854,15 +900,18 @@ async function streamGemini(
     });
   } catch (err) {
     if (isNativeCorsOrNetworkError(err, signal)) {
-      const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, true, omitThinking);
+      const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, true, omitThinking, omitSafety);
       return emitSmoothly(fullText, onChunk, signal);
     }
     throw err;
   }
 
   if (!resp.ok) {
-    if (resp.status === 400 && hasThinking && !signal?.aborted) {
-      return streamGemini(config, systemPrompt, messages, onChunk, signal, true);
+    if (resp.status === 400 && !signal?.aborted) {
+      const next = nextGemini400Retry(hasThinking, omitSafety);
+      if (next) {
+        return streamGemini(config, systemPrompt, messages, onChunk, signal, next.omitThinking, next.omitSafety);
+      }
     }
     const errText = await resp.text().catch(() => '');
     throw new Error(`Gemini 接口请求失败：${formatHttpError(resp.status, errText, resp.statusText)}`);
