@@ -484,6 +484,10 @@ export function stripPortraitsForExport(slot: SaveSlot): SaveSlot {
 
 // ── Tag 风格（NovelAI / FLUX）英文提示词拼装 ──
 const TAG_QUALITY_SUFFIX =
+  'anime style, anime coloring, cel shading, clean lineart, detailed anime eyes, soft lighting, vibrant colors, masterpiece, best quality, very aesthetic, absurdres, no text, no watermark';
+
+/** 旧版英文水墨默认画风 Tag：仍保存在设置里时，按默认处理，不当作自定义画风 */
+const LEGACY_TAG_STYLE_PROMPT =
   'ink wash illustration style, soft rim lighting, cinematic lighting, misty mountain background, masterpiece, best quality, very aesthetic, no text, no watermark';
 
 function genderTags(gender: string | undefined): { gender: string; kind: 'm' | 'f' | 'u' } {
@@ -648,9 +652,15 @@ export function containsChinese(text: string | undefined | null): boolean {
 function styleTagFromUser(stylePrompt: string): string {
   const s = (stylePrompt || '').trim();
   if (!s || s === DEFAULT_STYLE_PROMPT_FOR_TAGS || s === LEGACY_STYLE_PROMPT_FOR_TAGS) return '';
-  // 英文 Tag 模型：用户手写的中文画风前缀不原样拼接，只拼接纯英文的自定义前缀
+  if (s === TAG_QUALITY_SUFFIX || s === LEGACY_TAG_STYLE_PROMPT) return '';
+  // 英文 Tag 模型：用户手写的中文画风前缀不原样拼接，只使用纯英文的自定义前缀
   if (containsChinese(s)) return '';
   return s;
+}
+
+/** 用户填了自定义英文画风时，用它替代默认画风后缀；否则用纯日系动漫默认后缀 */
+function tagStyleSuffix(stylePrompt: string): string {
+  return styleTagFromUser(stylePrompt) || TAG_QUALITY_SUFFIX;
 }
 
 /** 合并 Tag 并去重（忽略大小写），保持先后顺序 */
@@ -701,8 +711,7 @@ function buildProtagonistTagPrompt(state: CharacterState, stylePrompt: string): 
     realmAuraTag(state.realm),
     heldItemTag(itemNames.join(' ')),
     featureTags,
-    TAG_QUALITY_SUFFIX,
-    styleTagFromUser(stylePrompt),
+    tagStyleSuffix(stylePrompt),
   ]);
   return stripChineseFromTags(tags);
 }
@@ -721,8 +730,7 @@ function buildNpcTagPrompt(npc: NpcProfile, stylePrompt: string): string {
     realmAuraTag(npc.realm),
     heldItemTag(lookText),
     featureTags,
-    TAG_QUALITY_SUFFIX,
-    styleTagFromUser(stylePrompt),
+    tagStyleSuffix(stylePrompt),
   ]);
   return stripChineseFromTags(tags);
 }

@@ -142,7 +142,9 @@ export const PortraitPromptModal: React.FC<PromptModalProps> = ({
           'You translate Chinese character descriptions into NovelAI / Danbooru style English tags for an image model. ' +
           'Output JSON only: {"tags":"tag1, tag2, tag3"}. Use only lowercase English tags separated by commas. ' +
           'Never output any Chinese characters, names in Chinese, or explanations. Keep it a single character portrait. ' +
-          'Describe gender, age, hair, eyes, face, scars or injuries, clothing, held items, identity and expression precisely.',
+          'Describe gender, age, hair, eyes, face, scars or injuries, clothing, held items, identity and expression precisely. ' +
+          'Always render in pure Japanese anime style and end with: anime style, anime coloring, cel shading, clean lineart. ' +
+          'Never output ink wash, ink painting, traditional Chinese painting, or any other ink-wash or classical painting style words.',
         userPrompt:
           'Character information (Chinese):\n' +
           (tagSourceText || '').trim() +
