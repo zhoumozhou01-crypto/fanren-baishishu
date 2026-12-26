@@ -9,6 +9,7 @@ import type {
 import { isCrossLifeEvolutionEnabled, requestAuxJsonCompletion } from './llmClient';
 import { effectiveVisibility } from './memoryDb';
 import { generateEraChronicleText, resolveWorldYear } from './chronicle';
+import { archivePastLifeAffinityForNewLife } from './npcBook';
 
 export interface CrossLifeNpcFate {
   name: string;
@@ -434,12 +435,17 @@ export function summarizeNpcFates(fates: CrossLifeNpcFate[], yearJump: number): 
 export function applyCrossLifeNpcFates(
   npcs: NpcProfile[] | undefined,
   fates: CrossLifeNpcFate[] | undefined,
-  yearJump: number
+  yearJump: number,
+  nextLifeNumber?: number
 ): NpcProfile[] {
   const list = Array.isArray(npcs) ? npcs : [];
-  if (!Array.isArray(fates) || fates.length === 0) return list;
+  const finish = (rows: NpcProfile[]) =>
+    typeof nextLifeNumber === 'number' && Number.isFinite(nextLifeNumber)
+      ? archivePastLifeAffinityForNewLife(rows, nextLifeNumber)
+      : rows;
+  if (!Array.isArray(fates) || fates.length === 0) return finish(list);
   const byName = new Map(fates.map((f) => [f.name.trim(), f]));
-  return list.map((n) => {
+  const applied = list.map((n) => {
     const f = byName.get((n.name || '').trim());
     if (!f) return n;
     const tag = `前世故人·历经${Math.round(yearJump)}载`;
@@ -461,6 +467,8 @@ export function applyCrossLifeNpcFates(
     }
     return next;
   });
+  // 跨世演化写回时再归档一次，避免把前世好感写回新一世
+  return finish(applied);
 }
 
 /** 把 worldSeeds 转成新一世的公开记忆条目 */

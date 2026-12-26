@@ -482,6 +482,10 @@ export interface NpcSnapshot {
   condition?: string;
   /** 可选：该回合修改前的年龄（岁） */
   age?: number;
+  /** 可选：该回合修改前归档的前世旧情/旧怨，撤回时一并还原 */
+  pastLifeAffinity?: number;
+  /** 可选：该回合修改前，这份旧情产生于第几世 */
+  pastLifeAffinityLife?: number;
 }
 
 export interface NpcProfile {
@@ -504,6 +508,10 @@ export interface NpcProfile {
   condition?: string;
   /** 年龄（正整数岁数，可选；老存档没有） */
   age?: number;
+  /** 归档的上一世旧情/旧怨数值，仅供人物志回看；老存档没有 */
+  pastLifeAffinity?: number;
+  /** 该旧情产生于第几世；老存档没有 */
+  pastLifeAffinityLife?: number;
   imageKey?: string;
   sourceTurnId?: string;
   updatedAt: number;

@@ -462,6 +462,16 @@ export const NpcBookDrawer: React.FC<Props> = ({
                         {npc.summary}
                       </p>
 
+                      {typeof npc.pastLifeAffinity === 'number' && Number.isFinite(npc.pastLifeAffinity) && (
+                        <p
+                          data-testid="npc-past-life-affinity"
+                          className="text-[10px] font-sans-ui text-[var(--text-muted)] leading-snug break-words"
+                        >
+                          前世旧缘：{getAffinityTier(npc.pastLifeAffinity).label}（
+                          {npc.pastLifeAffinity > 0 ? `+${npc.pastLifeAffinity}` : npc.pastLifeAffinity}）
+                        </p>
+                      )}
+
                       {npc.appearance && !isEditing && (
                         <p className="text-[11px] font-sans-ui text-[var(--text-muted)] leading-snug">
                           相貌衣着：{npc.appearance}

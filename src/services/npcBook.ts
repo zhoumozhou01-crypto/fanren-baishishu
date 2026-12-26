@@ -197,6 +197,7 @@ export function applyNpcUpdates(
         ...(existing.location ? { location: existing.location } : {}),
         ...(existing.condition ? { condition: existing.condition } : {}),
       ...(typeof existing.age === 'number' ? { age: existing.age } : {}),
+        ...copyPastLifeAffinityFields(existing),
       };
       const prevSnaps = existing.historySnapshots ?? [];
       // 同一回合若已留过修改前快照（例如正文更新之后又做了时间流逝演化），保留最早那份，撤回才能回到本回合开始前。
@@ -350,6 +351,10 @@ export function rollbackNpcsByTurnId(npcs: NpcProfile[] | undefined, turnId: str
       else delete restored.condition;
       if (typeof match.age === 'number') restored.age = match.age;
       else delete restored.age;
+      if (typeof match.pastLifeAffinity === 'number') restored.pastLifeAffinity = match.pastLifeAffinity;
+      else delete restored.pastLifeAffinity;
+      if (typeof match.pastLifeAffinityLife === 'number') restored.pastLifeAffinityLife = match.pastLifeAffinityLife;
+      else delete restored.pastLifeAffinityLife;
       if (kept.length > 0) restored.historySnapshots = kept;
       else delete restored.historySnapshots;
       return restored;
@@ -358,10 +363,61 @@ export function rollbackNpcsByTurnId(npcs: NpcProfile[] | undefined, turnId: str
 
 const CULTIVATOR_REALM_RE = /通灵|灵台|筑基|金丹|元婴|化神|炼虚|合体|大乘|渡劫|仙|妖王|大妖|真君|道君/;
 
+
+function copyPastLifeAffinityFields(src: {
+  pastLifeAffinity?: number;
+  pastLifeAffinityLife?: number;
+}): { pastLifeAffinity?: number; pastLifeAffinityLife?: number } {
+  return {
+    ...(typeof src.pastLifeAffinity === 'number' && Number.isFinite(src.pastLifeAffinity)
+      ? { pastLifeAffinity: src.pastLifeAffinity }
+      : {}),
+    ...(typeof src.pastLifeAffinityLife === 'number' && Number.isFinite(src.pastLifeAffinityLife)
+      ? { pastLifeAffinityLife: src.pastLifeAffinityLife }
+      : {}),
+  };
+}
+
+function isPastLifeNpc(n: NpcProfile, nextLifeNumber: number): boolean {
+  if (typeof n.metLife === 'number' && Number.isFinite(n.metLife)) return n.metLife < nextLifeNumber;
+  return nextLifeNumber > 1;
+}
+
+/**
+ * 转生进入新一世：前世人物的当世好感归零。
+ * 原好感不为 0 时归档到 pastLifeAffinity；已经是 0 时不拿 0 覆盖先前归档。
+ * aliveOnly 用于落盘前兜底，只再检查前世在世故人。
+ */
+export function archivePastLifeAffinityForNewLife(
+  npcs: NpcProfile[] | undefined,
+  nextLifeNumber: number,
+  options?: { aliveOnly?: boolean }
+): NpcProfile[] {
+  const list = Array.isArray(npcs) ? npcs : [];
+  if (!Number.isFinite(nextLifeNumber) || nextLifeNumber <= 1) return list;
+  const aliveOnly = options?.aliveOnly === true;
+  const endedLife = Math.max(1, Math.round(nextLifeNumber) - 1);
+  return list.map((n) => {
+    if (!n || !isPastLifeNpc(n, nextLifeNumber)) return n;
+    if (aliveOnly && n.status !== 'alive') return n;
+    const aff = typeof n.affinity === 'number' && Number.isFinite(n.affinity) ? n.affinity : 0;
+    const next: NpcProfile = { ...n, affinity: 0 };
+    if (aff !== 0) {
+      next.pastLifeAffinity = aff;
+      next.pastLifeAffinityLife = endedLife;
+    }
+    // 上一世留下的回合快照不能在新一世被撤回时把旧好感带回来
+    if (Array.isArray(next.historySnapshots) && next.historySnapshots.length > 0) {
+      delete next.historySnapshots;
+    }
+    return next;
+  });
+}
+
 /** 跨世演进：转世跨越数十年上百年后，凡人/武者 NPC 自然老死标为已故，高阶修士仍可能在世重逢。 */
 export function evolveNpcsForNewLife(npcs: NpcProfile[] | undefined, nextLifeNumber: number): NpcProfile[] {
   if (!Array.isArray(npcs) || npcs.length === 0) return [];
-  return npcs.map((n) => {
+  const evolved: NpcProfile[] = npcs.map((n) => {
     if (n.status !== 'alive') return n;
     const isHighCultivator = CULTIVATOR_REALM_RE.test(n.realm || '');
     if (isHighCultivator) return n;
@@ -374,6 +430,8 @@ export function evolveNpcsForNewLife(npcs: NpcProfile[] | undefined, nextLifeNum
       updatedAt: Date.now(),
     };
   });
+  // 前世人物进入新一世时，当世好感归零；旧情归档供回看
+  return archivePastLifeAffinityForNewLife(evolved, nextLifeNumber);
 }
 
 /** 格式化正文底部 NPC 变动胶囊文案 */
@@ -401,7 +459,8 @@ export function buildNpcsContext(npcs: NpcProfile[] | undefined, lifeNumber: num
     '【活人自主铁律】每个 NPC 都有自己的立场、私心与正在办的事（currentGoal），绝不围着主角转。好感只影响态度亲疏，不代表随叫随到：哪怕高好感故人，若自己正闭关、重伤、赶路，或与主角利益冲突，也会拒绝、爽约、顾不上主角，甚至因自身利益隐瞒情报。负好感（敌视戒备/不死不休）仍会记仇使绊子、暗中告密或追杀；已故故人不可凭空复活。' +
     '好感不等于利益一致：即便高好感熟人，遇唯一核心机缘、生死危机或立场冲突时也可能隐瞒、竞争甚至翻脸；仇敌在共同强敌或现实利益面前也能临时交易。' +
     'NPC 藏有秘密：重要人物可隐藏真实身份、隐疾、私仇或暗线图谋，未获调查或套话前不主动向主角摊牌。' +
-    '每次重要 NPC 出场或传闻提及，若其目标、去向或伤病状态发生变化，同步写入 npc_updates 的 currentGoal、location、condition。';
+    '每次重要 NPC 出场或传闻提及，若其目标、去向或伤病状态发生变化，同步写入 npc_updates 的 currentGoal、location、condition。' +
+    '【跨世不相识铁律】前世在世故人绝不知道主角是转世重修，新一世重逢时必须严格按「当世好感（初始为 0，彻头彻尾的陌生人）」对待主角；唯有主角主动亮出前世信物、暗号或独门隐秘，才可能令对方生疑或触发旧情。';
   if (list.length === 0) {
     return '\n\n【人物志 · 重要人物与好感度（0 人）】\n（尚无已结识的重要人物）' + rules;
   }
@@ -423,7 +482,11 @@ export function buildNpcsContext(npcs: NpcProfile[] | undefined, lifeNumber: num
       (n.location && n.location.trim() ? `｜去向：${n.location.trim()}` : '') +
       (n.currentGoal && n.currentGoal.trim() ? `｜近况图谋：${n.currentGoal.trim()}` : '');
     const ageTag = typeof n.age === 'number' && Number.isFinite(n.age) ? `｜${n.age}岁` : '';
-    return `- ${n.name}（${n.title}｜${n.realm}${ageTag}｜${st}｜${lifeTag}）｜好感 ${sign}${n.affinity}【${tier.label}】${extra}：${n.summary}`;
+    const pastLifeAlive = n.status === 'alive' && isPastLifeNpc(n, lifeNumber);
+    const affinityText = pastLifeAlive
+      ? `当世好感 ${n.affinity}【${tier.label}】（前世第${n.pastLifeAffinityLife ?? n.metLife}世旧缘 ${typeof n.pastLifeAffinity === 'number' ? n.pastLifeAffinity : 0}，对方完全不知主角转世身份）`
+      : `好感 ${sign}${n.affinity}【${tier.label}】`;
+    return `- ${n.name}（${n.title}｜${n.realm}${ageTag}｜${st}｜${lifeTag}）｜${affinityText}${extra}：${n.summary}`;
   });
   return (
     `\n\n【人物志 · 重要人物与好感度（共 ${list.length} 人，展示核心 ${sorted.length} 人）】\n` +
@@ -817,6 +880,7 @@ function snapshotNpcBefore(n: NpcProfile, turnId: string): NpcProfile {
     ...(n.location ? { location: n.location } : {}),
     ...(n.condition ? { condition: n.condition } : {}),
     ...(typeof n.age === 'number' ? { age: n.age } : {}),
+    ...copyPastLifeAffinityFields(n),
   };
   return { ...n, historySnapshots: [...prevSnaps, snap].slice(-5) };
 }

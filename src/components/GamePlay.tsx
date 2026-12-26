@@ -87,6 +87,7 @@ import {
   applyNpcUpdates,
   collectNpcIdsWithExplicitAge,
   evolveNpcsForNewLife,
+  archivePastLifeAffinityForNewLife,
   formatNpcChangePill,
   rollbackNpcsByTurnId,
 } from '../services/npcBook';
@@ -2123,7 +2124,12 @@ export const GamePlay: React.FC<Props> = ({
     const evolvedNpcs = evolveNpcsForNewLife(reincarnated.npcs, reincarnated.state.lifeNumber);
     const fatedNpcs =
       evolution && !reincarnated.isEnded
-        ? applyCrossLifeNpcFates(evolvedNpcs, evolution.npcFates, evolution.yearJump || yearJump || 0)
+        ? applyCrossLifeNpcFates(
+            evolvedNpcs,
+            evolution.npcFates,
+            evolution.yearJump || yearJump || 0,
+            reincarnated.state.lifeNumber
+          )
         : evolvedNpcs;
     const crossLifeYears =
       evolution && evolution.yearJump > 0 ? evolution.yearJump : yearJump || 0;
@@ -2131,7 +2137,12 @@ export const GamePlay: React.FC<Props> = ({
       ...reincarnated,
       worldEvents: archiveEventsForNewLife(reincarnated.worldEvents),
       // 跨世跨越的年月里，仍在世且记录了年龄的故人同步长岁（纯本地）
-      npcs: reincarnated.isEnded ? fatedNpcs : ageNpcsForYearJump(fatedNpcs, crossLifeYears),
+      npcs: reincarnated.isEnded
+        ? fatedNpcs
+        : archivePastLifeAffinityForNewLife(
+            ageNpcsForYearJump(fatedNpcs, crossLifeYears),
+            reincarnated.state.lifeNumber
+          ),
     };
     if (evolution && !reincarnated.isEnded) {
       const seedMemories = buildWorldSeedMemories(save.id, reincarnated.state.lifeNumber, evolution.worldSeeds);

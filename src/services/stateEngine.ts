@@ -1,5 +1,6 @@
 import type { CrossLifeEvolutionResult } from './crossLifeEvolution';
 import { summarizeNpcFates } from './crossLifeEvolution';
+import { archivePastLifeAffinityForNewLife } from './npcBook';
 import { BLOODLINE_TIERS, getRealmBaseMaxAge,
   getSingleLifeOptionMeta,
 } from '../data/worldRules';
@@ -799,6 +800,8 @@ export function executeReincarnation(
     pendingSettlement: null,
     worldYear: nextWorldYear,
     eraChronicles: nextChronicles,
+    // 落盘前兜底：前世在世故人进入新一世时，当世好感一律为 0
+    npcs: archivePastLifeAffinityForNewLife(save.npcs, nextLifeNumber, { aliveOnly: true }),
     updatedAt: Date.now(),
   };
 }
