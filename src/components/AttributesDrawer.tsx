@@ -27,6 +27,7 @@ import {
   BLOODLINE_TIERS,
   COMPREHENSION_TIERS,
   DESTINY_TRAITS,
+  MAX_DESTINY_TRAITS,
   getSingleLifeOptionMeta,
 } from '../data/worldRules';
 import type { AchievementStore } from '../services/achievements';
@@ -541,7 +542,7 @@ export const AttributesDrawer: React.FC<Props> = ({
 
             <div>
               <div className="text-[11px] text-[var(--text-muted)] mb-1">
-                永久命格词条（{s.heritage.traits.length}/5）
+                永久命格词条（{s.heritage.traits.length}/{MAX_DESTINY_TRAITS}）
               </div>
               {s.heritage.traits.length === 0 ? (
                 <div className="text-[var(--text-muted)]">尚未激活（轮回结算阁可解锁）</div>

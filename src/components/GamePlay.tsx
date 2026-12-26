@@ -42,7 +42,7 @@ import {
   runCrossLifeEvolution,
   buildLocalCrossLifeEvolution,
 } from '../services/crossLifeEvolution';
-import { fateSealLabel, formatFateRollDetail, evaluateTurnFateDice } from '../services/fateDice';
+import { fateSealLabel, evaluateTurnFateDice } from '../services/fateDice';
 import { requestStateRepairDetailed, streamCompletion, isAiFateJudgeEnabled, type StreamCompletionStats } from '../services/llmClient';
 import { streamMockCompletion } from '../services/mockEngine';
 import {
@@ -3031,37 +3031,19 @@ export const GamePlay: React.FC<Props> = ({
   );
 };
 
-/** 正文底部的极简古风天命印章胶囊，默认折叠，点击展开一张与剧情正文同样样式的卡片 */
+/** 正文底部的极简古风天命印章标签：仅静态展示本回合天命判定档位，不可点击展开 */
 const FateSealPill: React.FC<{ roll: FateRollResult }> = ({ roll }) => {
-  const [expanded, setExpanded] = useState(false);
   const label = fateSealLabel(roll);
   if (!label) return null;
   const bad = roll.outcome === '大失败' || roll.outcome === '小挫折' || roll.outcome === '失手';
   return (
-    <div>
-      <button
-        type="button"
-        data-testid="fate-seal-pill"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((v) => !v)}
-        className={`seal-stamp font-sans-ui inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wider shrink-0 whitespace-nowrap ${
-          bad ? 'text-[var(--accent-cinnabar,var(--accent-gold))]' : 'text-[var(--accent-gold)]'
-        }`}
-      >
-        {label}
-      </button>
-      {expanded && (
-        <div
-          data-testid="fate-seal-detail"
-          className="scroll-card ancient-card rounded-2xl px-4 py-4 mt-2 max-w-full overflow-hidden"
-        >
-          <AncientCorners />
-          <StoryRichText
-            text={formatFateRollDetail(roll)}
-            className="relative z-10 text-[15px] text-[var(--text-primary)] narrative-prose"
-          />
-        </div>
-      )}
-    </div>
+    <span
+      data-testid="fate-seal-pill"
+      className={`seal-stamp font-sans-ui inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wider shrink-0 whitespace-nowrap ${
+        bad ? 'text-[var(--accent-cinnabar,var(--accent-gold))]' : 'text-[var(--accent-gold)]'
+      }`}
+    >
+      {label}
+    </span>
   );
 };
