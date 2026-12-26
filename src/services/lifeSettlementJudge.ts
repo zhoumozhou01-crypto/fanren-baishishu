@@ -12,7 +12,7 @@ import { requestAuxJsonCompletion, resolveAuxModelConfig } from './llmClient';
 
 export const SETTLEMENT_JUDGE_TEMPERATURE = 0.35;
 export const SETTLEMENT_JUDGE_MAX_TOKENS = 700;
-export const SETTLEMENT_JUDGE_TIMEOUT_MS = 12000;
+export const SETTLEMENT_JUDGE_TIMEOUT_MS = 25000;
 export const SETTLEMENT_MAX_POINTS = 2000;
 export const SHORT_LIFE_MAX_POINTS = 10;
 
@@ -254,6 +254,8 @@ export async function judgeLifeSettlementWithAI(params: JudgeLifeSettlementParam
       maxTokens: SETTLEMENT_JUDGE_MAX_TOKENS,
       temperature: SETTLEMENT_JUDGE_TEMPERATURE,
       timeoutMs: SETTLEMENT_JUDGE_TIMEOUT_MS,
+      // 优先关闭深度思考，避免思考过程拖慢核算；接口若因此返回 400 会自动去掉该参数再试
+      thinkingMode: 'off',
     });
     if (!raw || typeof raw !== 'object') return null;
     const rawList = Array.isArray(raw.breakdown) ? raw.breakdown : null;

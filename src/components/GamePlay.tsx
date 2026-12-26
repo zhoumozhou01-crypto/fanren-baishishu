@@ -1594,11 +1594,13 @@ export const GamePlay: React.FC<Props> = ({
    * 一世进入待结算后，后台请「天道结算官」核算一次功过明细。
    * 不阻塞结算阁；失败或超时沿用原结算，并记下已尝试，同一世不再反复调用。
    */
-  const ensureSettlementJudged = async (): Promise<void> => {
+  const ensureSettlementJudged = async (manual = false): Promise<void> => {
     const start = saveLatestRef.current;
     if (!start || !start.pendingSettlement) return;
     const base = start.pendingSettlement;
-    if (base.judgedByAi === true || base.judgeAttempted === true) return;
+    if (base.judgedByAi === true) return;
+    // 自动核算仍是每世只触发一次；手动重试可以在已经尝试过、但尚未核定成功时再请一次
+    if (!manual && base.judgeAttempted === true) return;
     if (!isSettlementJudgeAvailable(apiConfig)) return;
     const saveId = start.id;
     const lifeNumber = start.state.lifeNumber;
@@ -1651,6 +1653,11 @@ export const GamePlay: React.FC<Props> = ({
       settlementJudgeInFlightRef.current.delete(key);
       if (mountedRef.current) setSettlementJudging(false);
     }
+  };
+
+  /** 结算阁手动重试：只由玩家点击触发，不改变刷新后不自动重跑的规则 */
+  const retrySettlementJudge = (): void => {
+    void ensureSettlementJudged(true);
   };
 
   useEffect(() => {
@@ -2784,6 +2791,8 @@ export const GamePlay: React.FC<Props> = ({
           state={save.state}
           settlement={save.pendingSettlement}
           judging={settlementJudging && save.pendingSettlement.judgedByAi !== true}
+          judgeAvailable={isSettlementJudgeAvailable(apiConfig)}
+          onRetrySettlementJudge={retrySettlementJudge}
           onConfirmNextLife={handleConfirmNextLife}
           evolving={reincarnating}
           onReviewStory={() => setSettlementModalOpen(false)}

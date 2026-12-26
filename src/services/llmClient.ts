@@ -2175,7 +2175,8 @@ function buildAuxRequest(
   userPrompt: string,
   maxTokens: number,
   temperature: number,
-  jsonMode: boolean
+  jsonMode: boolean,
+  thinkingOff = false
 ): { endpoint: string; headers: Record<string, string>; body: Record<string, unknown> } {
   if (config.protocol === 'gemini') {
     const base = trimSlash(config.baseUrl || 'https://generativelanguage.googleapis.com/v1beta');
@@ -2190,6 +2191,7 @@ function buildAuxRequest(
           temperature,
           maxOutputTokens: maxTokens,
           ...(jsonMode ? { responseMimeType: 'application/json' } : {}),
+          ...(thinkingOff ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
         },
       },
     };
@@ -2203,6 +2205,7 @@ function buildAuxRequest(
       max_tokens: maxTokens,
       stream: false,
       ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+      ...(thinkingOff ? { reasoning_effort: 'minimal' } : {}),
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
@@ -2224,6 +2227,12 @@ export async function requestAuxJsonCompletion<T = unknown>(params: {
   timeoutMs: number;
   /** 可选：外部中止信号（如玩家点「停止」） */
   signal?: AbortSignal;
+  /**
+   * 可选：优先关闭深度思考。传 'off' 时请求带上关闭思考的参数；
+   * 接口因此返回 HTTP 400 时去掉这些参数，在同一超时内再试。
+   * 不传则保持原样，不额外发送思考参数。
+   */
+  thinkingMode?: ThinkingMode;
 }): Promise<T | null> {
   const timeoutMs = Number.isFinite(params.timeoutMs) && params.timeoutMs > 0 ? params.timeoutMs : 10000;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -2249,8 +2258,18 @@ export async function requestAuxJsonCompletion<T = unknown>(params: {
     const work = (async (): Promise<T | null> => {
       const isGemini = cfg.protocol === 'gemini';
       let jsonMode = true;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const req = buildAuxRequest(cfg, params.systemPrompt, params.userPrompt, params.maxTokens, params.temperature, jsonMode);
+      let thinkingOff = params.thinkingMode === 'off';
+      // 关闭思考与 JSON 模式各自最多因 400 回退一次，全部重试仍受同一超时约束
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const req = buildAuxRequest(
+          cfg,
+          params.systemPrompt,
+          params.userPrompt,
+          params.maxTokens,
+          params.temperature,
+          jsonMode,
+          thinkingOff
+        );
         const resp = await fetchWithNativeFallback(req.endpoint, {
           method: 'POST',
           headers: req.headers,
@@ -2258,10 +2277,17 @@ export async function requestAuxJsonCompletion<T = unknown>(params: {
           signal: ctrl.signal,
         });
         if (!resp.ok) {
-          // 少数接口不支持 JSON 模式：HTTP 400 时去掉该字段重试一次（仍受同一超时约束）
-          if (resp.status === 400 && jsonMode && attempt === 0 && !ctrl.signal.aborted) {
-            jsonMode = false;
-            continue;
+          if (resp.status === 400 && !ctrl.signal.aborted) {
+            // 关闭思考的参数不被接受：去掉后重试，避免因此直接失败
+            if (thinkingOff) {
+              thinkingOff = false;
+              continue;
+            }
+            // 少数接口不支持 JSON 模式：HTTP 400 时去掉该字段重试一次（仍受同一超时约束）
+            if (jsonMode) {
+              jsonMode = false;
+              continue;
+            }
           }
           return null;
         }

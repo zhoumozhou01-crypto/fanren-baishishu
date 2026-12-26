@@ -34,6 +34,10 @@ interface Props {
   evolving?: boolean;
   /** 天道结算官正在后台核定本世功过 */
   judging?: boolean;
+  /** 后台辅助模型已配置，失败后才允许手动重新核定 */
+  judgeAvailable?: boolean;
+  /** 手动重新请天道核定本世功过 */
+  onRetrySettlementJudge?: () => void;
   onReviewStory?: () => void;
   onExportBackup?: () => Promise<void> | void;
   onOpenPoster?: () => void;
@@ -46,6 +50,8 @@ export const ReincarnationModal: React.FC<Props> = ({
   onConfirmNextLife,
   evolving = false,
   judging = false,
+  judgeAvailable = false,
+  onRetrySettlementJudge,
   onReviewStory,
   onExportBackup,
   onOpenPoster,
@@ -206,6 +212,16 @@ export const ReincarnationModal: React.FC<Props> = ({
                 >
                   百世书正在核定本世功过与点数…
                 </div>
+              )}
+              {!judging && !settlement.judgedByAi && judgeAvailable && onRetrySettlementJudge && (
+                <button
+                  type="button"
+                  data-testid="settlement-judge-retry"
+                  onClick={() => onRetrySettlementJudge()}
+                  className="mt-1 inline-flex max-w-full items-center gap-1 rounded-lg border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] px-2 py-0.5 text-[11px] font-sans-ui text-[var(--accent-gold)] leading-snug break-words active:scale-[0.98] transition"
+                >
+                  <span className="min-w-0">✨ 重新请天道核定功过</span>
+                </button>
               )}
             </div>
             <div
