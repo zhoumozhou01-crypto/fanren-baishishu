@@ -220,13 +220,15 @@ export function buildDynamicContextBlock(
   const worldYear = resolveWorldYear(save);
   const worldYearLine = buildWorldYearContext(worldYear, save.eraChronicles, s.lifeNumber);
   const evolutionBlock = buildCrossLifeEvolutionOpeningBlock(save);
+  const timeSkipReminder = buildPreviousTurnTimeSkipReminder(save);
+  const slopReminder = buildSlopReminder(save.messages);
 
   return `
 ---
 
 # 十、当前局势动态上下文（每次推演实时刷新）
 
-${worldYearLine}${evolutionBlock}
+${worldYearLine}${evolutionBlock}${timeSkipReminder}${slopReminder}
 
 【当前角色八大核心属性实时快照】
 1. 当前世数：第 ${s.lifeNumber} 世 / 100 世（${formatYearInline(worldYear)}）
@@ -262,10 +264,65 @@ memory_updates 每条可附带可选字段：entities（相关实体名数组）
 2. 阶段性因果办完务必及时写入 resolveKarma 结案，不要把同一条线拆成五六条重复因果。
 
 【正文排版建议】
-正文中人物说话请使用中文双引号“……”；对重要人名、境界、功法宝物、关键线索与交易数额可适度使用 **重点** 或【专名】标注（每段控制在 2~5 处，保持古典克制质感）。
+正文中人物说话用中文双引号“……”，不要像做笔记一样每段刻意加粗重点词，保持干净自然的小说阅读感（仅极少数招式名或器物专名可偶尔用书名号或【】）。
 3~4 个行动选项只能写在 <game_state> 的 choices 数组中，**严禁在剧情正文里写出【……你决定：】或 1. 2. 3. 4. 行动选项列表**。${buildActiveEventsContext(save.worldEvents, s.lifeNumber)}${buildNpcsContext(save.npcs, s.lifeNumber)}${
     dynamicOptions?.fateRoll ? `\n\n${formatFateDicePromptBlock(dynamicOptions.fateRoll)}` : ''
   }`;
+}
+
+
+/** 上一回合主角年龄跨过 1 岁及以上时，提醒主模型故人并未静止。 */
+function buildPreviousTurnTimeSkipReminder(save: SaveSlot): string {
+  const assistants = (save.messages ?? []).filter((m) => m.role === 'assistant');
+  const last = assistants[assistants.length - 1];
+  if (!last?.stateSnapshotBefore) return '';
+  if ((last.stateSnapshotBefore.lifeNumber ?? save.state.lifeNumber) !== save.state.lifeNumber) return '';
+  const before = last.stateSnapshotBefore.age;
+  const after = save.state?.age;
+  if (!Number.isFinite(before) || !Number.isFinite(after) || after - before < 1) return '';
+  return '\n【岁月未停】上一回合过去了较长时间。世间众生并未静止，久别重逢的故人应有境遇、伤病或修为变化。';
+}
+
+const SLOP_PATTERNS: { label: string; re: RegExp }[] = [
+  { label: '不是……而是……', re: /不是.*?而是/g },
+  { label: '嘴角', re: /嘴角/g },
+  { label: '瞳孔', re: /瞳孔/g },
+  { label: '指节', re: /指节/g },
+  { label: '喉结', re: /喉结/g },
+  { label: '仿佛', re: /仿佛/g },
+  { label: '凝固', re: /凝固/g },
+  { label: '晦暗', re: /晦暗/g },
+  { label: '冷笑', re: /冷笑/g },
+  { label: '骤然', re: /骤然/g },
+  { label: '微微', re: /微微/g },
+  { label: '一丝', re: /一丝/g },
+  { label: '不由得', re: /不由得/g },
+  { label: '低沉', re: /低沉/g },
+  { label: '沙哑', re: /沙哑/g },
+];
+
+/** 扫描最近 3 轮正文，找出出现至少 2 次的套话，最多 5 个。纯本地，不调用接口。 */
+export function detectRecentSlopWords(messages: ChatMessage[] | { role: string; content: string }[]): string[] {
+  const recent = (messages ?? [])
+    .filter((m) => m && m.role === 'assistant' && typeof m.content === 'string')
+    .slice(-3);
+  if (recent.length === 0) return [];
+  const text = recent.map((m) => m.content).join('\n');
+  const hits: { label: string; count: number }[] = [];
+  for (const item of SLOP_PATTERNS) {
+    const count = text.match(item.re)?.length ?? 0;
+    if (count >= 2) hits.push({ label: item.label, count });
+  }
+  return hits
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 5)
+    .map((h) => h.label);
+}
+
+function buildSlopReminder(messages: SaveSlot['messages']): string {
+  const words = detectRecentSlopWords(messages ?? []);
+  if (words.length === 0) return '';
+  return `\n【本回合禁复读词】前几轮已高频出现：${words.join('、')}，本回合禁止再次使用，换用具体动作或直白说法。`;
 }
 
 /** 新一世前 3 回合注入跨世演化摘要与关键故人变迁（精简 200 字内） */
@@ -323,7 +380,13 @@ export const STYLE_RULE_BLOCK = `【白描冷峻仙侠文风铁律】
 2. 单轮篇幅与节奏控制：每回合正文控制在 600~1000 字左右（与玩家所选行动无关的过场可略精简，玩家选定的行动以及关键博弈、斗法、奇遇要写具体），避免只堆与所选行动无关的静态微动作。讲究松紧有度的段落呼吸感：日常铺陈 2~3 句一段，关键转折、杀机或破局瞬间果断用短句独立成段；善用听觉、嗅觉、触觉等具体感官白描，多通过活人神态、简短贴合身份的江湖对话与现实利害来推进剧情。节奏必须张弛有度，严禁没事找事：当主角刚摆平麻烦，或明确选择闭关修炼、炼丹画符、养伤休整、安静发育时，必须尊重玩家节奏，允许安稳推进数月或数载并扎实收获修为与技艺进展，严禁为了制造冲突强行“刚解决一个麻烦立刻又踹门塞来一个新麻烦”；仅在确实身处险境或机缘当头时才留紧迫悬念，其余回合平静自然交代收获与去向即可。
 3. 玩家刚选的行动必须写成这一回合的主场景：按事情发生的顺序，写清当场有谁、各人做了什么、说了什么，以及场面怎样一步步进行下去；不要用一句概括代替这个过程（例如只写「倒真把苦头忘了大半」就结束这件事）。闲逛、吃喝、交际、休整这类行动同样要写当场经过。旁边的支线、偷听到的消息或新线索，只能在所选行动已经写具体之后再出现，而且不能挤掉它的篇幅。
 4. 严禁 AI 套话复读与战报说明腔：严禁频繁以「你没有……」作为段落起手式（尤其是首段第一句），避免反复堆砌「骤然」「微微」「不由得」「一丝」等高频口水词。保持纯正小说叙事：严禁在正文里夹带【真实判定】、战报小标题、风险核定清单或系统说明书腔；所有数值与物品变化均交由末尾隐藏的 <game_state> 处理。
-5. 若玩家选定的行动是成年人之间的亲密或情爱场面，必须把这场场面的过程本身写出来：按发生顺序写清动作怎样一步步推进、双方各自的反应、当场的对话和身体感受；不要淡出，不要用「事后」「一番云雨之后」或一句概括直接跳过，也不要在这段过程写完之前就切到穿衣、喝茶或讲剧情。旁边的消息、偷听到的情报或新线索，只能在这段过程写完之后再出现，不能代替这段过程。${INTIMATE_SCENE_STYLE}`;
+5. 若玩家选定的行动是成年人之间的亲密或情爱场面，必须把这场场面的过程本身写出来：按发生顺序写清动作怎样一步步推进、双方各自的反应、当场的对话和身体感受；不要淡出，不要用「事后」「一番云雨之后」或一句概括直接跳过，也不要在这段过程写完之前就切到穿衣、喝茶或讲剧情。旁边的消息、偷听到的情报或新线索，只能在这段过程写完之后再出现，不能代替这段过程。${INTIMATE_SCENE_STYLE}
+6. 严禁“不是……而是……”“没有……只有……”“与其说……不如说……”这类排比转折句式；
+7. 严禁油腻微动作套词（嘴角勾起一抹弧度、瞳孔骤缩、指节发白、喉结滚动、空气仿佛凝固、眼神晦暗不明、声音低沉沙哑、死一般的寂静）；
+8. 严禁回合末尾强行升华、喊口号或写预告式短句排比（如“这就是修仙界。没有退路。”“真正的风暴才刚刚开始。”），事办完就自然收笔；
+9. 动作和对话要落地到具体器物、银钱、伤痛和市井细节，少用抽象形容词。
+【正面文风样板 · 古典白描】仅模仿行文质感与节奏，严禁照抄剧情。
+陈老道把药锄靠在墙边，抖了抖袖口的土：“后山那株紫芝，昨夜叫人挖走了，坑还是新的。”你蹲下去看，泥里留着半枚靴印，边上掉了一截麻绳。他叹道：“这绳结是坊市货郎的打法，不是本门常用的。”你把麻绳收进怀里，起身往坊市去。`;
 
 export const STYLE_TAIL_REMINDER =
   `正文用通顺白描的古典白话，约 600~1000 字；玩家刚选的行动必须写成这一回合的主场景，按顺序写清当场有谁、做了什么、说了什么，不要用一句概括带过，支线或偷听来的消息只能写在所选行动之后且不能挤掉它；若玩家选定的行动是成年人之间的亲密或情爱场面，要把过程本身按顺序写出来，包括动作推进、双方反应、对话和感受，不要淡出，不要用「事后」「一番云雨之后」或一句概括跳过，也不要在过程写完前切到穿衣、喝茶或讲剧情；旁边的消息或新线索只能在这段过程写完之后再出现，不能代替它；${INTIMATE_SCENE_STYLE}节奏张弛有度、严禁没事找事（刚摆平麻烦或闭关休整时允许安稳发育收获进展，仅险境或机缘当头时留悬念）；勿以「你没有…」起手，勿堆砌「骤然」「微微」等口水词，勿写战报说明腔或【真实判定】。`;
@@ -397,7 +460,11 @@ export function appendFormatReminder(
   extraReminder = '',
   storyLength?: StoryLength
 ): ChatMessage[] {
-  const reminder = `（${GAME_STATE_FORMAT_REMINDER.slice(1, -1)}${shortPersonRule(narrativePerson, gender)}${styleTailReminder(writingStyle, storyLength)}${extraReminder}）`;
+  const range = getStoryLengthRange(storyLength);
+  const reminder =
+    `（文末必须输出合法 JSON 的 <game_state>...</game_state>，不要用代码块包裹。3~4 个行动选项只写在 choices 里，严禁在剧情正文里写出选项列表。\n` +
+    `${shortPersonRule(narrativePerson, gender)}正文约 ${range} 字。` +
+    `${extraReminder ? '\n' + extraReminder : ''}）`;
   const out = messages.map((m) => ({ ...m }));
   const last = out[out.length - 1];
   if (last && last.role === 'user') {
@@ -423,7 +490,13 @@ export const PLAIN_STYLE_RULE_BLOCK = `【通俗大白话网文风铁律】
 7. 篇幅与段落：每回合正文约 600~1000 字，每段简短利落（2~3 句一段），让玩家在手机上扫一眼就能看懂全貌。
 8. 严禁 AI 套话与战报说明腔：严禁以「你没有……」作为段落起手式（尤其是首段第一句），避免反复堆砌「骤然」「微微」「不由得」「一丝」等口水词；严禁在正文里夹带【真实判定】、战报小标题、风险核定清单或系统说明书腔；所有数值与物品变化均交由末尾隐藏的 <game_state> 处理。
 9. 玩家刚选的行动必须写成这一回合的主场景：按事情发生的顺序，写清当场有谁、各人做了什么、说了什么，以及场面怎样一步步进行下去；不要用一句概括代替这个过程（例如只写「倒真把苦头忘了大半」就结束这件事）。闲逛、吃喝、交际、休整这类行动同样要写当场经过。旁边的支线、偷听到的消息或新线索，只能在所选行动已经写具体之后再出现，而且不能挤掉它的篇幅。
-10. 若玩家选定的行动是成年人之间的亲密或情爱场面，必须把这场场面的过程本身写出来：按发生顺序写清动作怎样一步步推进、双方各自的反应、当场的对话和身体感受；不要淡出，不要用「事后」「一番云雨之后」或一句概括直接跳过，也不要在这段过程写完之前就切到穿衣、喝茶或讲剧情。旁边的消息、偷听到的情报或新线索，只能在这段过程写完之后再出现，不能代替这段过程。${INTIMATE_SCENE_STYLE}`;
+10. 若玩家选定的行动是成年人之间的亲密或情爱场面，必须把这场场面的过程本身写出来：按发生顺序写清动作怎样一步步推进、双方各自的反应、当场的对话和身体感受；不要淡出，不要用「事后」「一番云雨之后」或一句概括直接跳过，也不要在这段过程写完之前就切到穿衣、喝茶或讲剧情。旁边的消息、偷听到的情报或新线索，只能在这段过程写完之后再出现，不能代替这段过程。${INTIMATE_SCENE_STYLE}
+11. 严禁“不是……而是……”“没有……只有……”“与其说……不如说……”这类排比转折句式；
+12. 严禁油腻微动作套词（嘴角勾起一抹弧度、瞳孔骤缩、指节发白、喉结滚动、空气仿佛凝固、眼神晦暗不明、声音低沉沙哑、死一般的寂静）；
+13. 严禁回合末尾强行升华、喊口号或写预告式短句排比（如“这就是修仙界。没有退路。”“真正的风暴才刚刚开始。”），事办完就自然收笔；
+14. 动作和对话要落地到具体器物、银钱、伤痛和市井细节，少用抽象形容词。
+【正面文风样板 · 通俗网文】仅模仿行文质感与节奏，严禁照抄剧情。
+李掌柜把算盘往柜台上一推：“这瓶聚气散，三十两，少一文都不卖。”你摸出钱袋，里面只剩二十二两碎银，又把一块缺了角的下品灵石搁上去。他捏起来对着灯看了看，皱眉说：“灵石成色一般，再添二两。”你把二两银子拍在桌上，拿了药就走。门外雨还没停，鞋底沾了一层泥。`;
 
 export const PLAIN_STYLE_TAIL_REMINDER =
   `正文用通俗直白的大白话网文风，把事情和关键信息直接讲透、不打哑谜，约 600~1000 字，每段 2~3 句；玩家刚选的行动必须写成这一回合的主场景，按顺序写清当场有谁、做了什么、说了什么，不要用一句概括带过，支线或偷听来的消息只能写在所选行动之后且不能挤掉它；若玩家选定的行动是成年人之间的亲密或情爱场面，要把过程本身按顺序写出来，包括动作推进、双方反应、对话和感受，不要淡出，不要用「事后」「一番云雨之后」或一句概括跳过，也不要在过程写完前切到穿衣、喝茶或讲剧情；旁边的消息或新线索只能在这段过程写完之后再出现，不能代替它；${INTIMATE_SCENE_STYLE}多写现场对话与具体经过、少转述；节奏张弛有度，严禁没事找事（刚摆平麻烦或闭关休整时允许安稳推进数月/数载收获进展，仅在险境或机缘当头时留紧迫悬念）；勿以「你没有…」起手，勿堆砌「骤然」「微微」等口水词，勿写战报说明腔或【真实判定】。`;

@@ -72,6 +72,8 @@ export interface ApiPresetProfile {
   apiKey: string;
   model: string;
   temperature?: number;
+  /** 用户是否亲手调过温度（可选；旧档案没有此标记） */
+  temperatureCustomized?: boolean;
   disableStreaming?: boolean;
   thinkingMode?: ThinkingMode;
 }
@@ -444,6 +446,12 @@ export interface NpcSnapshot {
   status: NpcStatus;
   summary: string;
   updatedAt: number;
+  /** 可选：该回合修改前的近况图谋 */
+  currentGoal?: string;
+  /** 可选：该回合修改前的去向 */
+  location?: string;
+  /** 可选：该回合修改前的身心状态 */
+  condition?: string;
 }
 
 export interface NpcProfile {
@@ -458,6 +466,12 @@ export interface NpcProfile {
   status: NpcStatus;
   metLife: number;
   summary: string;
+  /** 该 NPC 自己眼下正在图谋或奔波的事（可选，最多 36 字） */
+  currentGoal?: string;
+  /** 当前大致所在地域或去向（可选，最多 20 字） */
+  location?: string;
+  /** 当下身心状态（可选，最多 20 字；空即康健） */
+  condition?: string;
   imageKey?: string;
   sourceTurnId?: string;
   updatedAt: number;
@@ -477,6 +491,10 @@ export interface NpcUpdateInput {
   affinity?: number;
   status?: string;
   summary?: string;
+  currentGoal?: string;
+  current_goal?: string;
+  location?: string;
+  condition?: string;
 }
 
 export interface NpcChangePill {

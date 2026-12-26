@@ -59,6 +59,7 @@ import {
   putMemory,
   upsertMemoryUpdates,
   rollbackMemoriesByTurnId,
+  deleteMemory,
   ensureGraphMigrated,
   getRelationsBySaveId,
   putMemoriesBulk,
@@ -85,6 +86,11 @@ import {
   formatNpcChangePill,
   rollbackNpcsByTurnId,
 } from '../services/npcBook';
+import {
+  applyLivingNpcEvolution,
+  evolveLivingNpcsOnTimeSkip,
+  shouldEvolveLivingNpcs,
+} from '../services/npcEvolution';
 import {
   getPortraitsBySaveId,
   protagonistPortraitKey,
@@ -234,6 +240,8 @@ export const GamePlay: React.FC<Props> = ({
   const [stateSyncing, setStateSyncing] = useState(false);
   const saveIdRef = useRef(save.id);
   saveIdRef.current = save.id;
+  const saveLatestRef = useRef(save);
+  saveLatestRef.current = save;
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -685,8 +693,15 @@ export const GamePlay: React.FC<Props> = ({
       }
 
       // 人物志：应用本回合 npc_updates（支持新增、好感增减与撤回回滚）
+      const latestBeforeSettle = saveLatestRef.current;
+      const npcBase =
+        latestBeforeSettle &&
+        latestBeforeSettle.id === workingSave.id &&
+        latestBeforeSettle.messages.length === workingSave.messages.length
+          ? latestBeforeSettle.npcs
+          : workingSave.npcs;
       const npcResult = applyNpcUpdates(
-        workingSave.npcs,
+        npcBase,
         parsed.payload?.npc_updates ?? parsed.payload?.npcUpdates,
         {
           turnId: aiMessageId,
@@ -769,6 +784,73 @@ export const GamePlay: React.FC<Props> = ({
         haptics.heavyDamage(hapticsEnabled);
       }
       onUpdateSave(updatedSave);
+      // 大跨度时间流逝：后台静默推演在世 NPC，不阻塞本回合正文阅读。
+      const yearsPassed = ageGain;
+      if (
+        !applied.triggeredReincarnation &&
+        !updatedSave.isEnded &&
+        shouldEvolveLivingNpcs(yearsPassed, updatedSave.npcs)
+      ) {
+        const evoTurnId = aiMessageId;
+        const evoSaveId = updatedSave.id;
+        const evoLife = updatedSave.state.lifeNumber;
+        const evoYear = nextWorldYear;
+        void evolveLivingNpcsOnTimeSkip({
+          apiConfig,
+          ageDelta: yearsPassed,
+          worldYear: evoYear,
+          npcs: updatedSave.npcs,
+        })
+          .then(async (result) => {
+            if (!result) return;
+            if (!mountedRef.current || saveIdRef.current !== evoSaveId) return;
+            const latest = saveLatestRef.current;
+            if (!latest || latest.id !== evoSaveId) return;
+            const turnIndex = latest.messages.findIndex((m) => m.id === evoTurnId);
+            if (turnIndex < 0) return;
+            if (latest.messages.slice(turnIndex + 1).some((m) => m.role === 'assistant')) return;
+            if (latest.state.lifeNumber !== evoLife || latest.isEnded) return;
+            if (result.updates.length > 0) {
+              const nextNpcs = applyLivingNpcEvolution(latest.npcs, result.updates, {
+                turnId: evoTurnId,
+                lifeNumber: evoLife,
+              });
+              onUpdateSave({ ...latest, npcs: nextNpcs, updatedAt: Date.now() });
+            }
+            if (result.rumors.length === 0) return;
+            try {
+              const written = await upsertMemoryUpdates(
+                evoSaveId,
+                evoLife,
+                result.rumors.map((text, i) => ({
+                  action: 'add' as const,
+                  category: 'event',
+                  title: `江湖传闻·${evoTurnId}·${i + 1}`,
+                  content: text,
+                  visibility: 'public',
+                  importance: 2,
+                })),
+                evoTurnId
+              );
+              const after = saveLatestRef.current;
+              const turnStillThere = Boolean(after && after.id === evoSaveId && after.messages.some((m) => m.id === evoTurnId));
+              if (!turnStillThere) {
+                for (const item of written) {
+                  if (item.sourceTurnId === evoTurnId && item.title.startsWith('江湖传闻·')) {
+                    await deleteMemory(item.id);
+                  }
+                }
+                return;
+              }
+              setMemoryRefreshToken((n) => n + 1);
+            } catch {
+              // 传闻写入失败不影响正文
+            }
+          })
+          .catch(() => {
+            // 超时或失败静默跳过
+          });
+      }
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') {
         setErrorMsg('已中断本回合推演。');

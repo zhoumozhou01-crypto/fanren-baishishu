@@ -57,6 +57,8 @@ import {
   migrateEmbeddingProfiles,
   migrateImageGenProfiles,
   switchChatPreset,
+  markChatTemperatureCustomized,
+  applyDeepSeekTemperatureDefault,
   switchEmbeddingPreset,
   switchImageGenOption,
 } from '../services/presetProfiles';
@@ -582,7 +584,7 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
               type="text"
               data-testid="chat-model-input"
               value={draft.model}
-              onChange={(e) => setDraft((prev) => ({ ...prev, model: e.target.value }))}
+              onChange={(e) => setDraft((prev) => applyDeepSeekTemperatureDefault(prev, e.target.value))}
               placeholder="例如 grok-3-mini / deepseek-chat / gemini-2.5-flash"
               className="w-full rounded-xl px-3 py-2.5 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-gold)] text-xs"
             />
@@ -590,14 +592,14 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
               controller={chatModelFetcher}
               testId="chat-models-panel"
               selectedModel={draft.model}
-              onSelect={(m) => setDraft((prev) => ({ ...prev, model: m }))}
+              onSelect={(m) => setDraft((prev) => applyDeepSeekTemperatureDefault(prev, m))}
             />
             <div className="flex flex-wrap gap-1.5 mt-2">
               {activePreset.models.map((m) => (
                 <button
                   key={m}
                   type="button"
-                  onClick={() => setDraft((prev) => ({ ...prev, model: m }))}
+                  onClick={() => setDraft((prev) => applyDeepSeekTemperatureDefault(prev, m))}
                   className={`px-2 py-1 rounded-lg text-[11px] border transition ${
                     draft.model === m
                       ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
@@ -627,7 +629,7 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
               step={0.05}
               value={draft.temperature}
               onChange={(e) =>
-                setDraft((prev) => ({ ...prev, temperature: Number(e.target.value) }))
+                setDraft((prev) => markChatTemperatureCustomized(prev, Number(e.target.value)))
               }
               className="w-full accent-[var(--accent-gold)]"
             />
@@ -640,7 +642,9 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
               data-testid="temperature-hint"
               className="mt-1 text-[10px] text-[var(--text-secondary)]"
             >
-              推荐 0.65~0.75；DeepSeek 写剧情建议 1.15~1.3，太低容易满篇套话（过高易出语病或漏字）
+              {/deepseek/i.test(draft.model || '')
+                ? 'DeepSeek 写剧情推荐 1.25~1.35，过低容易出现八股套词'
+                : '推荐 0.65~0.75（过高易出语病或漏字，过低易重复）'}
             </p>
           </div>
 

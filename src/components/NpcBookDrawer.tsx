@@ -436,6 +436,27 @@ export const NpcBookDrawer: React.FC<Props> = ({
                         </div>
                       </div>
 
+                      {(npc.condition?.trim() || npc.location?.trim() || npc.currentGoal?.trim()) && (
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-sans-ui text-[var(--text-secondary)]">
+                          {npc.condition?.trim() && (
+                            <span
+                              className={
+                                'px-1.5 py-0.5 rounded border shrink-0 ' +
+                                (/重伤|闭关|残|失踪|衰老|轻伤/.test(npc.condition)
+                                  ? 'border-[var(--accent-seal)]/60 bg-[var(--accent-seal-soft)] text-[var(--accent-seal)] font-bold'
+                                  : 'border-[var(--border-subtle)] text-[var(--text-secondary)]')
+                              }
+                            >
+                              {npc.condition.trim()}
+                            </span>
+                          )}
+                          {npc.location?.trim() && <span className="break-words">去向：{npc.location.trim()}</span>}
+                          {npc.currentGoal?.trim() && (
+                            <span className="break-words">近况/所图：{npc.currentGoal.trim()}</span>
+                          )}
+                        </div>
+                      )}
+
                       <p className="text-xs text-[var(--text-secondary)] leading-relaxed break-words">
                         {npc.summary}
                       </p>

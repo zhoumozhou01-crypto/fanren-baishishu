@@ -40,6 +40,7 @@ export function snapshotChatProfile(cfg: ApiConfig): ApiPresetProfile {
     apiKey: str(cfg.apiKey),
     model: str(cfg.model),
     temperature: typeof cfg.temperature === 'number' && Number.isFinite(cfg.temperature) ? cfg.temperature : 0.7,
+    ...(cfg.presetProfiles?.[cfg.presetId]?.temperatureCustomized ? { temperatureCustomized: true } : {}),
     disableStreaming: Boolean(cfg.disableStreaming),
     thinkingMode: normalizeThinking(cfg.thinkingMode),
   };
@@ -56,6 +57,7 @@ function sanitizeChatProfiles(raw: unknown): Record<string, ApiPresetProfile> {
       apiKey: str(v.apiKey),
       model: str(v.model),
       temperature: typeof v.temperature === 'number' && Number.isFinite(v.temperature) ? v.temperature : 0.7,
+      ...(v.temperatureCustomized === true ? { temperatureCustomized: true } : {}),
       disableStreaming: Boolean(v.disableStreaming),
       thinkingMode: normalizeThinking(v.thinkingMode),
     };
@@ -82,6 +84,10 @@ export function switchChatPreset(cfg: ApiConfig, targetId: string): ApiConfig {
   profiles[cfg.presetId] = snapshotChatProfile(cfg);
   const saved = profiles[targetId];
   if (saved) {
+    const savedTemp = saved.temperature ?? cfg.temperature;
+    const deepseekTarget = targetId === 'deepseek' || /deepseek/i.test(saved.model || '');
+    const useDeepSeekDefault =
+      deepseekTarget && saved.temperatureCustomized !== true && savedTemp === 0.7;
     return {
       ...cfg,
       presetId: targetId,
@@ -89,22 +95,43 @@ export function switchChatPreset(cfg: ApiConfig, targetId: string): ApiConfig {
       baseUrl: saved.baseUrl,
       apiKey: saved.apiKey,
       model: saved.model,
-      temperature: saved.temperature ?? cfg.temperature,
+      temperature: useDeepSeekDefault ? 1.3 : savedTemp,
       disableStreaming: Boolean(saved.disableStreaming),
       thinkingMode: normalizeThinking(saved.thinkingMode),
       presetProfiles: profiles,
     };
   }
+  const freshModel = target.models[0] || cfg.model;
+  const freshDeepSeek = target.id === 'deepseek' || /deepseek/i.test(freshModel);
   return {
     ...cfg,
     presetId: targetId,
     protocol: target.protocol,
     baseUrl: target.baseUrl,
     apiKey: '',
-    model: target.models[0] || cfg.model,
-    ...(target.id === 'deepseek' ? { temperature: 0.7 } : {}),
+    model: freshModel,
+    ...(freshDeepSeek ? { temperature: 1.3 } : {}),
     presetProfiles: profiles,
   };
+}
+
+/** 用户亲手改过当前预设的温度后做标记，之后切换回来不再改成 DeepSeek 默认温度。 */
+export function markChatTemperatureCustomized(cfg: ApiConfig, temperature: number): ApiConfig {
+  const profiles = { ...(cfg.presetProfiles ?? {}) };
+  const id = cfg.presetId || 'grok';
+  const base = profiles[id] ?? snapshotChatProfile(cfg);
+  profiles[id] = { ...base, temperature, temperatureCustomized: true };
+  return { ...cfg, temperature, presetProfiles: profiles };
+}
+
+/** 选中 DeepSeek 模型且当前预设没有自定义温度时，默认 1.30。已自定义的温度不覆盖。 */
+export function applyDeepSeekTemperatureDefault(cfg: ApiConfig, model: string): ApiConfig {
+  const next = { ...cfg, model };
+  if (!/deepseek/i.test(model || '')) return next;
+  const profile = cfg.presetProfiles?.[cfg.presetId];
+  if (profile?.temperatureCustomized) return next;
+  if (cfg.temperature !== 0.7) return next;
+  return { ...next, temperature: 1.3 };
 }
 
 /** 「清空（切回离线试玩）」：仅清空当前选中预设的 apiKey */

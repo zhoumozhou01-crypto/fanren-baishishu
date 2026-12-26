@@ -573,6 +573,7 @@ export function buildOpenAIChatRequestBody(
   if (isDeepSeekChatModel(config)) {
     body.frequency_penalty = 0.35;
     body.presence_penalty = 0.15;
+    body.top_p = 0.9;
   }
   return body;
 }

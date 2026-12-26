@@ -113,6 +113,21 @@ function extractNpcUpdateList(updates: unknown): NpcUpdateInput[] {
   return [];
 }
 
+
+function clipNpcText(v: unknown, max: number): string {
+  return String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+function readNpcOptional(raw: NpcUpdateInput, keys: string[], max: number): string | undefined {
+  const rec = raw as unknown as Record<string, unknown>;
+  for (const key of keys) {
+    if (rec[key] === undefined || rec[key] === null) continue;
+    const text = clipNpcText(rec[key], max);
+    if (text) return text;
+  }
+  return undefined;
+}
+
 /** 应用 AI 的 npc_updates：建档或就地更新，记录回合快照以支持撤回/重生成精准回滚。 */
 export function applyNpcUpdates(
   current: NpcProfile[] | undefined,
@@ -161,9 +176,15 @@ export function applyNpcUpdates(
         status: existing.status,
         summary: existing.summary,
         updatedAt: existing.updatedAt,
+        ...(existing.currentGoal ? { currentGoal: existing.currentGoal } : {}),
+        ...(existing.location ? { location: existing.location } : {}),
+        ...(existing.condition ? { condition: existing.condition } : {}),
       };
-      const prevSnaps = (existing.historySnapshots ?? []).filter((s) => s.turnId !== ctx.turnId);
-      existing.historySnapshots = [...prevSnaps, snap].slice(-5);
+      const prevSnaps = existing.historySnapshots ?? [];
+      // 同一回合若已留过修改前快照（例如正文更新之后又做了时间流逝演化），保留最早那份，撤回才能回到本回合开始前。
+      if (!prevSnaps.some((s) => s.turnId === ctx.turnId)) {
+        existing.historySnapshots = [...prevSnaps, snap].slice(-5);
+      }
 
       const prevAff = existing.affinity;
       const prevStatus = existing.status;
@@ -183,6 +204,12 @@ export function applyNpcUpdates(
       if (raw.summary && String(raw.summary).trim()) {
         existing.summary = String(raw.summary).trim().slice(0, 220);
       }
+      const nextGoal = readNpcOptional(raw, ['currentGoal', 'current_goal'], 36);
+      if (nextGoal) existing.currentGoal = nextGoal;
+      const nextLocation = readNpcOptional(raw, ['location'], 20);
+      if (nextLocation) existing.location = nextLocation;
+      const nextCondition = readNpcOptional(raw, ['condition'], 20);
+      if (nextCondition) existing.condition = nextCondition;
 
       if (rawDelta !== undefined && Number.isFinite(rawDelta)) {
         existing.affinity = clampAffinity(prevAff + rawDelta);
@@ -247,6 +274,12 @@ export function applyNpcUpdates(
         sourceTurnId: ctx.turnId,
         updatedAt: now,
       };
+      const initGoal = readNpcOptional(raw, ['currentGoal', 'current_goal'], 36);
+      if (initGoal) npc.currentGoal = initGoal;
+      const initLocation = readNpcOptional(raw, ['location'], 20);
+      if (initLocation) npc.location = initLocation;
+      const initCondition = readNpcOptional(raw, ['condition'], 20);
+      if (initCondition) npc.condition = initCondition;
       npcs.push(npc);
       const tier = getAffinityTier(npc.affinity);
       changes.push({
@@ -287,6 +320,12 @@ export function rollbackNpcsByTurnId(npcs: NpcProfile[] | undefined, turnId: str
         summary: match.summary,
         updatedAt: match.updatedAt,
       };
+      if (match.currentGoal) restored.currentGoal = match.currentGoal;
+      else delete restored.currentGoal;
+      if (match.location) restored.location = match.location;
+      else delete restored.location;
+      if (match.condition) restored.condition = match.condition;
+      else delete restored.condition;
       if (kept.length > 0) restored.historySnapshots = kept;
       else delete restored.historySnapshots;
       return restored;
@@ -334,8 +373,9 @@ export function formatNpcChangePill(c: NpcChangePill): string {
 export function buildNpcsContext(npcs: NpcProfile[] | undefined, lifeNumber: number): string {
   const list = Array.isArray(npcs) ? npcs : [];
   const rules =
-    '\n人物志规则：重要 NPC 初次登场、好感变化、境界或生死变化时，请在 <game_state> 的 npc_updates 数组中更新（字段：name、title、gender、realm、appearance、personality、affinityDelta、status、summary；龙套路人勿入列）。' +
-    '请严格按好感度演戏：高好感（颇有好感/生死之交/倾心托命）主动照拂、通风报信或赠机缘；负好感（敌视戒备/不死不休）记仇使绊子、暗中告密或追杀；已故故人不可凭空复活。';
+    '\n人物志规则：重要 NPC 初次登场、好感变化、境界或生死变化时，请在 <game_state> 的 npc_updates 数组中更新（字段：name、title、gender、realm、appearance、personality、affinityDelta、status、summary、currentGoal、location、condition；龙套路人勿入列）。' +
+    '【活人自主铁律】每个 NPC 都有自己的立场、私心与正在办的事（currentGoal），绝不围着主角转。好感只影响态度亲疏，不代表随叫随到：哪怕高好感故人，若自己正闭关、重伤、赶路，或与主角利益冲突，也会拒绝、爽约、顾不上主角，甚至因自身利益隐瞒情报。负好感（敌视戒备/不死不休）仍会记仇使绊子、暗中告密或追杀；已故故人不可凭空复活。' +
+    '每次重要 NPC 出场或传闻提及，若其目标、去向或伤病状态发生变化，同步写入 npc_updates 的 currentGoal、location、condition。';
   if (list.length === 0) {
     return '\n\n【人物志 · 重要人物与好感度（0 人）】\n（尚无已结识的重要人物）' + rules;
   }
@@ -352,7 +392,11 @@ export function buildNpcsContext(npcs: NpcProfile[] | undefined, lifeNumber: num
     const st = n.status === 'dead' ? '已故' : n.status === 'unknown' ? '失联' : '在世';
     const sign = n.affinity > 0 ? '+' : '';
     const lifeTag = n.metLife === lifeNumber ? '当世' : `第${n.metLife}世故人`;
-    return `- ${n.name}（${n.title}｜${n.realm}｜${st}｜${lifeTag}）｜好感 ${sign}${n.affinity}【${tier.label}】：${n.summary}`;
+    const extra =
+      (n.condition && n.condition.trim() ? `｜状态：${n.condition.trim()}` : '') +
+      (n.location && n.location.trim() ? `｜去向：${n.location.trim()}` : '') +
+      (n.currentGoal && n.currentGoal.trim() ? `｜近况图谋：${n.currentGoal.trim()}` : '');
+    return `- ${n.name}（${n.title}｜${n.realm}｜${st}｜${lifeTag}）｜好感 ${sign}${n.affinity}【${tier.label}】${extra}：${n.summary}`;
   });
   return (
     `\n\n【人物志 · 重要人物与好感度（共 ${list.length} 人，展示核心 ${sorted.length} 人）】\n` +
