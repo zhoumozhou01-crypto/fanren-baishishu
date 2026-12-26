@@ -454,6 +454,8 @@ export interface NpcSnapshot {
   location?: string;
   /** 可选：该回合修改前的身心状态 */
   condition?: string;
+  /** 可选：该回合修改前的年龄（岁） */
+  age?: number;
 }
 
 export interface NpcProfile {
@@ -474,6 +476,8 @@ export interface NpcProfile {
   location?: string;
   /** 当下身心状态（可选，最多 20 字；空即康健） */
   condition?: string;
+  /** 年龄（正整数岁数，可选；老存档没有） */
+  age?: number;
   imageKey?: string;
   sourceTurnId?: string;
   updatedAt: number;
@@ -497,6 +501,8 @@ export interface NpcUpdateInput {
   current_goal?: string;
   location?: string;
   condition?: string;
+  /** 年龄（正整数岁数，可选） */
+  age?: number;
 }
 
 export interface NpcChangePill {
@@ -596,6 +602,8 @@ export interface StoryMessage {
   fateRoll?: FateRollResult;
   /** 本回合耗时与 Token 用量（撤回/重新生成时随消息一起丢弃） */
   perfStats?: TurnPerformanceStats;
+  /** 大跨度时间流逝后，后台推演出的江湖风声（1~2 条；撤回/重新生成时随消息一起丢弃） */
+  evolutionRumors?: string[];
 }
 
 export interface PastLifeRecord {

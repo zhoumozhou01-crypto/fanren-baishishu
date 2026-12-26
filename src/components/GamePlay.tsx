@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -82,7 +82,10 @@ import { StoryRichText } from './StoryRichText';
 import { WorldEventsDrawer } from './WorldEventsDrawer';
 import { NpcBookDrawer } from './NpcBookDrawer';
 import {
+  ageLivingNpcs,
+  ageNpcsForYearJump,
   applyNpcUpdates,
+  collectNpcIdsWithExplicitAge,
   evolveNpcsForNewLife,
   formatNpcChangePill,
   rollbackNpcsByTurnId,
@@ -208,6 +211,413 @@ function formatTurnStatsTokens(stats: TurnPerformanceStats): string {
   return `Token 用量：输入 ${left}${cache} → 输出 ${right}`;
 }
 
+/** 江湖风声：优先用推演给出的传闻；没有传闻时，从重要变动（陨落、重伤、破境）里整理 1~2 条 */
+function buildEvolutionRumorLines(
+  result: { updates: { name?: string; realm?: string; condition?: string; status?: string; summary?: string }[]; rumors: string[] },
+  npcsBefore: { name: string; realm: string }[] | undefined,
+  years: number
+): string[] {
+  const clean = (t: string) => t.replace(/\s+/g, ' ').trim().replace(/^风闻[:：]\s*/, '');
+  const fromModel = (result.rumors || []).map((t) => clean(String(t || ''))).filter(Boolean).slice(0, 2);
+  if (fromModel.length > 0) return fromModel;
+  const span = years >= 1 ? `这${Math.round(years) >= 2 ? `${Math.round(years)}年` : '一年'}` : '近来';
+  const before = new Map((npcsBefore ?? []).map((n) => [n.name.trim(), n]));
+  const lines: string[] = [];
+  for (const u of result.updates || []) {
+    const name = (u.name || '').trim();
+    if (!name) continue;
+    const status = (u.status || '').trim().toLowerCase();
+    const condition = (u.condition || '').trim();
+    const realm = (u.realm || '').trim();
+    const prevRealm = before.get(name)?.realm?.trim() || '';
+    if (status === 'dead' || /陨落|身故|身亡|已故|死/.test(condition)) {
+      lines.push(`${span}听说${name}已经陨落`);
+    } else if (/伤|残|废/.test(condition)) {
+      lines.push(`${span}听说${name}${condition}`);
+    } else if (realm && realm !== prevRealm) {
+      lines.push(`${span}听说${name}已是${realm}`);
+    }
+    if (lines.length >= 2) break;
+  }
+  return lines;
+}
+
+const MESSAGE_PAGE_SIZE = 20;
+
+interface StoryMessageCardProps {
+  msg: StoryMessage;
+  playerName: string;
+  showLatestActions: boolean;
+  showTurnStats: boolean;
+  onUndo: () => void;
+  onRegenerate: () => void;
+  onOpenAdjust: () => void;
+  onOpenEvents: () => void;
+  onOpenNpcBook: () => void;
+}
+
+const UserActionCard = React.memo(function UserActionCard({ msg, playerName }: { msg: StoryMessage; playerName: string }) {
+  return (
+    <div className="flex justify-end">
+      <div className="max-w-[85%] rounded-2xl rounded-tr-sm px-3.5 py-2.5 bg-[var(--accent-gold-soft)] border border-[var(--accent-gold-border)] text-sm text-[var(--text-primary)] leading-relaxed">
+        <div className="text-[10px] font-sans-ui text-[var(--accent-gold)] mb-0.5">
+          {playerName} · 行动
+        </div>
+        {msg.content}
+      </div>
+    </div>
+  );
+});
+
+/** 单条历史剧情卡片。用 memo 包裹，流式输出时不会拖着所有历史正文一起重绘。 */
+const StoryMessageCard = React.memo(function StoryMessageCard({
+  msg,
+  playerName,
+  showLatestActions,
+  showTurnStats,
+  onUndo,
+  onRegenerate,
+  onOpenAdjust,
+  onOpenEvents,
+  onOpenNpcBook,
+}: StoryMessageCardProps) {
+  const [rawTailOpen, setRawTailOpen] = useState(false);
+  const [recallOpen, setRecallOpen] = useState(false);
+  const [statsOpen, setStatsOpen] = useState(false);
+  if (msg.role === 'user') {
+    return <UserActionCard msg={msg} playerName={playerName} />;
+  }
+            return (
+              <article className="space-y-2.5">
+                {msg.highlightEvent && (() => {
+                  const hm = HIGHLIGHT_META[msg.highlightEvent.type] ?? {
+                    label: '天地异象',
+                    seal: '异',
+                    accentCls: 'border-[var(--accent-gold-border)] bg-gradient-to-r from-[var(--accent-gold-soft)] via-[var(--bg-surface)] to-[var(--bg-surface)]',
+                    sealCls: 'border-[var(--accent-gold)] text-[var(--accent-gold)] bg-[var(--accent-gold-soft)]',
+                  };
+                  return (
+                    <div
+                      data-testid="highlight-event-card"
+                      data-highlight-type={msg.highlightEvent.type}
+                      className={`highlight-glow ancient-card rounded-[20px] px-3.5 py-2.5 flex items-start gap-2.5 border ${hm.accentCls}`}
+                    >
+                      <span
+                        className={`shrink-0 w-7 h-7 rounded-[4px] border-[1.5px] flex items-center justify-center text-xs font-bold mt-0.5 shadow-xs ${hm.sealCls}`}
+                        aria-hidden="true"
+                      >
+                        {hm.seal}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] font-sans-ui px-1.5 py-0.5 rounded bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold">
+                            {hm.label}
+                          </span>
+                          <span className="text-sm font-bold text-[var(--text-primary)] tracking-wide">
+                            {msg.highlightEvent.title}
+                          </span>
+                        </div>
+                        {msg.highlightEvent.detail && (
+                          <p className="text-xs font-sans-ui text-[var(--text-secondary)] mt-1 leading-relaxed">
+                            {msg.highlightEvent.detail}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                <div className="scroll-card ancient-card rounded-2xl px-4 py-4 overflow-hidden">
+                  <AncientCorners />
+                  <StoryRichText
+                    text={msg.content}
+                    className="relative z-10 text-[15px] text-[var(--text-primary)] narrative-prose"
+                  />
+                </div>
+
+                {/* Delta pills */}
+                {msg.deltas && msg.deltas.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 font-sans-ui">
+                    {msg.deltas.map((d, i) => (
+                      <span
+                        key={i}
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                          d.tone === 'positive'
+                            ? 'bg-[var(--accent-jade-soft)] border-[var(--accent-jade)]/40 text-[var(--accent-jade)]'
+                            : d.tone === 'negative'
+                              ? 'bg-[var(--accent-seal-soft)] border-[var(--accent-seal)]/40 text-[var(--accent-seal)]'
+                              : d.tone === 'gold'
+                                ? 'bg-[var(--accent-gold-soft)] border-[var(--accent-gold-border)] text-[var(--accent-gold)]'
+                                : 'bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {d.label}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {/* New world events pills */}
+                {msg.addedEvents && msg.addedEvents.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 font-sans-ui">
+                    {msg.addedEvents.map((ev) => (
+                      <button
+                        key={ev.id}
+                        type="button"
+                        data-testid="new-event-pill"
+                        onClick={() => onOpenEvents()}
+                        className="max-w-full truncate px-2 py-0.5 rounded-full text-[11px] font-medium border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] hover:brightness-110 transition"
+                      >
+                        新事件：{ev.title}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Parse warning fallback */}
+                {msg.parseWarning && (
+                  <div className="px-3 py-2 rounded-xl bg-[var(--accent-seal-soft)] border border-[var(--accent-seal)]/40 text-xs font-sans-ui text-[var(--accent-seal)] space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>本回合状态标签解析异常，正文已完整保留。</span>
+                      </span>
+                      {showLatestActions && (
+                        <button
+                          type="button"
+                          onClick={onRegenerate}
+                          className="shrink-0 px-2 py-1 rounded-lg bg-[var(--accent-seal)] text-white text-[11px] font-bold"
+                        >
+                          重生成
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        data-testid="raw-tail-toggle"
+                        onClick={() => setRawTailOpen((v) => !v)}
+                        className="px-2 py-1 rounded-lg border border-[var(--accent-seal)]/50 text-[11px] text-[var(--accent-seal)] hover:bg-[var(--accent-seal-soft)] transition"
+                      >
+                        {rawTailOpen ? '收起原始末尾文本' : '查看原始末尾文本'}
+                      </button>
+                    </div>
+                    {rawTailOpen && (
+                      <pre
+                        data-testid="raw-tail-panel"
+                        className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-2.5 py-2 text-[11px] leading-relaxed text-[var(--text-secondary)] font-mono"
+                      >
+                        {'【主回复末尾】\n' +
+                          (msg.rawTail && msg.rawTail.trim()
+                            ? msg.rawTail
+                            : '（此回合为旧存档记录，未保存原始末尾文本。可点击「重新生成」后再次排查。）') +
+                          (msg.repairDiag ? '\n\n【静默补抽诊断】\n' + msg.repairDiag : '')}
+                      </pre>
+                    )}
+                  </div>
+                )}
+
+                {/* Empty narrative fallback */}
+                {showLatestActions && !msg.parseWarning && isEmptyNarrative(msg.content) && (
+                  <div
+                    data-testid="empty-narrative-hint"
+                    className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-xs font-sans-ui text-[var(--text-primary)]"
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-[var(--accent-gold)]" />
+                      <span>本回合模型未返回有效剧情，可点击立即重生成。</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onRegenerate}
+                      disabled={false}
+                      className="shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] text-xs font-bold shadow-sm active:scale-95 transition"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      重新生成
+                    </button>
+                  </div>
+                )}
+
+                {/* Lightweight NPC Affinity / Encounter Pills */}
+                {msg.npcChanges && msg.npcChanges.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 font-sans-ui">
+                    {msg.npcChanges.map((ch, idx) => {
+                      const pillCls =
+                        ch.tone === 'negative'
+                          ? 'border-[var(--accent-seal)]/45 bg-[var(--accent-seal-soft)] text-[var(--accent-seal)]'
+                          : ch.tone === 'positive'
+                            ? 'border-[var(--accent-jade)]/45 bg-[var(--accent-jade-soft)] text-[var(--accent-jade)]'
+                            : 'border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]';
+                      return (
+                        <button
+                          key={`${ch.name}-${idx}`}
+                          type="button"
+                          data-testid="npc-change-pill"
+                          onClick={onOpenNpcBook}
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-medium transition hover:opacity-90 ${pillCls}`}
+                        >
+                          <Users className="w-3 h-3 shrink-0" />
+                          <span>{formatNpcChangePill(ch)}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Fate dice seal pill (only when triggered and not 平顺) */}
+                {msg.fateRoll && fateSealLabel(msg.fateRoll) && (
+                  <FateSealPill roll={msg.fateRoll} />
+                )}
+
+                {/* Collapsible Memory Recall Insight Pill */}
+                {msg.memoryRecall && msg.memoryRecall.items.length > 0 && (
+                  <div className="font-sans-ui">
+                    <button
+                      type="button"
+                      data-testid="memory-recall-pill"
+                      onClick={(e) => {
+                        const willExpand = !recallOpen;
+                        const articleEl = e.currentTarget.closest('article');
+                        setRecallOpen(willExpand);
+                        if (willExpand && articleEl) {
+                          requestAnimationFrame(() => {
+                            requestAnimationFrame(() => {
+                              const target =
+                                articleEl.querySelector('[data-testid="turn-utility-bar"]') ??
+                                articleEl.querySelector('[data-testid="memory-recall-panel"]');
+                              if (target instanceof HTMLElement) {
+                                target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                              }
+                            });
+                          });
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/90 text-[11px] text-[var(--text-secondary)] hover:border-[var(--accent-gold-border)] transition"
+                    >
+                      <Brain className="w-3 h-3 text-[var(--accent-gold)]" />
+                      <span>
+                        {msg.memoryRecall.pinnedCount > 0
+                          ? `已注入 ${msg.memoryRecall.pinnedCount} 常驻 + ${msg.memoryRecall.recalledCount} 召回`
+                          : `已召回 ${msg.memoryRecall.recalledCount} 条记忆`}
+                        {' · '}
+                        {msg.memoryRecall.engine === 'vector' ? '向量语义' : '本地词法'}
+                      </span>
+                      {recallOpen ? (
+                        <ChevronUp className="w-3 h-3" />
+                      ) : (
+                        <ChevronDown className="w-3 h-3" />
+                      )}
+                    </button>
+
+                    {recallOpen && (
+                      <div
+                        data-testid="memory-recall-panel"
+                        className="mt-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 space-y-1.5 text-[11px]"
+                      >
+                        {msg.memoryRecall.fallbackReason && (
+                          <div className="text-[10px] text-[var(--accent-gold)]">
+                            {msg.memoryRecall.fallbackReason}
+                          </div>
+                        )}
+                        {msg.memoryRecall.items.map((rm) => (
+                          <div
+                            key={rm.id}
+                            className="flex items-center justify-between gap-2 text-[var(--text-secondary)]"
+                          >
+                            <span className="truncate">
+                              <span className="text-[var(--accent-gold)]">
+                                [第{rm.lifeNumber}世·{MEMORY_CATEGORY_META[rm.category]?.shortLabel ?? '记'}]
+                              </span>{' '}
+                              {rm.title}
+                            </span>
+                            <span className="shrink-0 text-[10px] text-[var(--text-muted)]">
+                              {rm.pinned ? '常驻置顶' : `相关度 ${Math.round(rm.score * 100)}%`}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* 每回合耗时与 Token 用量：默认折叠的小胶囊 */}
+                {showTurnStats && msg.perfStats && (
+                  <div className="font-sans-ui">
+                    <button
+                      type="button"
+                      data-testid="turn-stats-pill"
+                      onClick={() => setStatsOpen((v) => !v)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/80 text-[10px] text-[var(--text-muted)] hover:border-[var(--accent-gold-border)] transition"
+                    >
+                      <span>{formatTurnStatsPill(msg.perfStats)}</span>
+                      {statsOpen ? (
+                        <ChevronUp className="w-3 h-3" />
+                      ) : (
+                        <ChevronDown className="w-3 h-3" />
+                      )}
+                    </button>
+                    {statsOpen && (
+                      <div
+                        data-testid="turn-stats-panel"
+                        className="mt-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 space-y-1 text-[11px] leading-relaxed text-[var(--text-secondary)]"
+                      >
+                        <div className="break-words">{formatTurnStatsStages(msg.perfStats)}</div>
+                        <div className="break-words">{formatTurnStatsTokens(msg.perfStats)}</div>
+                        {msg.perfStats.model ? <div className="break-all">模型：{msg.perfStats.model}</div> : null}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* 江湖风声：大跨度时间流逝后，外界人物的后台变化 */}
+                {msg.evolutionRumors && msg.evolutionRumors.length > 0 && (
+                  <div
+                    data-testid="evolution-rumors"
+                    className="px-3 py-1.5 rounded-xl border border-dashed border-[var(--accent-gold-border)] bg-[var(--bg-surface-2)]/60 text-[11px] leading-relaxed font-sans-ui text-[var(--text-secondary)] break-words"
+                  >
+                    <span className="text-[var(--accent-gold)] font-semibold">风闻：</span>
+                    {msg.evolutionRumors.slice(0, 2).join('；')}
+                  </div>
+                )}
+
+                {/* Turn utility bar on latest assistant message */}
+                {showLatestActions && (
+                  <div
+                    data-testid="turn-utility-bar"
+                    className="flex items-center gap-2 pt-0.5 font-sans-ui text-[11px] text-[var(--text-muted)]"
+                  >
+                    <button
+                      type="button"
+                      onClick={onUndo}
+                      className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-primary)] transition"
+                    >
+                      <Undo2 className="w-3.5 h-3.5" />
+                      撤回本回合
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onRegenerate}
+                      className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-primary)] transition"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      重新生成
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onOpenAdjust}
+                      className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--bg-surface-2)] hover:text-[var(--accent-gold)] transition"
+                    >
+                      <Sliders className="w-3.5 h-3.5" />
+                      微调数值
+                    </button>
+                  </div>
+                )}
+              </article>
+            );
+}
+);
+
 export const GamePlay: React.FC<Props> = ({
   save,
   apiConfig,
@@ -269,10 +679,9 @@ export const GamePlay: React.FC<Props> = ({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [memoryRefreshToken, setMemoryRefreshToken] = useState(0);
   const [memoryNotice, setMemoryNotice] = useState<string | null>(null);
-  const [expandedRecallIds, setExpandedRecallIds] = useState<Record<string, boolean>>({});
-  const [expandedTurnStatsIds, setExpandedTurnStatsIds] = useState<Record<string, boolean>>({});
   const [choicesExpanded, setChoicesExpanded] = useState(true);
-  const [expandedRawTailIds, setExpandedRawTailIds] = useState<Record<string, boolean>>({});
+  // 长存档分页：默认只渲染最近 20 条，每次多展开 20 条
+  const [earlierMessagesShown, setEarlierMessagesShown] = useState(0);
   // 待结算状态（save.pendingSettlement）与结算阁是否展开相互独立：死亡时不自动弹窗遮挡临终剧情
   const [settlementModalOpen, setSettlementModalOpen] = useState(false);
   const [posterInput, setPosterInput] = useState<LifePosterInput | null>(null);
@@ -759,9 +1168,10 @@ export const GamePlay: React.FC<Props> = ({
         latestBeforeSettle.messages.length === workingSave.messages.length
           ? latestBeforeSettle.npcs
           : workingSave.npcs;
+      const npcUpdatesRaw = parsed.payload?.npc_updates ?? parsed.payload?.npcUpdates;
       const npcResult = applyNpcUpdates(
         npcBase,
-        parsed.payload?.npc_updates ?? parsed.payload?.npcUpdates,
+        npcUpdatesRaw,
         {
           turnId: aiMessageId,
           lifeNumber: applied.nextState.lifeNumber,
@@ -841,7 +1251,24 @@ export const GamePlay: React.FC<Props> = ({
         worldYear: nextWorldYear,
         messages: [...workingSave.messages, aiMessage],
         worldEvents: eventResult.events,
-        npcs: npcResult.npcs,
+        npcs:
+          ageGain > 0
+            ? ageLivingNpcs(
+                npcResult.npcs,
+                ageGain,
+                aiMessageId,
+                (() => {
+                  // 本回合才第一次得到年龄的 NPC（含新登场），模型给的是当前岁数，不再叠加本回合年数
+                  const hadAge = new Set(
+                    (Array.isArray(npcBase) ? npcBase : [])
+                      .filter((n) => typeof n.age === 'number')
+                      .map((n) => n.id)
+                  );
+                  const explicit = collectNpcIdsWithExplicitAge(npcResult.npcs, npcUpdatesRaw);
+                  return new Set([...explicit].filter((id) => !hadAge.has(id)));
+                })()
+              )
+            : npcResult.npcs,
         pendingSettlement: applied.triggeredReincarnation ? applied.settlement : null,
         isEnded: applied.ascended ? true : workingSave.isEnded,
         endReason: applied.ascended ? 'ascended' : workingSave.endReason,
@@ -886,12 +1313,26 @@ export const GamePlay: React.FC<Props> = ({
             if (turnIndex < 0) return;
             if (latest.messages.slice(turnIndex + 1).some((m) => m.role === 'assistant')) return;
             if (latest.state.lifeNumber !== evoLife || latest.isEnded) return;
-            if (result.updates.length > 0) {
-              const nextNpcs = applyLivingNpcEvolution(latest.npcs, result.updates, {
-                turnId: evoTurnId,
-                lifeNumber: evoLife,
+            const rumorLines = buildEvolutionRumorLines(result, latest.npcs, yearsPassed);
+            const nextNpcs =
+              result.updates.length > 0
+                ? applyLivingNpcEvolution(latest.npcs, result.updates, {
+                    turnId: evoTurnId,
+                    lifeNumber: evoLife,
+                  })
+                : latest.npcs;
+            if (result.updates.length > 0 || rumorLines.length > 0) {
+              onUpdateSave({
+                ...latest,
+                npcs: nextNpcs,
+                messages:
+                  rumorLines.length > 0
+                    ? latest.messages.map((m) =>
+                        m.id === evoTurnId ? { ...m, evolutionRumors: rumorLines } : m
+                      )
+                    : latest.messages,
+                updatedAt: Date.now(),
               });
-              onUpdateSave({ ...latest, npcs: nextNpcs, updatedAt: Date.now() });
             }
             if (result.rumors.length === 0) return;
             try {
@@ -1104,6 +1545,29 @@ export const GamePlay: React.FC<Props> = ({
     onUpdateSave(updated);
   };
 
+  // 历史消息卡片的回调保持引用稳定，配合 React.memo 避免流式输出时重绘全部历史卡片
+  const undoRef = useRef(handleUndo);
+  undoRef.current = handleUndo;
+  const regenerateRef = useRef(handleRegenerate);
+  regenerateRef.current = handleRegenerate;
+  const stableUndo = useCallback(() => {
+    void undoRef.current();
+  }, []);
+  const stableRegenerate = useCallback(() => {
+    void regenerateRef.current();
+  }, []);
+  const stableOpenAdjust = useCallback(() => setDrawerOpen(true), []);
+  const stableOpenEvents = useCallback(() => setEventsDrawerOpen(true), []);
+  const stableOpenNpcBook = useCallback(() => {
+    setNpcDrawerTab('npcs');
+    setNpcDrawerOpen(true);
+  }, []);
+  const visibleMessageStart = Math.max(
+    0,
+    save.messages.length - (MESSAGE_PAGE_SIZE + earlierMessagesShown)
+  );
+  const hiddenMessageCount = visibleMessageStart;
+
   useEffect(() => {
     return () => {
       if (pageTurnTimerRef.current !== null) {
@@ -1170,13 +1634,17 @@ export const GamePlay: React.FC<Props> = ({
     }
     const reincarnated = executeReincarnation(save, plan, evolution, yearJump);
     const evolvedNpcs = evolveNpcsForNewLife(reincarnated.npcs, reincarnated.state.lifeNumber);
+    const fatedNpcs =
+      evolution && !reincarnated.isEnded
+        ? applyCrossLifeNpcFates(evolvedNpcs, evolution.npcFates, evolution.yearJump || yearJump || 0)
+        : evolvedNpcs;
+    const crossLifeYears =
+      evolution && evolution.yearJump > 0 ? evolution.yearJump : yearJump || 0;
     const nextSaveBase: SaveSlot = {
       ...reincarnated,
       worldEvents: archiveEventsForNewLife(reincarnated.worldEvents),
-      npcs:
-        evolution && !reincarnated.isEnded
-          ? applyCrossLifeNpcFates(evolvedNpcs, evolution.npcFates, evolution.yearJump || yearJump || 0)
-          : evolvedNpcs,
+      // 跨世跨越的年月里，仍在世且记录了年龄的故人同步长岁（纯本地）
+      npcs: reincarnated.isEnded ? fatedNpcs : ageNpcsForYearJump(fatedNpcs, crossLifeYears),
     };
     if (evolution && !reincarnated.isEnded) {
       const seedMemories = buildWorldSeedMemories(save.id, reincarnated.state.lifeNumber, evolution.worldSeeds);
@@ -1543,352 +2011,37 @@ export const GamePlay: React.FC<Props> = ({
               )}
             </div>
           )}
-          {save.messages.map((msg, idx) => {
+          {hiddenMessageCount > 0 && (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                data-testid="expand-earlier-messages"
+                onClick={() => setEarlierMessagesShown((n) => n + MESSAGE_PAGE_SIZE)}
+                className="px-3.5 py-1.5 rounded-full border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[11px] font-sans-ui text-[var(--accent-gold)] tracking-wider active:scale-[0.98] transition"
+              >
+                展开更早的 {hiddenMessageCount} 条剧情
+              </button>
+            </div>
+          )}
+          {save.messages.slice(visibleMessageStart).map((msg, offset) => {
+            const idx = visibleMessageStart + offset;
             const isLatest = idx === save.messages.length - 1;
-            if (msg.role === 'user') {
-              return (
-                <div key={msg.id} className="flex justify-end">
-                  <div className="max-w-[85%] rounded-2xl rounded-tr-sm px-3.5 py-2.5 bg-[var(--accent-gold-soft)] border border-[var(--accent-gold-border)] text-sm text-[var(--text-primary)] leading-relaxed">
-                    <div className="text-[10px] font-sans-ui text-[var(--accent-gold)] mb-0.5">
-                      {s.identity.name} · 行动
-                    </div>
-                    {msg.content}
-                  </div>
-                </div>
-              );
-            }
-
             return (
-              <article key={msg.id} className="space-y-2.5">
-                {msg.highlightEvent && (() => {
-                  const hm = HIGHLIGHT_META[msg.highlightEvent.type] ?? {
-                    label: '天地异象',
-                    seal: '异',
-                    accentCls: 'border-[var(--accent-gold-border)] bg-gradient-to-r from-[var(--accent-gold-soft)] via-[var(--bg-surface)] to-[var(--bg-surface)]',
-                    sealCls: 'border-[var(--accent-gold)] text-[var(--accent-gold)] bg-[var(--accent-gold-soft)]',
-                  };
-                  return (
-                    <div
-                      data-testid="highlight-event-card"
-                      data-highlight-type={msg.highlightEvent.type}
-                      className={`highlight-glow ancient-card rounded-[20px] px-3.5 py-2.5 flex items-start gap-2.5 border ${hm.accentCls}`}
-                    >
-                      <span
-                        className={`shrink-0 w-7 h-7 rounded-[4px] border-[1.5px] flex items-center justify-center text-xs font-bold mt-0.5 shadow-xs ${hm.sealCls}`}
-                        aria-hidden="true"
-                      >
-                        {hm.seal}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-[10px] font-sans-ui px-1.5 py-0.5 rounded bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold">
-                            {hm.label}
-                          </span>
-                          <span className="text-sm font-bold text-[var(--text-primary)] tracking-wide">
-                            {msg.highlightEvent.title}
-                          </span>
-                        </div>
-                        {msg.highlightEvent.detail && (
-                          <p className="text-xs font-sans-ui text-[var(--text-secondary)] mt-1 leading-relaxed">
-                            {msg.highlightEvent.detail}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                <div className="scroll-card ancient-card rounded-2xl px-4 py-4 overflow-hidden">
-                  <AncientCorners />
-                  <StoryRichText
-                    text={msg.content}
-                    className="relative z-10 text-[15px] text-[var(--text-primary)] narrative-prose"
-                  />
-                </div>
-
-                {/* Delta pills */}
-                {msg.deltas && msg.deltas.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 font-sans-ui">
-                    {msg.deltas.map((d, i) => (
-                      <span
-                        key={i}
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-medium border ${
-                          d.tone === 'positive'
-                            ? 'bg-[var(--accent-jade-soft)] border-[var(--accent-jade)]/40 text-[var(--accent-jade)]'
-                            : d.tone === 'negative'
-                              ? 'bg-[var(--accent-seal-soft)] border-[var(--accent-seal)]/40 text-[var(--accent-seal)]'
-                              : d.tone === 'gold'
-                                ? 'bg-[var(--accent-gold-soft)] border-[var(--accent-gold-border)] text-[var(--accent-gold)]'
-                                : 'bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
-                        }`}
-                      >
-                        {d.label}
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                {/* New world events pills */}
-                {msg.addedEvents && msg.addedEvents.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 font-sans-ui">
-                    {msg.addedEvents.map((ev) => (
-                      <button
-                        key={ev.id}
-                        type="button"
-                        data-testid="new-event-pill"
-                        onClick={() => setEventsDrawerOpen(true)}
-                        className="max-w-full truncate px-2 py-0.5 rounded-full text-[11px] font-medium border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] hover:brightness-110 transition"
-                      >
-                        新事件：{ev.title}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {/* Parse warning fallback */}
-                {msg.parseWarning && (
-                  <div className="px-3 py-2 rounded-xl bg-[var(--accent-seal-soft)] border border-[var(--accent-seal)]/40 text-xs font-sans-ui text-[var(--accent-seal)] space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="flex items-center gap-1.5 min-w-0">
-                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                        <span>本回合状态标签解析异常，正文已完整保留。</span>
-                      </span>
-                      {isLatest && !streaming && (
-                        <button
-                          type="button"
-                          onClick={handleRegenerate}
-                          className="shrink-0 px-2 py-1 rounded-lg bg-[var(--accent-seal)] text-white text-[11px] font-bold"
-                        >
-                          重生成
-                        </button>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        data-testid="raw-tail-toggle"
-                        onClick={() =>
-                          setExpandedRawTailIds((prev) => ({ ...prev, [msg.id]: !prev[msg.id] }))
-                        }
-                        className="px-2 py-1 rounded-lg border border-[var(--accent-seal)]/50 text-[11px] text-[var(--accent-seal)] hover:bg-[var(--accent-seal-soft)] transition"
-                      >
-                        {expandedRawTailIds[msg.id] ? '收起原始末尾文本' : '查看原始末尾文本'}
-                      </button>
-                    </div>
-                    {expandedRawTailIds[msg.id] && (
-                      <pre
-                        data-testid="raw-tail-panel"
-                        className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-2.5 py-2 text-[11px] leading-relaxed text-[var(--text-secondary)] font-mono"
-                      >
-                        {'【主回复末尾】\n' +
-                          (msg.rawTail && msg.rawTail.trim()
-                            ? msg.rawTail
-                            : '（此回合为旧存档记录，未保存原始末尾文本。可点击「重新生成」后再次排查。）') +
-                          (msg.repairDiag ? '\n\n【静默补抽诊断】\n' + msg.repairDiag : '')}
-                      </pre>
-                    )}
-                  </div>
-                )}
-
-                {/* Empty narrative fallback */}
-                {isLatest && !streaming && !msg.parseWarning && isEmptyNarrative(msg.content) && (
-                  <div
-                    data-testid="empty-narrative-hint"
-                    className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-xs font-sans-ui text-[var(--text-primary)]"
-                  >
-                    <span className="flex items-center gap-1.5 min-w-0">
-                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-[var(--accent-gold)]" />
-                      <span>本回合模型未返回有效剧情，可点击立即重生成。</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleRegenerate}
-                      disabled={streaming}
-                      className="shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] text-xs font-bold shadow-sm active:scale-95 transition"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      重新生成
-                    </button>
-                  </div>
-                )}
-
-                {/* Lightweight NPC Affinity / Encounter Pills */}
-                {msg.npcChanges && msg.npcChanges.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 font-sans-ui">
-                    {msg.npcChanges.map((ch, idx) => {
-                      const pillCls =
-                        ch.tone === 'negative'
-                          ? 'border-[var(--accent-seal)]/45 bg-[var(--accent-seal-soft)] text-[var(--accent-seal)]'
-                          : ch.tone === 'positive'
-                            ? 'border-[var(--accent-jade)]/45 bg-[var(--accent-jade-soft)] text-[var(--accent-jade)]'
-                            : 'border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]';
-                      return (
-                        <button
-                          key={`${ch.name}-${idx}`}
-                          type="button"
-                          data-testid="npc-change-pill"
-                          onClick={() => {
-                            setNpcDrawerTab('npcs');
-                            setNpcDrawerOpen(true);
-                          }}
-                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-medium transition hover:opacity-90 ${pillCls}`}
-                        >
-                          <Users className="w-3 h-3 shrink-0" />
-                          <span>{formatNpcChangePill(ch)}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Fate dice seal pill (only when triggered and not 平顺) */}
-                {msg.fateRoll && fateSealLabel(msg.fateRoll) && (
-                  <FateSealPill roll={msg.fateRoll} />
-                )}
-
-                {/* Collapsible Memory Recall Insight Pill */}
-                {msg.memoryRecall && msg.memoryRecall.items.length > 0 && (
-                  <div className="font-sans-ui">
-                    <button
-                      type="button"
-                      data-testid="memory-recall-pill"
-                      onClick={(e) => {
-                        const willExpand = !expandedRecallIds[msg.id];
-                        const articleEl = e.currentTarget.closest('article');
-                        setExpandedRecallIds((prev) => ({
-                          ...prev,
-                          [msg.id]: willExpand,
-                        }));
-                        if (willExpand && articleEl) {
-                          requestAnimationFrame(() => {
-                            requestAnimationFrame(() => {
-                              const target =
-                                articleEl.querySelector('[data-testid="turn-utility-bar"]') ??
-                                articleEl.querySelector('[data-testid="memory-recall-panel"]');
-                              if (target instanceof HTMLElement) {
-                                target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                              }
-                            });
-                          });
-                        }
-                      }}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/90 text-[11px] text-[var(--text-secondary)] hover:border-[var(--accent-gold-border)] transition"
-                    >
-                      <Brain className="w-3 h-3 text-[var(--accent-gold)]" />
-                      <span>
-                        {msg.memoryRecall.pinnedCount > 0
-                          ? `已注入 ${msg.memoryRecall.pinnedCount} 常驻 + ${msg.memoryRecall.recalledCount} 召回`
-                          : `已召回 ${msg.memoryRecall.recalledCount} 条记忆`}
-                        {' · '}
-                        {msg.memoryRecall.engine === 'vector' ? '向量语义' : '本地词法'}
-                      </span>
-                      {expandedRecallIds[msg.id] ? (
-                        <ChevronUp className="w-3 h-3" />
-                      ) : (
-                        <ChevronDown className="w-3 h-3" />
-                      )}
-                    </button>
-
-                    {expandedRecallIds[msg.id] && (
-                      <div
-                        data-testid="memory-recall-panel"
-                        className="mt-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 space-y-1.5 text-[11px]"
-                      >
-                        {msg.memoryRecall.fallbackReason && (
-                          <div className="text-[10px] text-[var(--accent-gold)]">
-                            {msg.memoryRecall.fallbackReason}
-                          </div>
-                        )}
-                        {msg.memoryRecall.items.map((rm) => (
-                          <div
-                            key={rm.id}
-                            className="flex items-center justify-between gap-2 text-[var(--text-secondary)]"
-                          >
-                            <span className="truncate">
-                              <span className="text-[var(--accent-gold)]">
-                                [第{rm.lifeNumber}世·{MEMORY_CATEGORY_META[rm.category]?.shortLabel ?? '记'}]
-                              </span>{' '}
-                              {rm.title}
-                            </span>
-                            <span className="shrink-0 text-[10px] text-[var(--text-muted)]">
-                              {rm.pinned ? '常驻置顶' : `相关度 ${Math.round(rm.score * 100)}%`}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* 每回合耗时与 Token 用量：默认折叠的小胶囊 */}
-                {apiConfig.showTurnStats !== false && msg.perfStats && (
-                  <div className="font-sans-ui">
-                    <button
-                      type="button"
-                      data-testid="turn-stats-pill"
-                      onClick={() =>
-                        setExpandedTurnStatsIds((prev) => ({
-                          ...prev,
-                          [msg.id]: !prev[msg.id],
-                        }))
-                      }
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/80 text-[10px] text-[var(--text-muted)] hover:border-[var(--accent-gold-border)] transition"
-                    >
-                      <span>{formatTurnStatsPill(msg.perfStats)}</span>
-                      {expandedTurnStatsIds[msg.id] ? (
-                        <ChevronUp className="w-3 h-3" />
-                      ) : (
-                        <ChevronDown className="w-3 h-3" />
-                      )}
-                    </button>
-                    {expandedTurnStatsIds[msg.id] && (
-                      <div
-                        data-testid="turn-stats-panel"
-                        className="mt-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 space-y-1 text-[11px] leading-relaxed text-[var(--text-secondary)]"
-                      >
-                        <div className="break-words">{formatTurnStatsStages(msg.perfStats)}</div>
-                        <div className="break-words">{formatTurnStatsTokens(msg.perfStats)}</div>
-                        {msg.perfStats.model ? <div className="break-all">模型：{msg.perfStats.model}</div> : null}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Turn utility bar on latest assistant message */}
-                {isLatest && !streaming && !save.isEnded && (
-                  <div
-                    data-testid="turn-utility-bar"
-                    className="flex items-center gap-2 pt-0.5 font-sans-ui text-[11px] text-[var(--text-muted)]"
-                  >
-                    <button
-                      type="button"
-                      onClick={handleUndo}
-                      className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-primary)] transition"
-                    >
-                      <Undo2 className="w-3.5 h-3.5" />
-                      撤回本回合
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleRegenerate}
-                      className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-primary)] transition"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      重新生成
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDrawerOpen(true)}
-                      className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--bg-surface-2)] hover:text-[var(--accent-gold)] transition"
-                    >
-                      <Sliders className="w-3.5 h-3.5" />
-                      微调数值
-                    </button>
-                  </div>
-                )}
-              </article>
+              <StoryMessageCard
+                key={msg.id}
+                msg={msg}
+                playerName={s.identity.name}
+                showLatestActions={isLatest && !streaming && !save.isEnded}
+                showTurnStats={apiConfig.showTurnStats !== false}
+                onUndo={stableUndo}
+                onRegenerate={stableRegenerate}
+                onOpenAdjust={stableOpenAdjust}
+                onOpenEvents={stableOpenEvents}
+                onOpenNpcBook={stableOpenNpcBook}
+              />
             );
           })}
+
 
           {/* Streaming Live Bubble */}
           {streaming && (

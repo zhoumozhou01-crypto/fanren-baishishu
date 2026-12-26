@@ -411,6 +411,7 @@ export const NpcBookDrawer: React.FC<Props> = ({
 
                           <div className="text-[11px] font-sans-ui text-[var(--text-secondary)] truncate">
                             {npc.title} · <span className="text-[var(--accent-gold)]">{npc.realm}</span>
+                            {typeof npc.age === 'number' && Number.isFinite(npc.age) ? ` · ${npc.age}岁` : ''}
                           </div>
 
                           <div className="text-[10px] font-sans-ui text-[var(--text-muted)]">

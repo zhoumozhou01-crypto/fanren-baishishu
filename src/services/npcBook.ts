@@ -118,6 +118,23 @@ function clipNpcText(v: unknown, max: number): string {
   return String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
+/** 读取 NPC 年龄：只接受 1~9999 的正整数（字符串数字也接受） */
+export function normalizeNpcAge(v: unknown): number | undefined {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v.trim().replace(/岁$/, '')) : NaN;
+  if (!Number.isFinite(n)) return undefined;
+  const r = Math.round(n);
+  return r >= 1 && r <= 9999 ? r : undefined;
+}
+
+function readNpcAge(raw: NpcUpdateInput): number | undefined {
+  const rec = raw as unknown as Record<string, unknown>;
+  for (const key of ['age', '年龄']) {
+    const age = normalizeNpcAge(rec[key]);
+    if (age !== undefined) return age;
+  }
+  return undefined;
+}
+
 function readNpcOptional(raw: NpcUpdateInput, keys: string[], max: number): string | undefined {
   const rec = raw as unknown as Record<string, unknown>;
   for (const key of keys) {
@@ -179,6 +196,7 @@ export function applyNpcUpdates(
         ...(existing.currentGoal ? { currentGoal: existing.currentGoal } : {}),
         ...(existing.location ? { location: existing.location } : {}),
         ...(existing.condition ? { condition: existing.condition } : {}),
+      ...(typeof existing.age === 'number' ? { age: existing.age } : {}),
       };
       const prevSnaps = existing.historySnapshots ?? [];
       // 同一回合若已留过修改前快照（例如正文更新之后又做了时间流逝演化），保留最早那份，撤回才能回到本回合开始前。
@@ -210,6 +228,8 @@ export function applyNpcUpdates(
       if (nextLocation) existing.location = nextLocation;
       const nextCondition = readNpcOptional(raw, ['condition'], 20);
       if (nextCondition) existing.condition = nextCondition;
+      const nextAge = readNpcAge(raw);
+      if (nextAge !== undefined) existing.age = nextAge;
 
       if (rawDelta !== undefined && Number.isFinite(rawDelta)) {
         existing.affinity = clampAffinity(prevAff + rawDelta);
@@ -280,6 +300,8 @@ export function applyNpcUpdates(
       if (initLocation) npc.location = initLocation;
       const initCondition = readNpcOptional(raw, ['condition'], 20);
       if (initCondition) npc.condition = initCondition;
+      const initAge = readNpcAge(raw);
+      if (initAge !== undefined) npc.age = initAge;
       npcs.push(npc);
       const tier = getAffinityTier(npc.affinity);
       changes.push({
@@ -326,6 +348,8 @@ export function rollbackNpcsByTurnId(npcs: NpcProfile[] | undefined, turnId: str
       else delete restored.location;
       if (match.condition) restored.condition = match.condition;
       else delete restored.condition;
+      if (typeof match.age === 'number') restored.age = match.age;
+      else delete restored.age;
       if (kept.length > 0) restored.historySnapshots = kept;
       else delete restored.historySnapshots;
       return restored;
@@ -373,7 +397,7 @@ export function formatNpcChangePill(c: NpcChangePill): string {
 export function buildNpcsContext(npcs: NpcProfile[] | undefined, lifeNumber: number): string {
   const list = Array.isArray(npcs) ? npcs : [];
   const rules =
-    '\n人物志规则：重要 NPC 初次登场、好感变化、境界或生死变化时，请在 <game_state> 的 npc_updates 数组中更新（字段：name、title、gender、realm、appearance、personality、affinityDelta、status、summary、currentGoal、location、condition；龙套路人勿入列）。' +
+    '\n人物志规则：重要 NPC 初次登场、好感变化、境界或生死变化时，请在 <game_state> 的 npc_updates 数组中更新（字段：name、title、gender、realm、appearance、personality、affinityDelta、status、summary、currentGoal、location、condition、age；龙套路人勿入列）。重要 NPC 初次登场时尽量给出 age（整数岁数，如 24）。' +
     '【活人自主铁律】每个 NPC 都有自己的立场、私心与正在办的事（currentGoal），绝不围着主角转。好感只影响态度亲疏，不代表随叫随到：哪怕高好感故人，若自己正闭关、重伤、赶路，或与主角利益冲突，也会拒绝、爽约、顾不上主角，甚至因自身利益隐瞒情报。负好感（敌视戒备/不死不休）仍会记仇使绊子、暗中告密或追杀；已故故人不可凭空复活。' +
     '好感不等于利益一致：即便高好感熟人，遇唯一核心机缘、生死危机或立场冲突时也可能隐瞒、竞争甚至翻脸；仇敌在共同强敌或现实利益面前也能临时交易。' +
     'NPC 藏有秘密：重要人物可隐藏真实身份、隐疾、私仇或暗线图谋，未获调查或套话前不主动向主角摊牌。' +
@@ -398,7 +422,8 @@ export function buildNpcsContext(npcs: NpcProfile[] | undefined, lifeNumber: num
       (n.condition && n.condition.trim() ? `｜状态：${n.condition.trim()}` : '') +
       (n.location && n.location.trim() ? `｜去向：${n.location.trim()}` : '') +
       (n.currentGoal && n.currentGoal.trim() ? `｜近况图谋：${n.currentGoal.trim()}` : '');
-    return `- ${n.name}（${n.title}｜${n.realm}｜${st}｜${lifeTag}）｜好感 ${sign}${n.affinity}【${tier.label}】${extra}：${n.summary}`;
+    const ageTag = typeof n.age === 'number' && Number.isFinite(n.age) ? `｜${n.age}岁` : '';
+    return `- ${n.name}（${n.title}｜${n.realm}${ageTag}｜${st}｜${lifeTag}）｜好感 ${sign}${n.affinity}【${tier.label}】${extra}：${n.summary}`;
   });
   return (
     `\n\n【人物志 · 重要人物与好感度（共 ${list.length} 人，展示核心 ${sorted.length} 人）】\n` +
@@ -772,4 +797,74 @@ export function buildNpcTagSourceText(npc: NpcProfile): string {
   ]
     .filter(Boolean)
     .join('；');
+}
+
+function snapshotNpcBefore(n: NpcProfile, turnId: string): NpcProfile {
+  const prevSnaps = Array.isArray(n.historySnapshots) ? n.historySnapshots : [];
+  if (prevSnaps.some((x) => x.turnId === turnId)) return n;
+  const snap: NpcSnapshot = {
+    turnId,
+    title: n.title,
+    gender: n.gender,
+    realm: n.realm,
+    appearance: n.appearance,
+    personality: n.personality,
+    affinity: n.affinity,
+    status: n.status,
+    summary: n.summary,
+    updatedAt: n.updatedAt,
+    ...(n.currentGoal ? { currentGoal: n.currentGoal } : {}),
+    ...(n.location ? { location: n.location } : {}),
+    ...(n.condition ? { condition: n.condition } : {}),
+    ...(typeof n.age === 'number' ? { age: n.age } : {}),
+  };
+  return { ...n, historySnapshots: [...prevSnaps, snap].slice(-5) };
+}
+
+/**
+ * 当世内时间流逝：主角长了 years 岁，所有在世且已记录年龄的 NPC 同步长岁（纯本地）。
+ * 记录本回合修改前快照，撤回/重新生成时回到增龄前。
+ * keepAgeIds：本回合模型刚给出年龄的 NPC，其年龄视为当前年龄，不再叠加。
+ */
+export function ageLivingNpcs(
+  npcs: NpcProfile[] | undefined,
+  years: number,
+  turnId: string,
+  keepAgeIds?: Set<string>
+): NpcProfile[] {
+  const list = Array.isArray(npcs) ? npcs : [];
+  const add = Math.round(years);
+  if (!Number.isFinite(add) || add <= 0) return list;
+  return list.map((n) => {
+    if (n.status !== 'alive' || typeof n.age !== 'number' || !Number.isFinite(n.age)) return n;
+    if (keepAgeIds && keepAgeIds.has(n.id)) return n;
+    const base = snapshotNpcBefore(n, turnId);
+    return { ...base, age: Math.min(9999, n.age + add) };
+  });
+}
+
+/** 本回合 npc_updates 里明确给出了年龄的 NPC id（按 id 或名字匹配） */
+export function collectNpcIdsWithExplicitAge(npcs: NpcProfile[] | undefined, updates: unknown): Set<string> {
+  const ids = new Set<string>();
+  const list = Array.isArray(npcs) ? npcs : [];
+  const items = extractNpcUpdateList(updates);
+  for (const raw of items) {
+    if (!raw || typeof raw !== 'object' || readNpcAge(raw) === undefined) continue;
+    const name = String(raw.name ?? '').trim();
+    const hit = list.find((x) => (raw.id && x.id === raw.id) || (name && normName(x.name) === normName(name)));
+    if (hit) ids.add(hit.id);
+  }
+  return ids;
+}
+
+/** 跨世转生跨越 years 年：仍在世且已记录年龄的 NPC 同步长岁（纯本地） */
+export function ageNpcsForYearJump(npcs: NpcProfile[] | undefined, years: number): NpcProfile[] {
+  const list = Array.isArray(npcs) ? npcs : [];
+  const add = Math.round(years);
+  if (!Number.isFinite(add) || add <= 0) return list;
+  return list.map((n) =>
+    n.status === 'alive' && typeof n.age === 'number' && Number.isFinite(n.age)
+      ? { ...n, age: Math.min(9999, n.age + add) }
+      : n
+  );
 }

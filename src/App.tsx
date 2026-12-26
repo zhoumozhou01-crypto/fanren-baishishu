@@ -28,10 +28,11 @@ import { deleteMemoriesBySaveId } from './services/memoryDb';
 import { deletePortraitsBySaveId } from './services/portraitDb';
 import {
   loadApiConfig,
+  hydrateSaveSlots,
   loadSaveSlots,
   loadTheme,
+  persistSaveSlots,
   saveApiConfig,
-  saveSaveSlots,
   saveTheme,
 } from './services/storage';
 import type { ApiConfig, AudioConfig, SaveSlot, ThemeMode } from './types/game';
@@ -41,7 +42,14 @@ type ViewMode = 'lobby' | 'create' | 'play';
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => loadTheme());
   const [apiConfig, setApiConfig] = useState<ApiConfig>(() => loadApiConfig());
+  // 先用 localStorage 镜像同步显示，避免启动时大厅空白；随后从 IndexedDB 主存储读取/迁移
   const [saves, setSaves] = useState<SaveSlot[]>(() => loadSaveSlots());
+  const [savesHydrated, setSavesHydrated] = useState(false);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
+  const savesRef = useRef<SaveSlot[]>(saves);
+  savesRef.current = saves;
+  const bootSavesRef = useRef<SaveSlot[]>(saves);
+  const deletedBeforeHydrationRef = useRef<Set<string>>(new Set());
   const [achievementStore, setAchievementStore] = useState<AchievementStore>(() =>
     loadAchievementStore()
   );
@@ -117,9 +125,54 @@ export function App() {
     document.documentElement.setAttribute('data-font', apiConfig.bodyFont === 'sans' ? 'sans' : 'serif');
   }, [apiConfig.bodyFont]);
 
+  // 从 IndexedDB 读取存档；若 IndexedDB 为空而 localStorage 有旧存档，则无感复制过去（旧数据不删）
   useEffect(() => {
-    saveSaveSlots(saves);
-  }, [saves]);
+    let cancelled = false;
+    hydrateSaveSlots()
+      .then((res) => {
+        if (cancelled) return;
+        const current = savesRef.current;
+        if (current === bootSavesRef.current) {
+          setSaves(res.slots);
+        } else {
+          // 读取完成前玩家已经改过存档：以玩家的改动为准，并补回主存储里有、但镜像里没有的存档
+          const currentIds = new Set(current.map((x) => x.id));
+          const deleted = deletedBeforeHydrationRef.current;
+          const missing = res.slots.filter((x) => !currentIds.has(x.id) && !deleted.has(x.id));
+          if (missing.length > 0) {
+            setSaves([...current, ...missing].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)));
+          }
+        }
+        if (!res.idbAvailable) {
+          setStorageWarning('存档主存储暂时不可用，目前仍使用旧的本地存储。存档较大时可能存不下，建议先导出备份。');
+        }
+        setSavesHydrated(true);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setSavesHydrated(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    // 读取/迁移完成前不写回，避免用空列表或旧镜像覆盖 IndexedDB 里的存档
+    if (!savesHydrated) return;
+    let cancelled = false;
+    void persistSaveSlots(saves).then((res) => {
+      if (cancelled) return;
+      if (!res.idbOk && !res.localOk) {
+        setStorageWarning('存档保存失败：手机存储空间可能不足。请立即在大厅导出存档备份，以免丢失进度。');
+      } else if (!res.idbOk) {
+        setStorageWarning('存档主存储写入失败，目前只写进了旧的本地存储。存档较大时可能存不下，请尽快导出备份。');
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [saves, savesHydrated]);
 
   useEffect(() => {
     saveAchievementStore(achievementStore);
@@ -193,6 +246,7 @@ export function App() {
   };
 
   const handleDeleteSave = (id: string) => {
+    if (!savesHydrated) deletedBeforeHydrationRef.current.add(id);
     setSaves((prev) => prev.filter((item) => item.id !== id));
     void deleteMemoriesBySaveId(id);
     void deletePortraitsBySaveId(id);
@@ -304,6 +358,23 @@ export function App() {
               稍后
             </button>
           </div>
+        </div>
+      )}
+
+      {storageWarning && (
+        <div
+          role="alert"
+          data-testid="storage-warning"
+          className="fixed left-1/2 -translate-x-1/2 top-[max(0.75rem,env(safe-area-inset-top))] z-[125] w-[calc(100%-2rem)] max-w-sm px-3.5 py-2.5 rounded-2xl bg-[var(--bg-surface)]/95 border border-[var(--accent-seal)]/50 shadow-xl backdrop-blur-md font-sans-ui flex items-start gap-2"
+        >
+          <p className="min-w-0 flex-1 text-[11.5px] leading-relaxed text-[var(--accent-seal)] break-words">{storageWarning}</p>
+          <button
+            type="button"
+            onClick={() => setStorageWarning(null)}
+            className="shrink-0 px-2 py-1 rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] text-[11px]"
+          >
+            知道了
+          </button>
         </div>
       )}
 

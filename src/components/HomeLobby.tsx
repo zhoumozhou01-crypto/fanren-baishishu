@@ -26,7 +26,15 @@ import type { AchievementStore } from '../services/achievements';
 import type { CodexStore } from '../services/codex';
 import { formatWorldYear, resolveWorldYear } from '../services/chronicle';
 import { getMemoriesBySaveId, getRelationsBySaveId, putMemoriesBulk, putRelationsBulk } from '../services/memoryDb';
-import { exportSaveToJson, parseImportedSaveJson } from '../services/storage';
+import { getPortraitsBySaveId } from '../services/portraitDb';
+import {
+  exportAllSavesToJson,
+  exportSaveToJson,
+  parseImportedSaveFile,
+  restoreImportedPortraits,
+  type ExportedPortrait,
+  type SaveBundleEntry,
+} from '../services/storage';
 import type { ApiConfig, SaveSlot, ThemeMode } from '../types/game';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -67,6 +75,8 @@ export const HomeLobby: React.FC<Props> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [importMsg, setImportMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [includePortraits, setIncludePortraits] = useState(true);
+  const [exportingAll, setExportingAll] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
@@ -149,30 +159,97 @@ export const HomeLobby: React.FC<Props> = ({
 
   const isRealApi = Boolean(apiConfig.apiKey.trim());
 
+  const collectPortraits = async (saveId: string): Promise<ExportedPortrait[]> => {
+    if (!includePortraits) return [];
+    try {
+      const map = await getPortraitsBySaveId(saveId);
+      return Object.values(map)
+        .filter((r) => r && typeof r.dataUrl === 'string' && r.dataUrl)
+        .map((r) => ({
+          imageKey: r.imageKey,
+          saveId: r.saveId,
+          dataUrl: r.dataUrl,
+          mimeType: r.mimeType || 'image/webp',
+          ...(r.isExternalUrl ? { isExternalUrl: true } : {}),
+          updatedAt: r.updatedAt,
+        }));
+    } catch {
+      return [];
+    }
+  };
+
+  const handleExportOne = async (slot: SaveSlot) => {
+    const mems = await getMemoriesBySaveId(slot.id);
+    const rels = await getRelationsBySaveId(slot.id).catch(() => []);
+    const portraits = await collectPortraits(slot.id);
+    exportSaveToJson(slot, mems, rels, portraits);
+  };
+
+  const handleExportAll = async () => {
+    if (exportingAll || saves.length === 0) return;
+    setExportingAll(true);
+    try {
+      const entries: SaveBundleEntry[] = [];
+      let portraitCount = 0;
+      for (const slot of saves) {
+        const memories = await getMemoriesBySaveId(slot.id).catch(() => []);
+        const relations = await getRelationsBySaveId(slot.id).catch(() => []);
+        const portraits = await collectPortraits(slot.id);
+        portraitCount += portraits.length;
+        entries.push({ save: slot, memories, relations, portraits });
+      }
+      exportAllSavesToJson(entries);
+      setImportMsg({
+        ok: true,
+        text: `已导出全部 ${entries.length} 个存档${includePortraits ? `，含 ${portraitCount} 张立绘缩略图` : ''}`,
+      });
+    } catch {
+      setImportMsg({ ok: false, text: '导出失败，请重试。' });
+    } finally {
+      setExportingAll(false);
+    }
+  };
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
       const text = await file.text();
-      const parsed = parseImportedSaveJson(text);
+      const parsed = parseImportedSaveFile(text);
       if (parsed.ok) {
-        if (parsed.memories.length > 0) {
-          await putMemoriesBulk(parsed.memories);
+        let memCount = 0;
+        let portraitCount = 0;
+        const titles: string[] = [];
+        for (const item of parsed.saves) {
+          if (item.memories.length > 0) {
+            await putMemoriesBulk(item.memories);
+            memCount += item.memories.length;
+          }
+          if (item.relations.length > 0) {
+            await putRelationsBulk(item.relations);
+          }
+          let save = item.save;
+          if (item.portraits.length > 0) {
+            const restored = await restoreImportedPortraits(save, item.portraits, item.sourceSaveId);
+            save = restored.save;
+            portraitCount += restored.count;
+          }
+          onImportSave(save);
+          titles.push(save.title);
         }
-        if (parsed.relations.length > 0) {
-          await putRelationsBulk(parsed.relations);
-        }
-        onImportSave(parsed.save);
         const memHint =
-          parsed.memories.length > 0
+          memCount > 0
             ? apiConfig.embedding?.enabled
-              ? `，已恢复 ${parsed.memories.length} 条记忆（可进入「记忆阁」一键后台重建向量）`
-              : `，已恢复 ${parsed.memories.length} 条记忆`
+              ? `，已恢复 ${memCount} 条记忆（可进入「记忆阁」一键后台重建向量）`
+              : `，已恢复 ${memCount} 条记忆`
             : '';
-        setImportMsg({
-          ok: true,
-          text: `已导入存档「${parsed.save.title}」（第 ${parsed.save.state.lifeNumber} 世）${memHint}`,
-        });
+        const portraitHint = portraitCount > 0 ? `，已恢复 ${portraitCount} 张立绘` : '';
+        const failHint = parsed.failed > 0 ? `，另有 ${parsed.failed} 个存档无法读取` : '';
+        const label =
+          parsed.saves.length === 1
+            ? `已导入存档「${titles[0]}」（第 ${parsed.saves[0].save.state.lifeNumber} 世）`
+            : `已导入 ${parsed.saves.length} 个存档`;
+        setImportMsg({ ok: true, text: `${label}${memHint}${portraitHint}${failHint}` });
       } else {
         setImportMsg({ ok: false, text: parsed.error });
       }
@@ -363,6 +440,30 @@ export const HomeLobby: React.FC<Props> = ({
               共 {saves.length} 卷
             </span>
           </div>
+          {saves.length > 0 && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 font-sans-ui">
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] min-w-0">
+                <input
+                  type="checkbox"
+                  data-testid="export-include-portraits"
+                  checked={includePortraits}
+                  onChange={(e) => setIncludePortraits(e.target.checked)}
+                  className="accent-[var(--accent-gold)]"
+                />
+                <span>导出时包含立绘缩略图</span>
+              </label>
+              <button
+                type="button"
+                data-testid="export-all-saves"
+                onClick={() => void handleExportAll()}
+                disabled={exportingAll}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[11px] font-semibold text-[var(--accent-gold)] whitespace-nowrap active:scale-[0.98] transition disabled:opacity-60"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {exportingAll ? '正在导出…' : '一键导出全部存档'}
+              </button>
+            </div>
+          )}
 
           {saves.length === 0 ? (
             <div className="scroll-card rounded-2xl p-6 text-center">
@@ -482,7 +583,7 @@ export const HomeLobby: React.FC<Props> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={async () => { const mems = await getMemoriesBySaveId(slot.id); const rels = await getRelationsBySaveId(slot.id).catch(() => []); exportSaveToJson(slot, mems, rels); }}
+                        onClick={() => void handleExportOne(slot)}
                         className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 text-[var(--text-secondary)] hover:text-[var(--accent-gold)] active:scale-95 transition"
                         title="导出 JSON 存档"
                         aria-label="导出存档"

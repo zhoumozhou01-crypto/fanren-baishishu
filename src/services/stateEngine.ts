@@ -584,8 +584,24 @@ export function compressOldMessages(save: SaveSlot, maxTurns = 14): string {
     const u = older[i];
     const a = older[i + 1];
     if (u && u.role === 'user') {
-      const act = u.content.slice(0, 32).replace(/s+/g, '');
-      const res = a ? a.content.slice(0, 68).replace(/s+/g, '') : '';
+      const act = u.content.slice(0, 32).replace(/\s+/g, ' ').trim();
+      let res = '';
+      if (a) {
+        // 优先保留该回合记录的关键变动（破境/得宝/受伤/财物/初遇/因果），再附正文末尾的结果句
+        const pills = Array.isArray(a.deltas)
+          ? a.deltas
+              .map((d) => (d && typeof d.label === 'string' ? d.label.replace(/\s+/g, ' ').trim() : ''))
+              .filter(Boolean)
+          : [];
+        const npcPills = Array.isArray(a.npcChanges)
+          ? a.npcChanges
+              .filter((c) => c && (c.kind === 'new' || c.kind === 'dead'))
+              .map((c) => (c.kind === 'dead' ? `${c.name}身故` : `初遇${c.name}`))
+          : [];
+        const facts = [...pills, ...npcPills].slice(0, 6).join('；');
+        const tail = a.content.replace(/\s+/g, ' ').trim().slice(-60);
+        res = facts ? `【${facts}】${tail}` : tail;
+      }
       snippets.push(`· 行动「${act}」→ ${res}…`);
     }
   }

@@ -8,6 +8,8 @@ import { DEFAULT_IMAGE_GEN_CONFIG, migrateStylePrompt } from './imageGenClient';
 import { DEFAULT_AUDIO_CONFIG } from './audioEngine';
 import { resolveWorldYear } from './chronicle';
 import { stripPortraitsForExport } from './npcBook';
+import { readSavesFromDb, writeSavesToDb } from './savesDb';
+import { putPortrait, type PortraitRecord } from './portraitDb';
 import { sanitizeMemoryEdge, sanitizeMemoryItem } from './memoryDb';
 import {
   extractSkillBaseName,
@@ -302,41 +304,269 @@ export function saveSaveSlots(slots: SaveSlot[]): void {
   }
 }
 
-export function exportSaveToJson(slot: SaveSlot, memories: MemoryItem[] = [], relations: MemoryEdge[] = []): void {
-  // Strip floating-point embeddings to keep JSON export compact & portable
-  const portableMemories = memories.map((m) => ({
-    ...m,
-    embedding: null,
-    embeddingModel: null,
-  }));
+function sanitizeSlotList(raw: unknown): SaveSlot[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((slot) => slot && typeof slot === 'object')
+    .map((slot) => sanitizeSaveSlot(slot as SaveSlot))
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+}
 
-  const payload = {
-    schema: 'fanren-baishishu-save-v1',
-    exportedAt: new Date().toISOString(),
-    save: stripPortraitsForExport(slot),
-    memories: portableMemories,
-    relations: relations.map((e) => ({ ...e })),
-  };
+/**
+ * 启动时读取存档：
+ * - IndexedDB 已有记录（包括玩家删光后的空数组）时，以 IndexedDB 为准；
+ * - IndexedDB 从未写入、而 localStorage 有旧存档时，把旧存档复制进 IndexedDB（不删除、不清空 localStorage）；
+ * - IndexedDB 不可用时，退回 localStorage。
+ * 幂等：重复执行不会重复迁移，也不会覆盖已写入 IndexedDB 的存档。
+ */
+export async function hydrateSaveSlots(): Promise<{ slots: SaveSlot[]; source: 'indexeddb' | 'localstorage' | 'migrated'; idbAvailable: boolean }> {
+  const read = await readSavesFromDb();
+  if (read.ok && read.found) {
+    return { slots: sanitizeSlotList(read.slots), source: 'indexeddb', idbAvailable: true };
+  }
+  const legacy = loadSaveSlots();
+  if (!read.ok) {
+    return { slots: legacy, source: 'localstorage', idbAvailable: false };
+  }
+  if (legacy.length > 0) {
+    const written = await writeSavesToDb(legacy);
+    return { slots: legacy, source: written ? 'migrated' : 'localstorage', idbAvailable: written };
+  }
+  // 两边都没有存档：写入空记录，标记主存储已初始化
+  const written = await writeSavesToDb([]);
+  return { slots: [], source: 'indexeddb', idbAvailable: written };
+}
+
+export interface PersistSavesResult {
+  idbOk: boolean;
+  localOk: boolean;
+}
+
+/** 主存储写 IndexedDB；localStorage 只作镜像，写满（QuotaExceededError）不影响主存储。 */
+export async function persistSaveSlots(slots: SaveSlot[]): Promise<PersistSavesResult> {
+  const idbOk = await writeSavesToDb(slots);
+  let localOk = true;
+  try {
+    localStorage.setItem(SAVES_KEY, JSON.stringify(slots));
+  } catch {
+    localOk = false;
+  }
+  return { idbOk, localOk };
+}
+
+/** 导出文件里的立绘缩略图（不含点开大图用的原图，控制文件体积） */
+export interface ExportedPortrait {
+  imageKey: string;
+  saveId: string;
+  dataUrl: string;
+  mimeType: string;
+  isExternalUrl?: boolean;
+  updatedAt?: number;
+}
+
+function downloadJson(payload: unknown, filename: string): void {
   const blob = new Blob([JSON.stringify(payload, null, 2)], {
     type: 'application/json;charset=utf-8',
   });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `凡人百世书_${slot.state.identity.name}_第${slot.state.lifeNumber}世.json`;
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
 }
 
-export function parseImportedSaveJson(
-  text: string
-):
-  | { ok: true; save: SaveSlot; memories: MemoryItem[]; relations: MemoryEdge[] }
-  | { ok: false; error: string } {
+function portableMemoriesOf(memories: MemoryItem[]): MemoryItem[] {
+  return memories.map((m) => ({
+    ...m,
+    embedding: null,
+    embeddingModel: null,
+  }));
+}
+
+export function exportSaveToJson(
+  slot: SaveSlot,
+  memories: MemoryItem[] = [],
+  relations: MemoryEdge[] = [],
+  portraits?: ExportedPortrait[]
+): void {
+  // Strip floating-point embeddings to keep JSON export compact & portable
+  const portableMemories = portableMemoriesOf(memories);
+
+  const payload: Record<string, unknown> = {
+    schema: 'fanren-baishishu-save-v1',
+    exportedAt: new Date().toISOString(),
+    save: stripPortraitsForExport(slot),
+    memories: portableMemories,
+    relations: relations.map((e) => ({ ...e })),
+  };
+  if (portraits && portraits.length > 0) payload.portraits = portraits;
+  downloadJson(payload, `凡人百世书_${slot.state.identity.name}_第${slot.state.lifeNumber}世.json`);
+}
+
+export interface SaveBundleEntry {
+  save: SaveSlot;
+  memories: MemoryItem[];
+  relations: MemoryEdge[];
+  portraits?: ExportedPortrait[];
+}
+
+/** 一键导出全部存档：每个存档连同它的记忆、关系网（以及可选的立绘缩略图） */
+export function exportAllSavesToJson(entries: SaveBundleEntry[]): void {
+  const payload = {
+    schema: 'fanren-baishishu-saves-bundle-v1',
+    exportedAt: new Date().toISOString(),
+    saves: entries.map((e) => {
+      const item: Record<string, unknown> = {
+        save: stripPortraitsForExport(e.save),
+        memories: portableMemoriesOf(e.memories),
+        relations: e.relations.map((r) => ({ ...r })),
+      };
+      if (e.portraits && e.portraits.length > 0) item.portraits = e.portraits;
+      return item;
+    }),
+  };
+  const stamp = new Date().toISOString().slice(0, 10);
+  downloadJson(payload, `凡人百世书_全部存档_${stamp}.json`);
+}
+
+export type ParsedImportedSave =
+  | {
+      ok: true;
+      save: SaveSlot;
+      memories: MemoryItem[];
+      relations: MemoryEdge[];
+      /** 文件里附带的立绘缩略图（旧导出文件没有） */
+      portraits: ExportedPortrait[];
+      /** 导出时的原存档 ID，用于把立绘键改到新存档 ID 下 */
+      sourceSaveId: string;
+    }
+  | { ok: false; error: string };
+
+function readExportedPortraits(raw: unknown): ExportedPortrait[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ExportedPortrait[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Partial<ExportedPortrait>;
+    if (typeof r.imageKey !== 'string' || !r.imageKey || typeof r.dataUrl !== 'string' || !r.dataUrl) continue;
+    const isExternal = Boolean(r.isExternalUrl) || /^https?:\/\//i.test(r.dataUrl);
+    if (!isExternal && !r.dataUrl.startsWith('data:image/')) continue;
+    out.push({
+      imageKey: r.imageKey,
+      saveId: typeof r.saveId === 'string' ? r.saveId : '',
+      dataUrl: r.dataUrl,
+      mimeType: typeof r.mimeType === 'string' && r.mimeType ? r.mimeType : 'image/webp',
+      ...(isExternal ? { isExternalUrl: true } : {}),
+      updatedAt: typeof r.updatedAt === 'number' ? r.updatedAt : Date.now(),
+    });
+  }
+  return out;
+}
+
+export function parseImportedSaveJson(text: string): ParsedImportedSave {
   try {
     const parsed = JSON.parse(text);
+    return parseImportedSaveObject(parsed);
+  } catch {
+    return { ok: false, error: '无法解析 JSON 文件，请确认选择的是有效的存档文件。' };
+  }
+}
+
+/** 导入文件：单个存档（含旧版导出）或「全部存档」打包文件 */
+export function parseImportedSaveFile(
+  text: string
+): { ok: true; saves: Extract<ParsedImportedSave, { ok: true }>[]; failed: number } | { ok: false; error: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { ok: false, error: '无法解析 JSON 文件，请确认选择的是有效的存档文件。' };
+  }
+  const obj = parsed as { schema?: unknown; saves?: unknown } | null;
+  if (obj && obj.schema === 'fanren-baishishu-saves-bundle-v1' && Array.isArray(obj.saves)) {
+    const saves: Extract<ParsedImportedSave, { ok: true }>[] = [];
+    let failed = 0;
+    for (const entry of obj.saves) {
+      const e = entry as { save?: unknown; memories?: unknown; relations?: unknown; portraits?: unknown } | null;
+      const res = parseImportedSaveObject({
+        schema: 'fanren-baishishu-save-v1',
+        save: e?.save,
+        memories: e?.memories,
+        relations: e?.relations,
+        portraits: e?.portraits,
+      });
+      if (res.ok) saves.push(res);
+      else failed += 1;
+    }
+    if (saves.length === 0) return { ok: false, error: '这个全部存档文件里没有可导入的存档。' };
+    return { ok: true, saves, failed };
+  }
+  const single = parseImportedSaveObject(parsed);
+  if (!single.ok) return single;
+  return { ok: true, saves: [single], failed: 0 };
+}
+
+function remapPortraitKey(key: string, oldSaveId: string, newSaveId: string): string {
+  if (oldSaveId && key.startsWith(oldSaveId + ':')) return newSaveId + key.slice(oldSaveId.length);
+  return key;
+}
+
+/**
+ * 把导入文件里的立绘缩略图写入立绘库，键改到新存档 ID 下。
+ * 只新增，不删除任何已有立绘。返回成功写入的张数。
+ */
+export async function restoreImportedPortraits(
+  save: SaveSlot,
+  portraits: ExportedPortrait[],
+  sourceSaveId: string
+): Promise<{ count: number; save: SaveSlot }> {
+  if (!portraits.length) return { count: 0, save };
+  const oldId = sourceSaveId || portraits.find((p) => p.saveId)?.saveId || '';
+  const keyMap = new Map<string, string>();
+  let count = 0;
+  for (const p of portraits) {
+    const newKey = remapPortraitKey(p.imageKey, oldId || p.saveId, save.id);
+    keyMap.set(p.imageKey, newKey);
+    const rec: PortraitRecord = {
+      imageKey: newKey,
+      saveId: save.id,
+      dataUrl: p.dataUrl,
+      mimeType: p.mimeType,
+      bytes: p.dataUrl.length,
+      updatedAt: p.updatedAt ?? Date.now(),
+      ...(p.isExternalUrl ? { isExternalUrl: true } : {}),
+    };
+    try {
+      await putPortrait(rec);
+      count += 1;
+    } catch {
+      // 单张立绘写入失败不影响存档导入
+    }
+  }
+  const fixKey = (k: string | undefined): string | undefined => {
+    if (!k) return k;
+    if (keyMap.has(k)) return keyMap.get(k);
+    return remapPortraitKey(k, oldId, save.id);
+  };
+  const next: SaveSlot = {
+    ...save,
+    npcs: Array.isArray(save.npcs)
+      ? save.npcs.map((n) => (n.imageKey ? { ...n, imageKey: fixKey(n.imageKey) } : n))
+      : save.npcs,
+    pastLives: Array.isArray(save.pastLives)
+      ? save.pastLives.map((pl) => (pl.portraitKey ? { ...pl, portraitKey: fixKey(pl.portraitKey) } : pl))
+      : save.pastLives,
+  };
+  return { count, save: next };
+}
+
+function parseImportedSaveObject(
+  parsed: any
+): ParsedImportedSave {
+  try {
     const candidate: SaveSlot | undefined =
       parsed?.schema === 'fanren-baishishu-save-v1' && parsed.save
         ? parsed.save
@@ -444,7 +674,15 @@ export function parseImportedSaveJson(
     }
 
     const cleaned = sanitizeSaveSlot(sanitized);
-    return { ok: true, save: cleaned, memories: restoredMemories, relations: restoredRelations };
+    const sourceSaveId = typeof candidate.id === 'string' ? candidate.id : '';
+    return {
+      ok: true,
+      save: cleaned,
+      memories: restoredMemories,
+      relations: restoredRelations,
+      portraits: readExportedPortraits(parsed?.portraits),
+      sourceSaveId,
+    };
   } catch {
     return { ok: false, error: '无法解析 JSON 文件，请确认选择的是有效的存档文件。' };
   }
