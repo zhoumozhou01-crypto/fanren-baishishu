@@ -23,6 +23,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import type { TurnPerformanceStats } from '../types/game';
 import type { AchievementDef } from '../data/achievements';
 import { appendFormatReminder, buildChatMessages, buildSystemPrompt } from '../data/systemPrompt';
 import ClickSpark from './reactbits/ClickSpark';
@@ -41,7 +42,7 @@ import {
   buildLocalCrossLifeEvolution,
 } from '../services/crossLifeEvolution';
 import { fateSealLabel, formatFateRollDetail, evaluateTurnFateDice } from '../services/fateDice';
-import { requestStateRepairDetailed, streamCompletion, isAiFateJudgeEnabled } from '../services/llmClient';
+import { requestStateRepairDetailed, streamCompletion, isAiFateJudgeEnabled, type StreamCompletionStats } from '../services/llmClient';
 import { streamMockCompletion } from '../services/mockEngine';
 import {
   applyGameStatePayload,
@@ -166,6 +167,47 @@ function detectChoiceRisk(text: string): 'extreme' | 'high' | null {
   return null;
 }
 
+function formatStatsSeconds(ms: number): string {
+  return `${(Math.max(0, ms) / 1000).toFixed(1)}s`;
+}
+
+function formatTurnStatsPill(stats: TurnPerformanceStats): string {
+  const total = `⏱ ${formatStatsSeconds(stats.totalMs)}`;
+  return stats.ttftMs !== undefined ? `${total} · 首字 ${formatStatsSeconds(stats.ttftMs)}` : total;
+}
+
+function formatTurnStatsStages(stats: TurnPerformanceStats): string {
+  const parts = [`总计 ${formatStatsSeconds(stats.totalMs)}`];
+  if (stats.ragMs !== undefined) parts.push(`检索 ${formatStatsSeconds(stats.ragMs)}`);
+  if (stats.fateMs !== undefined) parts.push(`裁判 ${formatStatsSeconds(stats.fateMs)}`);
+  const main =
+    stats.ttftMs !== undefined
+      ? `主模型 首字 ${formatStatsSeconds(stats.ttftMs)} / 共 ${formatStatsSeconds(stats.llmMs)}`
+      : `主模型 共 ${formatStatsSeconds(stats.llmMs)}`;
+  parts.push(main);
+  if (stats.repairMs !== undefined) parts.push(`补抽 ${formatStatsSeconds(stats.repairMs)}`);
+  return `阶段耗时：${parts.join(' ｜ ')}`;
+}
+
+function formatTokenCount(n: number): string {
+  return Math.round(n).toLocaleString('en-US');
+}
+
+function formatTurnStatsTokens(stats: TurnPerformanceStats): string {
+  const input = stats.promptTokens;
+  const output = stats.completionTokens;
+  if (stats.usageSource === 'estimated') {
+    const left = input !== undefined ? `~${formatTokenCount(input)}` : '~?';
+    const right = output !== undefined ? `~${formatTokenCount(output)}` : '~?';
+    return `Token 用量：估算 ${left} → ${right}`;
+  }
+  const left = input !== undefined ? formatTokenCount(input) : '?';
+  const right = output !== undefined ? formatTokenCount(output) : '?';
+  const cache =
+    stats.cachedTokens !== undefined ? `（缓存命中 ${formatTokenCount(stats.cachedTokens)}）` : '';
+  return `Token 用量：输入 ${left}${cache} → 输出 ${right}`;
+}
+
 export const GamePlay: React.FC<Props> = ({
   save,
   apiConfig,
@@ -228,6 +270,7 @@ export const GamePlay: React.FC<Props> = ({
   const [memoryRefreshToken, setMemoryRefreshToken] = useState(0);
   const [memoryNotice, setMemoryNotice] = useState<string | null>(null);
   const [expandedRecallIds, setExpandedRecallIds] = useState<Record<string, boolean>>({});
+  const [expandedTurnStatsIds, setExpandedTurnStatsIds] = useState<Record<string, boolean>>({});
   const [choicesExpanded, setChoicesExpanded] = useState(true);
   const [expandedRawTailIds, setExpandedRawTailIds] = useState<Record<string, boolean>>({});
   // 待结算状态（save.pendingSettlement）与结算阁是否展开相互独立：死亡时不自动弹窗遮挡临终剧情
@@ -383,6 +426,7 @@ export const GamePlay: React.FC<Props> = ({
     setErrorMsg(null);
     setStreaming(true);
     setStreamDisplay('');
+    const turnStartedAt = performance.now();
 
     const snapshotBefore = structuredClone(baseSave.state);
     const workingSave: SaveSlot = isOpening
@@ -440,6 +484,7 @@ export const GamePlay: React.FC<Props> = ({
         .filter(Boolean)
         .join(' ');
 
+      const ragStartedAt = performance.now();
       const retrieval = await retrieveMemoriesForTurn({
         memories: allMemories,
         queryText,
@@ -448,6 +493,7 @@ export const GamePlay: React.FC<Props> = ({
         relations: turnRelations,
         graphContext: graphCtx,
       });
+      const ragMs = Math.round(performance.now() - ragStartedAt);
 
       if (retrieval.fallbackReason) {
         setMemoryNotice(retrieval.fallbackReason);
@@ -460,9 +506,11 @@ export const GamePlay: React.FC<Props> = ({
       // AI 天道裁判 + 本地真暗骰：开启时先由后台辅助模型判断是否需要掷骰并定难度（4.5 秒超时），
       // 再由本地真随机摇点；关闭、开局、未配置、超时或失败时跳过，直接进入主剧情
       let fateRoll: FateRollResult | null = null;
+      let fateMs: number | undefined;
       const fateJudgeOn = !isOpening && isAiFateJudgeEnabled(apiConfig) && Boolean(apiConfig.apiKey.trim() || apiConfig.auxModel?.keySource === 'custom');
       if (fateJudgeOn) {
         setFateJudging(true);
+        const fateStartedAt = performance.now();
         try {
           const recentContext = workingSave.messages
             .filter((m) => m.role === 'assistant')
@@ -480,6 +528,7 @@ export const GamePlay: React.FC<Props> = ({
         } catch {
           fateRoll = null;
         } finally {
+          fateMs = Math.round(performance.now() - fateStartedAt);
           setFateJudging(false);
         }
         if (controller.signal.aborted) {
@@ -490,6 +539,8 @@ export const GamePlay: React.FC<Props> = ({
       }
 
       let fullRaw = '';
+      let llmStats: StreamCompletionStats | undefined;
+      const llmStartedAt = performance.now();
       let rafId: number | null = null;
       let throttleTimer: number | null = null;
       let lastFlushAt = 0;
@@ -572,7 +623,10 @@ export const GamePlay: React.FC<Props> = ({
             sysPrompt,
             chatMsgs,
             onChunk,
-            controller.signal
+            controller.signal,
+            (stats) => {
+              llmStats = stats;
+            }
           );
         } else {
           fullRaw = await streamMockCompletion(
@@ -586,6 +640,7 @@ export const GamePlay: React.FC<Props> = ({
       } finally {
         cancelScheduledFlush();
       }
+      const llmWallMs = Math.round(performance.now() - llmStartedAt);
       if (fullRaw) {
         setStreamDisplay(stripGameStateForDisplay(fullRaw));
       }
@@ -597,6 +652,7 @@ export const GamePlay: React.FC<Props> = ({
 
       // 状态标签漏写/严重残缺：真实大模型模式下发起一次轻量静默补抽
       let repairDiag: string | undefined;
+      let repairMs: number | undefined;
       if (!emptyNarrativeTurn && parsed.parseWarning && !parsed.payload && apiConfig.apiKey.trim()) {
         const st = snapshotBefore;
         const summary = [
@@ -616,6 +672,7 @@ export const GamePlay: React.FC<Props> = ({
         const narrativeForRepair = stripGameStateForDisplay(parsed.narrative || fullRaw).trim() || fullRaw.trim();
         setStreamDisplay(narrativeForRepair);
         setStateSyncing(true);
+        const repairStartedAt = performance.now();
         let repairRaw = '';
         let retryNote = '';
         try {
@@ -645,6 +702,7 @@ export const GamePlay: React.FC<Props> = ({
           // 补抽失败：沿用原解析异常结果，降级显示红框
           repairDiag = '失败原因：' + (repairErr instanceof Error ? repairErr.message : String(repairErr));
         } finally {
+          repairMs = Math.round(performance.now() - repairStartedAt);
           setStateSyncing(false);
         }
         // 补抽期间切档或离开页面：不写入存档
@@ -734,6 +792,23 @@ export const GamePlay: React.FC<Props> = ({
         rawAction: actionText,
         memoryRecall: retrieval.snapshot,
         ...(fateRoll ? { fateRoll } : {}),
+        perfStats: ((): TurnPerformanceStats => {
+          const stats: TurnPerformanceStats = {
+            totalMs: Math.round(performance.now() - turnStartedAt),
+            ragMs,
+            llmMs: llmStats?.llmMs ?? llmWallMs,
+            usageSource: llmStats?.usageSource ?? 'estimated',
+          };
+          if (fateMs !== undefined) stats.fateMs = fateMs;
+          if (llmStats?.ttftMs !== undefined) stats.ttftMs = llmStats.ttftMs;
+          if (repairMs !== undefined) stats.repairMs = repairMs;
+          if (llmStats?.promptTokens !== undefined) stats.promptTokens = llmStats.promptTokens;
+          if (llmStats?.completionTokens !== undefined) stats.completionTokens = llmStats.completionTokens;
+          if (llmStats?.cachedTokens !== undefined) stats.cachedTokens = llmStats.cachedTokens;
+          const modelName = llmStats?.model ?? apiConfig.model?.trim();
+          if (modelName) stats.model = modelName;
+          return stats;
+        })(),
         addedEvents:
           eventResult.added.length > 0
             ? eventResult.added.map((e) => ({ id: e.id, title: e.title, category: e.category, risk: e.risk }))
@@ -1740,6 +1815,40 @@ export const GamePlay: React.FC<Props> = ({
                             </span>
                           </div>
                         ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* 每回合耗时与 Token 用量：默认折叠的小胶囊 */}
+                {apiConfig.showTurnStats !== false && msg.perfStats && (
+                  <div className="font-sans-ui">
+                    <button
+                      type="button"
+                      data-testid="turn-stats-pill"
+                      onClick={() =>
+                        setExpandedTurnStatsIds((prev) => ({
+                          ...prev,
+                          [msg.id]: !prev[msg.id],
+                        }))
+                      }
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/80 text-[10px] text-[var(--text-muted)] hover:border-[var(--accent-gold-border)] transition"
+                    >
+                      <span>{formatTurnStatsPill(msg.perfStats)}</span>
+                      {expandedTurnStatsIds[msg.id] ? (
+                        <ChevronUp className="w-3 h-3" />
+                      ) : (
+                        <ChevronDown className="w-3 h-3" />
+                      )}
+                    </button>
+                    {expandedTurnStatsIds[msg.id] && (
+                      <div
+                        data-testid="turn-stats-panel"
+                        className="mt-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 space-y-1 text-[11px] leading-relaxed text-[var(--text-secondary)]"
+                      >
+                        <div className="break-words">{formatTurnStatsStages(msg.perfStats)}</div>
+                        <div className="break-words">{formatTurnStatsTokens(msg.perfStats)}</div>
+                        {msg.perfStats.model ? <div className="break-all">模型：{msg.perfStats.model}</div> : null}
                       </div>
                     )}
                   </div>

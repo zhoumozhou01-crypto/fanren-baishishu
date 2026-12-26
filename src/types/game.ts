@@ -124,6 +124,8 @@ export interface ApiConfig {
   enableCrossLifeEvolution?: boolean;
   /** 启用 AI 天道暗骰裁判（新字段，可选；未设置时沿用旧字段 fateDiceEnabled，默认 true） */
   enableAiFateJudge?: boolean;
+  /** 显示每回合耗时与 Token 统计（默认 true） */
+  showTurnStats?: boolean;
   embedding: EmbeddingConfig;
   imageGen?: ImageGenConfig;
   audio?: AudioConfig;
@@ -546,6 +548,28 @@ export interface FateRollResult {
   onFailHint?: string;
 }
 
+/** 每回合耗时与 Token 用量（可选，老存档没有该字段） */
+export interface TurnPerformanceStats {
+  /** 从点击发送到本回合结算完成的总耗时 */
+  totalMs: number;
+  /** 记忆检索耗时 */
+  ragMs?: number;
+  /** AI 天道暗骰裁判耗时；未触发时不填 */
+  fateMs?: number;
+  /** 主模型首字时间：从发起主模型请求到收到第一段可见正文 */
+  ttftMs?: number;
+  /** 主模型完整生成耗时 */
+  llmMs: number;
+  /** 静默 JSON 补抽耗时；未触发时不填 */
+  repairMs?: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  /** 缓存命中：DeepSeek prompt_cache_hit_tokens / OpenAI cached_tokens / Gemini cachedContentTokenCount */
+  cachedTokens?: number;
+  usageSource: 'api' | 'estimated';
+  model?: string;
+}
+
 export interface StoryMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
@@ -570,6 +594,8 @@ export interface StoryMessage {
   memoryRecall?: MemoryRecallSnapshot;
   /** 本回合触发的暗骰天命（仅用于回看；撤回时随消息一起丢弃） */
   fateRoll?: FateRollResult;
+  /** 本回合耗时与 Token 用量（撤回/重新生成时随消息一起丢弃） */
+  perfStats?: TurnPerformanceStats;
 }
 
 export interface PastLifeRecord {

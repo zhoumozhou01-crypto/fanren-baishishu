@@ -1751,6 +1751,22 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
             </div>
           </div>
 
+          <label
+            data-testid="show-turn-stats-toggle"
+            className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/70 p-3 cursor-pointer"
+          >
+            <span className="min-w-0">
+              <span className="block text-xs font-bold text-[var(--text-primary)]">显示每回合耗时与 Token 统计</span>
+              <span className="block text-[10px] text-[var(--text-muted)]">在正文底部显示本回合耗时、首字时间和 Token 用量，默认开启</span>
+            </span>
+            <input
+              type="checkbox"
+              checked={draft.showTurnStats !== false}
+              onChange={(e) => setDraft((prev) => ({ ...prev, showTurnStats: e.target.checked }))}
+              className="w-4 h-4 shrink-0 accent-[var(--accent-gold)]"
+            />
+          </label>
+
           {/* Ancient Audio & Ambient Sound Section */}
           <div
             data-testid="audio-settings-section"

@@ -2,7 +2,7 @@
 export const MAIN_CHAT_MAX_OUTPUT_TOKENS = 4096;
 
 import { clampCardLifespan, deriveQualityByRealm } from '../data/worldRules';
-import type { ApiConfig, ApiProtocol, BackgroundCard , ThinkingMode } from '../types/game';
+import type { ApiConfig, ApiProtocol, BackgroundCard , ThinkingMode, TurnPerformanceStats } from '../types/game';
 import { Capacitor } from '@capacitor/core';
 import { isNativeSseAvailable, NativeSseHttpError, streamViaNativeSse } from './nativeSse';
 import { fetchWithNativeFallback, isAbortError, requestViaCapacitorHttp } from './nativeFetch';
@@ -255,15 +255,183 @@ export function withDeepSeekAntiClicheTailReminder(
   return out;
 }
 
+/** 主模型本次生成的耗时与 Token 用量（通过 streamCompletion 的可选 onStats 回调传出） */
+export interface StreamCompletionStats {
+  ttftMs?: number;
+  llmMs: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  cachedTokens?: number;
+  usageSource: 'api' | 'estimated';
+  model?: string;
+}
+
 export async function streamCompletion(
   config: ApiConfig,
   systemPrompt: string,
   messages: ChatMessage[],
   onChunk: (fullTextSoFar: string) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onStats?: (stats: StreamCompletionStats) => void
 ): Promise<string> {
-  // 思考内容（<think> 块）绝不作为剧情正文展示
-  return stripThinkBlocks(await streamCompletionRaw(config, systemPrompt, messages, (t) => onChunk(stripThinkBlocks(t)), signal));
+  const sink = createUsageSink();
+  sink.startedAt = nowMs();
+  const visibleChunk = (t: string) => {
+    const visible = stripThinkBlocks(t);
+    // 首字：第一段非空可见正文（思考块不算）
+    if (sink.firstVisibleAt === undefined && visible.trim().length > 0) {
+      sink.firstVisibleAt = nowMs();
+    }
+    onChunk(visible);
+  };
+  let result = '';
+  try {
+    // 思考内容（<think> 块）绝不作为剧情正文展示
+    result = stripThinkBlocks(await streamCompletionRaw(config, systemPrompt, messages, visibleChunk, signal, false, sink));
+    return result;
+  } finally {
+    if (onStats) {
+      try {
+        onStats(buildStreamStats(sink, config, systemPrompt, messages, result));
+      } catch {
+        // 统计失败不影响剧情
+      }
+    }
+  }
+}
+
+function nowMs(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
+}
+
+interface UsageSink {
+  startedAt: number;
+  firstVisibleAt?: number;
+  finishedAt?: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  cachedTokens?: number;
+  gotUsage: boolean;
+  promptText?: string;
+}
+
+function createUsageSink(): UsageSink {
+  return { startedAt: 0, gotUsage: false };
+}
+
+function markLlmFinished(sink?: UsageSink): void {
+  if (sink && sink.finishedAt === undefined) sink.finishedAt = nowMs();
+}
+
+function asTokenCount(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined;
+}
+
+interface TokenUsage {
+  promptTokens?: number;
+  completionTokens?: number;
+  cachedTokens?: number;
+}
+
+function readOpenAIUsage(obj: any): TokenUsage | null {
+  const u = obj?.usage;
+  if (!u || typeof u !== 'object') return null;
+  const promptTokens = asTokenCount(u.prompt_tokens);
+  const completionTokens = asTokenCount(u.completion_tokens);
+  const cachedTokens = asTokenCount(u.prompt_cache_hit_tokens) ?? asTokenCount(u.prompt_tokens_details?.cached_tokens);
+  if (promptTokens === undefined && completionTokens === undefined && cachedTokens === undefined) return null;
+  return { promptTokens, completionTokens, cachedTokens };
+}
+
+function readGeminiUsage(obj: any): TokenUsage | null {
+  const u = obj?.usageMetadata;
+  if (!u || typeof u !== 'object') return null;
+  const promptTokens = asTokenCount(u.promptTokenCount);
+  const completionTokens = asTokenCount(u.candidatesTokenCount);
+  const cachedTokens = asTokenCount(u.cachedContentTokenCount);
+  if (promptTokens === undefined && completionTokens === undefined && cachedTokens === undefined) return null;
+  return { promptTokens, completionTokens, cachedTokens };
+}
+
+function applyUsage(sink: UsageSink | undefined, usage: TokenUsage | null): void {
+  if (!sink || !usage) return;
+  sink.gotUsage = true;
+  // 流式 usage 为累计值，后到的覆盖先到的
+  if (usage.promptTokens !== undefined) sink.promptTokens = usage.promptTokens;
+  if (usage.completionTokens !== undefined) sink.completionTokens = usage.completionTokens;
+  if (usage.cachedTokens !== undefined) sink.cachedTokens = usage.cachedTokens;
+}
+
+/** 从一行 SSE（或整段 JSON 的一行）里读取 usage，不影响正文解析 */
+function noteUsageFromLine(sink: UsageSink | undefined, line: string): void {
+  if (!sink) return;
+  const t = line.trim();
+  if (!t) return;
+  const payload = t.startsWith('data:') ? t.slice(5).trim() : t;
+  if (!payload || payload === '[DONE]' || (payload[0] !== '{' && payload[0] !== '[')) return;
+  if (!payload.includes('usage')) return;
+  try {
+    noteUsageFromJson(sink, JSON.parse(payload));
+  } catch {
+    // 非完整 JSON 行忽略
+  }
+}
+
+function noteUsageFromJson(sink: UsageSink | undefined, json: unknown): void {
+  if (!sink || !json || typeof json !== 'object') return;
+  const items = Array.isArray(json) ? json : [json];
+  for (const obj of items) {
+    applyUsage(sink, readOpenAIUsage(obj) ?? readGeminiUsage(obj));
+  }
+}
+
+function noteUsageFromRaw(sink: UsageSink | undefined, raw: string): void {
+  if (!sink || !raw) return;
+  const trimmed = raw.trim();
+  try {
+    noteUsageFromJson(sink, JSON.parse(trimmed));
+    return;
+  } catch {
+    // 可能是多行 SSE
+  }
+  for (const line of raw.split('\n')) noteUsageFromLine(sink, line);
+}
+
+/** 本地轻量估算：中文等非 ASCII 字符约 1.5 token，ASCII 约 0.25 token */
+export function estimateTokens(text: string): number {
+  if (!text) return 0;
+  let n = 0;
+  for (const ch of text) {
+    n += (ch.codePointAt(0) ?? 0) <= 0x7f ? 0.25 : 1.5;
+  }
+  return Math.round(n);
+}
+
+function buildStreamStats(
+  sink: UsageSink,
+  config: ApiConfig,
+  systemPrompt: string,
+  messages: ChatMessage[],
+  result: string
+): StreamCompletionStats {
+  const end = sink.finishedAt ?? nowMs();
+  const stats: StreamCompletionStats = {
+    llmMs: Math.max(0, Math.round(end - sink.startedAt)),
+    usageSource: sink.gotUsage ? 'api' : 'estimated',
+    model: config.model?.trim() || undefined,
+  };
+  if (sink.firstVisibleAt !== undefined) {
+    stats.ttftMs = Math.max(0, Math.round(sink.firstVisibleAt - sink.startedAt));
+  }
+  const promptText = () => sink.promptText ?? [systemPrompt, ...messages.map((m) => m.content)].join('\n');
+  if (sink.gotUsage) {
+    if (sink.promptTokens !== undefined) stats.promptTokens = sink.promptTokens;
+    if (sink.completionTokens !== undefined) stats.completionTokens = sink.completionTokens;
+    if (sink.cachedTokens !== undefined) stats.cachedTokens = sink.cachedTokens;
+  }
+  if (stats.promptTokens === undefined) stats.promptTokens = estimateTokens(promptText());
+  if (stats.completionTokens === undefined) stats.completionTokens = estimateTokens(result);
+  return stats;
 }
 
 /**
@@ -289,7 +457,8 @@ async function streamCompletionRaw(
   messages: ChatMessage[],
   onChunk: (fullTextSoFar: string) => void,
   signal?: AbortSignal,
-  isRefusalRetry = false
+  isRefusalRetry = false,
+  sink?: UsageSink
 ): Promise<string> {
   if (!config.apiKey.trim()) {
     throw new Error('尚未填写 API Key');
@@ -304,24 +473,36 @@ async function streamCompletionRaw(
   // 非 DeepSeek 模型不受影响。
   systemPrompt = withDeepSeekAntiClichePrompt(config, systemPrompt);
   messages = withDeepSeekAntiClicheTailReminder(config, messages);
+  if (sink) {
+    sink.promptText = [systemPrompt, ...messages.map((m) => m.content)].join('\n');
+    sink.finishedAt = undefined;
+  }
 
   const run = async (): Promise<string> => {
     if (config.disableStreaming) {
       if (shouldRouteGeminiModelViaNative(config)) {
-        const fullText = await completeGeminiModelViaNativeWithFallback(config, systemPrompt, messages, signal);
-        return emitSmoothly(fullText, onChunk, signal);
+        const fullText = await completeGeminiModelViaNativeWithFallback(config, systemPrompt, messages, signal, sink);
+        markLlmFinished(sink);
+        return emitSmoothly(fullText, onChunk, signal, sink);
       }
-      const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, false);
-      return emitSmoothly(fullText, onChunk, signal);
+      const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, false, false, false, sink);
+      markLlmFinished(sink);
+      return emitSmoothly(fullText, onChunk, signal, sink);
     }
 
     if (config.protocol === 'gemini') {
-      return streamGemini(config, systemPrompt, messages, onChunk, signal);
+      const text = await streamGemini(config, systemPrompt, messages, onChunk, signal, false, false, sink);
+      markLlmFinished(sink);
+      return text;
     }
     if (shouldRouteGeminiModelViaNative(config)) {
-      return streamGeminiModelViaNativeWithFallback(config, systemPrompt, messages, onChunk, signal);
+      const text = await streamGeminiModelViaNativeWithFallback(config, systemPrompt, messages, onChunk, signal, sink);
+      markLlmFinished(sink);
+      return text;
     }
-    return streamOpenAI(config, systemPrompt, messages, onChunk, signal);
+    const text = await streamOpenAI(config, systemPrompt, messages, onChunk, signal, false, false, sink);
+    markLlmFinished(sink);
+    return text;
   };
 
   const result = await run();
@@ -335,7 +516,7 @@ async function streamCompletionRaw(
     } else {
       retryMessages.push({ role: 'user', content: GEMINI_REFUSAL_RETRY_REMINDER });
     }
-    return streamCompletionRaw(config, systemPrompt, retryMessages, onChunk, signal, true);
+    return streamCompletionRaw(config, systemPrompt, retryMessages, onChunk, signal, true, sink);
   }
 
   return result;
@@ -407,7 +588,8 @@ async function streamGeminiModelViaNativeWithFallback(
   systemPrompt: string,
   messages: ChatMessage[],
   onChunk: (fullTextSoFar: string) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  sink?: UsageSink
 ): Promise<string> {
   const nativeConfig = toGeminiNativeConfig(config);
   let emitted = false;
@@ -416,11 +598,11 @@ async function streamGeminiModelViaNativeWithFallback(
     return await streamGemini(nativeConfig, systemPrompt, messages, (t) => {
       if (t) emitted = true;
       onChunk(t);
-    }, signal);
+    }, signal, false, false, sink);
   } catch (err) {
     // 已吐出正文再失败不回退，避免同一回合重复生成、重复扣费
     if (!emitted && shouldFallbackToOpenAI(err, signal)) {
-      return streamOpenAI(config, systemPrompt, messages, onChunk, signal);
+      return streamOpenAI(config, systemPrompt, messages, onChunk, signal, false, false, sink);
     }
     throw err;
   }
@@ -430,14 +612,15 @@ async function completeGeminiModelViaNativeWithFallback(
   config: ApiConfig,
   systemPrompt: string,
   messages: ChatMessage[],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  sink?: UsageSink
 ): Promise<string> {
   const nativeConfig = toGeminiNativeConfig(config);
   try {
-    return await completeNonStreaming(nativeConfig, systemPrompt, messages, signal, false);
+    return await completeNonStreaming(nativeConfig, systemPrompt, messages, signal, false, false, false, sink);
   } catch (err) {
     if (shouldFallbackToOpenAI(err, signal)) {
-      return completeNonStreaming(config, systemPrompt, messages, signal, false);
+      return completeNonStreaming(config, systemPrompt, messages, signal, false, false, false, sink);
     }
     throw err;
   }
@@ -488,8 +671,11 @@ function extractGeminiMessageText(rawText: string): string {
 async function emitSmoothly(
   fullText: string,
   onChunk: (fullTextSoFar: string) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  sink?: UsageSink
 ): Promise<string> {
+  // 非流式结果拿到手就算生成结束，后面的逐段呈现动画不计入主模型耗时
+  markLlmFinished(sink);
   if (!fullText) return '';
   const total = fullText.length;
   // 控制总渲染时长在 ~0.9s 以内，既平滑逐段呈现又不拖慢体验
@@ -550,7 +736,8 @@ export function buildOpenAIChatRequestBody(
   systemPrompt: string,
   messages: ChatMessage[],
   stream: boolean,
-  omitThinking = false
+  omitThinking = false,
+  omitStreamOptions = false
 ): Record<string, unknown> {
   const body: Record<string, unknown> = {
     model: config.model.trim(),
@@ -570,6 +757,10 @@ export function buildOpenAIChatRequestBody(
   }
   // DeepSeek 去八股的采样侧配合：惩罚已出现过的词，压套话复读。
   // 思考模式下官方说明这两个参数不生效（设了也不报错）；中转站不认识时走既有兼容兜底。
+  // 流式请求默认要求返回 Token 用量（含缓存命中）；不认识该字段而返回 400 的中转站会去掉后静默重试一次
+  if (stream && !omitStreamOptions) {
+    body.stream_options = { include_usage: true };
+  }
   if (isDeepSeekChatModel(config)) {
     body.frequency_penalty = 0.35;
     body.presence_penalty = 0.15;
@@ -645,7 +836,8 @@ async function completeNonStreaming(
   signal?: AbortSignal,
   directNative = false,
   omitThinking = false,
-  omitSafety = false
+  omitSafety = false,
+  sink?: UsageSink
 ): Promise<string> {
   const doReq = directNative ? requestViaCapacitorHttp : fetchWithNativeFallback;
   const hasThinking = !omitThinking && normalizeThinkingMode(config.thinkingMode) !== 'default';
@@ -673,7 +865,8 @@ async function completeNonStreaming(
             signal,
             directNative,
             next.omitThinking,
-            next.omitSafety
+            next.omitSafety,
+            sink
           );
         }
       }
@@ -681,6 +874,7 @@ async function completeNonStreaming(
       throw new Error(`Gemini 接口请求失败：${formatHttpError(resp.status, errText, resp.statusText)}`);
     }
     const rawText = await resp.text();
+    noteUsageFromRaw(sink, rawText);
     return extractGeminiMessageText(rawText);
   }
 
@@ -698,7 +892,7 @@ async function completeNonStreaming(
   if (!resp.ok) {
     // 若思考参数导致 HTTP 400，先静默去掉 reasoning_effort 重试一次
     if (resp.status === 400 && hasThinking && !signal?.aborted) {
-      return completeNonStreaming(config, systemPrompt, messages, signal, directNative, true);
+      return completeNonStreaming(config, systemPrompt, messages, signal, directNative, true, omitSafety, sink);
     }
     const errText = await resp.text().catch(() => '');
     // 中转站极端参数兼容兜底：若非流式仍报 404 / 400，合并 system 到首条 user，仅保留基础字段 model + messages + temperature
@@ -716,6 +910,7 @@ async function completeNonStreaming(
       });
       if (compatResp.ok) {
         const compatRaw = await compatResp.text();
+        noteUsageFromRaw(sink, compatRaw);
         return stripThinkBlocks(extractOpenAIMessageText(compatRaw));
       }
       const compatErrText = await compatResp.text().catch(() => '');
@@ -726,6 +921,7 @@ async function completeNonStreaming(
     throw new Error(`接口请求失败：${formatHttpError(resp.status, errText, resp.statusText)}`);
   }
   const rawText = await resp.text();
+  noteUsageFromRaw(sink, rawText);
   return stripThinkBlocks(extractOpenAIMessageText(rawText));
 }
 
@@ -862,7 +1058,9 @@ async function streamOpenAI(
   messages: ChatMessage[],
   onChunk: (fullTextSoFar: string) => void,
   signal?: AbortSignal,
-  omitThinking = false
+  omitThinking = false,
+  omitStreamOptions = false,
+  sink?: UsageSink
 ): Promise<string> {
   const endpoint = `${trimSlash(config.baseUrl)}/chat/completions`;
   const headers = {
@@ -871,7 +1069,7 @@ async function streamOpenAI(
   };
   const hasThinking = !omitThinking && normalizeThinkingMode(config.thinkingMode) !== 'default';
   const requestBody = JSON.stringify(
-    buildOpenAIChatRequestBody(config, systemPrompt, messages, true, omitThinking)
+    buildOpenAIChatRequestBody(config, systemPrompt, messages, true, omitThinking, omitStreamOptions)
   );
 
   // 安卓 APK 原生环境下优先直连 NativeSse，省去 WebView fetch 的 OPTIONS 预检与 CORS 撞墙延迟
@@ -889,6 +1087,7 @@ async function streamOpenAI(
         },
         (line) => {
           noteNativeLine(trace, line);
+          noteUsageFromLine(sink, line);
           const delta = parseOpenAISseLine(line);
           if (delta) {
             fullText += delta;
@@ -903,11 +1102,15 @@ async function streamOpenAI(
       if (nativeErr instanceof NativeSseHttpError) {
         // 若思考参数导致 HTTP 400，先去掉 reasoning_effort 重试流式，不降级成非流式
         if (nativeErr.status === 400 && hasThinking) {
-          return streamOpenAI(config, systemPrompt, messages, onChunk, signal, true);
+          return streamOpenAI(config, systemPrompt, messages, onChunk, signal, true, omitStreamOptions, sink);
+        }
+        // 若中转站不认识 stream_options 返回 HTTP 400，静默去掉该字段重试一次流式
+        if (nativeErr.status === 400 && !omitStreamOptions && !signal?.aborted) {
+          return streamOpenAI(config, systemPrompt, messages, onChunk, signal, omitThinking, true, sink);
         }
         if (nativeErr.status !== 401 && nativeErr.status !== 403) {
-          const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true, omitThinking);
-          return emitSmoothly(fallbackText, onChunk, signal);
+          const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true, omitThinking, false, sink);
+          return emitSmoothly(fallbackText, onChunk, signal, sink);
         }
         throw new Error(
           `接口请求失败：${formatHttpError(nativeErr.status, nativeErr.body, nativeErr.statusText)}`
@@ -915,6 +1118,7 @@ async function streamOpenAI(
       }
       throw nativeErr;
     }
+    if (sink && !sink.gotUsage) noteUsageFromRaw(sink, trace.lines.join('\n'));
     if (fullText) return fullText;
     if (signal?.aborted) return fullText;
     // 响应本身不是流（整段 JSON）时，先尝试直接解析已收到的内容
@@ -928,8 +1132,8 @@ async function streamOpenAI(
     // 响应是 SSE 或只含思考内容：绝不自动再发起一次完整的非流式生成（避免重复扣费与翻倍等待）
     if (trace.sawSse || trace.sawReasoning) return fullText;
     // 仅当响应不是流、且没有解析出任何正文时，才回退非流式
-    const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true, omitThinking);
-    return emitSmoothly(fallbackText, onChunk, signal);
+    const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true, omitThinking, false, sink);
+    return emitSmoothly(fallbackText, onChunk, signal, sink);
   }
 
   let resp: Response;
@@ -942,8 +1146,8 @@ async function streamOpenAI(
     });
   } catch (err) {
     if (isNativeCorsOrNetworkError(err, signal)) {
-      const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, true, omitThinking);
-      return emitSmoothly(fullText, onChunk, signal);
+      const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, true, omitThinking, false, sink);
+      return emitSmoothly(fullText, onChunk, signal, sink);
     }
     throw err;
   }
@@ -951,12 +1155,16 @@ async function streamOpenAI(
   if (!resp.ok) {
     // 若思考参数导致 HTTP 400，先去掉 reasoning_effort 静默重试一次流式
     if (resp.status === 400 && hasThinking && !signal?.aborted) {
-      return streamOpenAI(config, systemPrompt, messages, onChunk, signal, true);
+      return streamOpenAI(config, systemPrompt, messages, onChunk, signal, true, omitStreamOptions, sink);
+    }
+    // 若中转站不认识 stream_options 返回 HTTP 400，静默去掉该字段重试一次流式
+    if (resp.status === 400 && !omitStreamOptions && !signal?.aborted) {
+      return streamOpenAI(config, systemPrompt, messages, onChunk, signal, omitThinking, true, sink);
     }
     // 鉴权错误直接抛出；其余非 2xx（如中转站 stream: true 返回 404 / 400 / 405 / 501）静默回退非流式
     if (resp.status !== 401 && resp.status !== 403 && !signal?.aborted) {
-      const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, false, omitThinking);
-      return emitSmoothly(fullText, onChunk, signal);
+      const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, false, omitThinking, false, sink);
+      return emitSmoothly(fullText, onChunk, signal, sink);
     }
     const errText = await resp.text().catch(() => '');
     throw new Error(`接口请求失败：${formatHttpError(resp.status, errText, resp.statusText)}`);
@@ -964,8 +1172,8 @@ async function streamOpenAI(
 
   const reader = resp.body?.getReader();
   if (!reader) {
-    const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, false, omitThinking);
-    return emitSmoothly(fullText, onChunk, signal);
+    const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, false, omitThinking, false, sink);
+    return emitSmoothly(fullText, onChunk, signal, sink);
   }
 
   const decoder = new TextDecoder('utf-8');
@@ -980,6 +1188,7 @@ async function streamOpenAI(
     buffer = lines.pop() ?? '';
 
     for (const rawLine of lines) {
+      noteUsageFromLine(sink, rawLine);
       const delta = parseOpenAISseLine(rawLine);
       if (delta) {
         fullText += delta;
@@ -989,6 +1198,7 @@ async function streamOpenAI(
   }
 
   if (buffer.trim()) {
+    noteUsageFromLine(sink, buffer);
     const delta = parseOpenAISseLine(buffer);
     if (delta) {
       fullText += delta;
@@ -1006,7 +1216,8 @@ async function streamGemini(
   onChunk: (fullTextSoFar: string) => void,
   signal?: AbortSignal,
   omitThinking = false,
-  omitSafety = false
+  omitSafety = false,
+  sink?: UsageSink
 ): Promise<string> {
   const base = trimSlash(config.baseUrl || 'https://generativelanguage.googleapis.com/v1beta');
   const modelId = config.model.trim().replace(/^models\//, '');
@@ -1035,6 +1246,7 @@ async function streamGemini(
         },
         (line) => {
           noteNativeLine(trace, line);
+          noteUsageFromLine(sink, line);
           const delta = parseGeminiSseLine(line);
           if (delta) {
             fullText += delta;
@@ -1050,7 +1262,7 @@ async function streamGemini(
         if (nativeErr.status === 400) {
           const next = nextGemini400Retry(hasThinking, omitSafety);
           if (next) {
-            return streamGemini(config, systemPrompt, messages, onChunk, signal, next.omitThinking, next.omitSafety);
+            return streamGemini(config, systemPrompt, messages, onChunk, signal, next.omitThinking, next.omitSafety, sink);
           }
         }
         throw new Error(
@@ -1059,6 +1271,7 @@ async function streamGemini(
       }
       throw nativeErr;
     }
+    if (sink && !sink.gotUsage) noteUsageFromRaw(sink, trace.lines.join('\n'));
     if (fullText) return fullText;
     if (signal?.aborted) return fullText;
     // 响应本身不是流（整段 JSON）时，先尝试直接解析已收到的内容
@@ -1072,8 +1285,8 @@ async function streamGemini(
     // 响应是 SSE 或只含思考内容：绝不自动再发起一次完整的非流式生成（避免重复扣费与翻倍等待）
     if (trace.sawSse || trace.sawReasoning) return fullText;
     // 仅当响应不是流、且没有解析出任何正文时，才回退非流式
-    const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true, omitThinking, omitSafety);
-    return emitSmoothly(fallbackText, onChunk, signal);
+    const fallbackText = await completeNonStreaming(config, systemPrompt, messages, signal, true, omitThinking, omitSafety, sink);
+    return emitSmoothly(fallbackText, onChunk, signal, sink);
   }
 
   let resp: Response;
@@ -1086,8 +1299,8 @@ async function streamGemini(
     });
   } catch (err) {
     if (isNativeCorsOrNetworkError(err, signal)) {
-      const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, true, omitThinking, omitSafety);
-      return emitSmoothly(fullText, onChunk, signal);
+      const fullText = await completeNonStreaming(config, systemPrompt, messages, signal, true, omitThinking, omitSafety, sink);
+      return emitSmoothly(fullText, onChunk, signal, sink);
     }
     throw err;
   }
@@ -1096,7 +1309,7 @@ async function streamGemini(
     if (resp.status === 400 && !signal?.aborted) {
       const next = nextGemini400Retry(hasThinking, omitSafety);
       if (next) {
-        return streamGemini(config, systemPrompt, messages, onChunk, signal, next.omitThinking, next.omitSafety);
+        return streamGemini(config, systemPrompt, messages, onChunk, signal, next.omitThinking, next.omitSafety, sink);
       }
     }
     const errText = await resp.text().catch(() => '');
@@ -1120,6 +1333,7 @@ async function streamGemini(
     buffer = lines.pop() ?? '';
 
     for (const rawLine of lines) {
+      noteUsageFromLine(sink, rawLine);
       const delta = parseGeminiSseLine(rawLine);
       if (delta) {
         fullText += delta;
@@ -1129,6 +1343,7 @@ async function streamGemini(
   }
 
   if (buffer.trim()) {
+    noteUsageFromLine(sink, buffer);
     const delta = parseGeminiSseLine(buffer);
     if (delta) {
       fullText += delta;
