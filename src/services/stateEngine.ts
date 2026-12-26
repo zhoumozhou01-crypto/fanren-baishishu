@@ -656,6 +656,9 @@ export function executeReincarnation(
     summary: settlement.summary,
     rating: settlement.rating,
     pointsEarned: settlement.pointsEarned,
+    ...(Array.isArray(settlement.pointBreakdown) && settlement.pointBreakdown.length > 0
+      ? { pointBreakdown: settlement.pointBreakdown.map((b) => ({ ...b })) }
+      : {}),
     ...(save.pendingLifeEpitaph &&
     save.pendingLifeEpitaph.lifeNumber === prev.lifeNumber &&
     save.pendingLifeEpitaph.epitaphPoem

@@ -32,6 +32,8 @@ interface Props {
   onConfirmNextLife: (plan: ReincarnationPurchasePlan) => void;
   /** 正在推演跨世演化（按钮显示轻柔提示并禁止重复点击） */
   evolving?: boolean;
+  /** 天道结算官正在后台核定本世功过 */
+  judging?: boolean;
   onReviewStory?: () => void;
   onExportBackup?: () => Promise<void> | void;
   onOpenPoster?: () => void;
@@ -43,6 +45,7 @@ export const ReincarnationModal: React.FC<Props> = ({
   settlement,
   onConfirmNextLife,
   evolving = false,
+  judging = false,
   onReviewStory,
   onExportBackup,
   onOpenPoster,
@@ -193,9 +196,17 @@ export const ReincarnationModal: React.FC<Props> = ({
               {settlement.causeOfDeath && (
                 <div className="text-[var(--text-muted)]">死因：{settlement.causeOfDeath}</div>
               )}
-              <div className="text-[var(--accent-jade)] font-semibold">
+              <div className="text-[var(--accent-jade)] font-semibold break-words">
                 本世结算获得：+{settlement.pointsEarned} 轮回点数（总计 {basePoints} 点）
               </div>
+              {judging && settlement.judgedByAi !== true && (
+                <div
+                  data-testid="settlement-judging"
+                  className="text-[11px] text-[var(--text-muted)] animate-pulse break-words"
+                >
+                  百世书正在核定本世功过与点数…
+                </div>
+              )}
             </div>
             <div
               key={open ? `seal-${state.lifeNumber}-${settlement.rating}` : 'seal-closed'}
@@ -211,7 +222,27 @@ export const ReincarnationModal: React.FC<Props> = ({
             </div>
           </div>
 
-          <p className="relative z-10 text-sm leading-relaxed text-[var(--text-primary)]">{settlement.summary}</p>
+          <p className="relative z-10 text-sm leading-relaxed text-[var(--text-primary)] break-words">{settlement.summary}</p>
+          {settlement.judgedByAi === true && Array.isArray(settlement.pointBreakdown) && settlement.pointBreakdown.length > 0 && (
+            <div
+              data-testid="settlement-point-breakdown"
+              className="relative z-10 mt-3.5 pt-3 border-t border-[var(--border-subtle)]/70 min-w-0"
+            >
+              <div className="text-xs font-bold tracking-wider text-[var(--accent-gold)] mb-2">【本世功过核定清单】</div>
+              <ul className="space-y-1.5">
+                {settlement.pointBreakdown.map((item, idx) => (
+                  <li
+                    key={idx}
+                    className="text-[12px] leading-relaxed text-[var(--text-secondary)] break-words [overflow-wrap:anywhere]"
+                  >
+                    <span className="text-[var(--accent-gold)]">{item.dimension}</span>
+                    <span> · {item.deed} · </span>
+                    <span className="text-[var(--accent-jade)] font-semibold whitespace-nowrap">+{item.points} 点</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {onOpenPoster && (
             <div className="relative z-10 mt-3.5 pt-3 border-t border-[var(--border-subtle)]/70 flex items-center justify-end">
               <button
@@ -533,9 +564,10 @@ export const ReincarnationModal: React.FC<Props> = ({
           </div>
         )}
         <div className="max-w-2xl mx-auto flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-          <div className="text-[11.5px] text-[var(--text-secondary)] text-center sm:text-left whitespace-nowrap tabular-nums">
+          <div className="text-[11.5px] text-[var(--text-secondary)] text-center sm:text-left tabular-nums break-words">
             已耗 <strong className="text-[var(--accent-gold)]">{spent}</strong> 点 · 结余{' '}
             <strong className="text-[var(--text-primary)]">{remaining}</strong> 点
+            {remaining < 0 && <span className="block text-[var(--accent-cinnabar,#c4362c)]">核定后点数少于已选花费，请先减少加点</span>}
           </div>
           <ClickSpark
             sparkColor={['#cfa85f', '#f0cf84', '#e8cfa0']}
@@ -549,11 +581,11 @@ export const ReincarnationModal: React.FC<Props> = ({
           >
             <button
               type="button"
-              disabled={evolving}
+              disabled={evolving || remaining < 0}
               aria-busy={evolving}
               data-testid="reincarnation-confirm"
               onClick={() => {
-                if (evolving) return;
+                if (evolving || remaining < 0) return;
                 onConfirmNextLife({
                   aptitudeIndex: aptIdx,
                   comprehensionIndex: compIdx,

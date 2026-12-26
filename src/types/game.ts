@@ -347,12 +347,25 @@ export interface HighlightEvent {
   detail?: string;
 }
 
+/** 轮回点数逐条明细（天道结算官核算） */
+export interface SettlementPointBreakdownItem {
+  dimension: string;
+  deed: string;
+  points: number;
+}
+
 export interface SettlementData {
   summary: string;
   rating: RatingGrade;
   pointsEarned: number;
   causeOfDeath?: string;
   highlightEvents?: string[];
+  /** 逐条点数明细（可选，老存档没有） */
+  pointBreakdown?: SettlementPointBreakdownItem[];
+  /** 是否已由天道结算官完成核算（可选，防止同一世重复调用） */
+  judgedByAi?: boolean;
+  /** 本世结算是否已经发起过一次天道核算（成功或失败都记为已尝试，避免反复重试） */
+  judgeAttempted?: boolean;
 }
 
 export interface GameStatePayload {
@@ -646,6 +659,8 @@ export interface PastLifeRecord {
   epitaphPoem?: string;
   /** 60~100 字百年后江湖野史评价（AI 生成，可选，允许后人半真半假的误传或神化） */
   folkLegend?: string;
+  /** 本世轮回点数逐条明细（可选，供回顾） */
+  pointBreakdown?: SettlementPointBreakdownItem[];
 }
 
 export interface SaveSlot {

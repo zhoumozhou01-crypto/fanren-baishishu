@@ -122,6 +122,10 @@ import {
 } from '../services/historyCompactor';
 import { generateLifeEpitaphWithAI } from '../services/lifeEpitaph';
 import {
+  isSettlementJudgeAvailable,
+  judgeLifeSettlementWithAI,
+} from '../services/lifeSettlementJudge';
+import {
   applyEventUpdates,
   rollbackWorldEventsByTurnId,
   archiveEventsForNewLife,
@@ -1575,6 +1579,90 @@ export const GamePlay: React.FC<Props> = ({
     }
   };
 
+  const settlementJudgeInFlightRef = useRef<Set<string>>(new Set());
+  const [settlementJudging, setSettlementJudging] = useState(false);
+  /** 结算世代：待结算被撤回、重新生成或转生清掉时加一，迟到的核算结果据此作废 */
+  const settlementEpochRef = useRef(0);
+  const hadPendingSettlementRef = useRef(Boolean(save.pendingSettlement));
+  useEffect(() => {
+    const has = Boolean(save.pendingSettlement);
+    if (hadPendingSettlementRef.current && !has) settlementEpochRef.current += 1;
+    hadPendingSettlementRef.current = has;
+  }, [save.pendingSettlement]);
+
+  /**
+   * 一世进入待结算后，后台请「天道结算官」核算一次功过明细。
+   * 不阻塞结算阁；失败或超时沿用原结算，并记下已尝试，同一世不再反复调用。
+   */
+  const ensureSettlementJudged = async (): Promise<void> => {
+    const start = saveLatestRef.current;
+    if (!start || !start.pendingSettlement) return;
+    const base = start.pendingSettlement;
+    if (base.judgedByAi === true || base.judgeAttempted === true) return;
+    if (!isSettlementJudgeAvailable(apiConfig)) return;
+    const saveId = start.id;
+    const lifeNumber = start.state.lifeNumber;
+    const key = saveId + ':' + lifeNumber + ':' + settlementEpochRef.current;
+    if (settlementJudgeInFlightRef.current.has(key)) return;
+    settlementJudgeInFlightRef.current.add(key);
+    const epoch = settlementEpochRef.current;
+
+    const stillSameSettlement = (latest: SaveSlot | null | undefined): boolean => {
+      if (!mountedRef.current || saveIdRef.current !== saveId) return false;
+      if (!latest || latest.id !== saveId) return false;
+      if (latest.state.lifeNumber !== lifeNumber) return false;
+      if (!latest.pendingSettlement) return false;
+      if (settlementEpochRef.current !== epoch) return false;
+      return true;
+    };
+
+    // 先记下已尝试，刷新或重进也不会对同一世再消耗一次
+    commitBackgroundSave({
+      ...start,
+      pendingSettlement: { ...base, judgeAttempted: true },
+      updatedAt: Date.now(),
+    });
+    setSettlementJudging(true);
+    try {
+      let memories: Awaited<ReturnType<typeof getMemoriesBySaveId>> = [];
+      try {
+        memories = await getMemoriesBySaveId(saveId);
+      } catch {
+        memories = [];
+      }
+      const judged = await judgeLifeSettlementWithAI({
+        save: start,
+        memories,
+        baseSettlement: base,
+        apiConfig,
+      });
+      const latest = saveLatestRef.current;
+      if (!stillSameSettlement(latest) || !latest?.pendingSettlement) return;
+      if (latest.pendingSettlement.judgedByAi === true) return;
+      if (!judged) return;
+      commitBackgroundSave({
+        ...latest,
+        pendingSettlement: { ...judged, judgeAttempted: true, judgedByAi: true },
+        updatedAt: Date.now(),
+      });
+    } catch {
+      // 失败沿用原结算
+    } finally {
+      settlementJudgeInFlightRef.current.delete(key);
+      if (mountedRef.current) setSettlementJudging(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!save.pendingSettlement) {
+      setSettlementJudging(false);
+      return;
+    }
+    void ensureSettlementJudged();
+    // 只在进入待结算或切换存档/世数时触发；函数内部自行判断是否已核算
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [save.id, save.state.lifeNumber, Boolean(save.pendingSettlement)]);
+
   const epitaphInFlightRef = useRef<Set<string>>(new Set());
 
   /**
@@ -1860,16 +1948,6 @@ export const GamePlay: React.FC<Props> = ({
 
   const confirmNextLifeInner = async (plan: ReincarnationPurchasePlan) => {
     const prevLife = save.state.lifeNumber;
-    const settlement = save.pendingSettlement ?? buildFallbackSettlement(save.state);
-    const archiveMem = createPastLifeArchiveMemory(save.id, save.state, settlement);
-    void putMemory(archiveMem).then(() => {
-      setMemoryRefreshToken((n) => n + 1);
-      if (hasUsableEmbeddingConfig(apiConfig)) {
-        void embedMemoryItemsInBackground(apiConfig, [archiveMem]).then(() => {
-          setMemoryRefreshToken((n) => n + 1);
-        });
-      }
-    });
     // 跨世世界演化：确认转生后最多调用 1 次轻量 AI 推演；失败/超时/关闭开关时自动走本地保底，绝不阻塞转生
     let evolution: Awaited<ReturnType<typeof runCrossLifeEvolution>> | null = null;
     let yearJump: number | undefined;
@@ -1894,7 +1972,26 @@ export const GamePlay: React.FC<Props> = ({
         evolution = buildLocalCrossLifeEvolution({ save, yearJump, nextWorldYear: nextWorldYearPlanned, memories: prevMemories });
       }
     }
-    const reincarnated = executeReincarnation(save, plan, evolution, yearJump);
+    // 转生落笔前再读一次最新存档：核算若在等待跨世推演期间完成，就把明细一并写入前世记录
+    const latestBeforeRebirth = saveLatestRef.current;
+    const sourceSave =
+      latestBeforeRebirth &&
+      latestBeforeRebirth.id === save.id &&
+      latestBeforeRebirth.state.lifeNumber === prevLife &&
+      latestBeforeRebirth.pendingSettlement
+        ? latestBeforeRebirth
+        : save;
+    const settlement = sourceSave.pendingSettlement ?? buildFallbackSettlement(sourceSave.state);
+    const archiveMem = createPastLifeArchiveMemory(sourceSave.id, sourceSave.state, settlement);
+    void putMemory(archiveMem).then(() => {
+      setMemoryRefreshToken((n) => n + 1);
+      if (hasUsableEmbeddingConfig(apiConfig)) {
+        void embedMemoryItemsInBackground(apiConfig, [archiveMem]).then(() => {
+          setMemoryRefreshToken((n) => n + 1);
+        });
+      }
+    });
+    const reincarnated = executeReincarnation(sourceSave, plan, evolution, yearJump);
     const evolvedNpcs = evolveNpcsForNewLife(reincarnated.npcs, reincarnated.state.lifeNumber);
     const fatedNpcs =
       evolution && !reincarnated.isEnded
@@ -2686,6 +2783,7 @@ export const GamePlay: React.FC<Props> = ({
           open={settlementModalOpen}
           state={save.state}
           settlement={save.pendingSettlement}
+          judging={settlementJudging && save.pendingSettlement.judgedByAi !== true}
           onConfirmNextLife={handleConfirmNextLife}
           evolving={reincarnating}
           onReviewStory={() => setSettlementModalOpen(false)}
