@@ -116,10 +116,25 @@ import {
   shouldAutoConsolidate,
 } from '../services/memoryGraphAi';
 import {
-  compactOldHistoryWithAI,
+  appendMidTermRecap,
+  applyLongTermArchive,
+  archiveMidTermRecapsWithAI,
+  dropMidTermRecapsAfterUndo,
   dropStaleRecapAfterUndo,
-  shouldCompactOldHistory,
+  lifeTurnPairs,
+  midTermResultStillApplicable,
+  shortWindowTurns,
+  shouldArchiveMidTerm,
+  shouldSummarizeMidTerm,
+  summarizeMidTermWithAI,
 } from '../services/historyCompactor';
+import {
+  deleteTurnVector,
+  makeTurnVectorId,
+  putTurnVector,
+  updateTurnVectorEmbedding,
+} from '../services/turnVectorDb';
+import { fetchEmbeddingVector, resolveEmbeddingCredentials } from '../services/memoryRag';
 import { generateLifeEpitaphWithAI } from '../services/lifeEpitaph';
 import {
   isSettlementJudgeAvailable,
@@ -494,7 +509,7 @@ const StoryMessageCard = React.memo(function StoryMessageCard({
                 )}
 
                 {/* Collapsible Memory Recall Insight Pill */}
-                {msg.memoryRecall && msg.memoryRecall.items.length > 0 && (
+                {msg.memoryRecall && (msg.memoryRecall.items.length > 0 || (msg.memoryRecall.excerptCount ?? 0) > 0) && (
                   <div className="font-sans-ui">
                     <button
                       type="button"
@@ -523,6 +538,9 @@ const StoryMessageCard = React.memo(function StoryMessageCard({
                         {msg.memoryRecall.pinnedCount > 0
                           ? `已注入 ${msg.memoryRecall.pinnedCount} 常驻 + ${msg.memoryRecall.recalledCount} 召回`
                           : `已召回 ${msg.memoryRecall.recalledCount} 条记忆`}
+                        {(msg.memoryRecall.excerptCount ?? 0) > 0
+                          ? ` + ${msg.memoryRecall.excerptCount} 段原文`
+                          : ''}
                         {' · '}
                         {msg.memoryRecall.engine === 'vector' ? '向量语义' : '本地词法'}
                       </span>
@@ -543,6 +561,12 @@ const StoryMessageCard = React.memo(function StoryMessageCard({
                             {msg.memoryRecall.fallbackReason}
                           </div>
                         )}
+                        {(msg.memoryRecall.excerpts ?? []).map((ex) => (
+                          <div key={'ex-' + ex.lifeNumber + '-' + ex.turnIndex} className="text-[var(--text-secondary)] break-words">
+                            <span className="text-[var(--accent-gold)]">[第{ex.lifeNumber}世·第{ex.turnIndex}回合原文]</span>{' '}
+                            {ex.excerpt}
+                          </div>
+                        ))}
                         {msg.memoryRecall.items.map((rm) => (
                           <div
                             key={rm.id}
@@ -908,11 +932,10 @@ export const GamePlay: React.FC<Props> = ({
       const recentAssistant = [...workingSave.messages]
         .reverse()
         .find((m) => m.role === 'assistant');
-      const queryText = [
-        actionText,
-        workingSave.state.identity.region,
-        recentAssistant ? recentAssistant.content.slice(0, 180) : '',
-      ]
+      const previousTail = recentAssistant
+        ? stripGameStateForDisplay(recentAssistant.content).replace(/\s+/g, ' ').trim().slice(-220)
+        : '';
+      const queryText = [actionText, workingSave.state.identity.region, previousTail]
         .filter(Boolean)
         .join(' ');
 
@@ -924,6 +947,12 @@ export const GamePlay: React.FC<Props> = ({
         apiConfig,
         relations: turnRelations,
         graphContext: graphCtx,
+        turnRecall: {
+          saveId: workingSave.id,
+          lifeNumber: workingSave.state.lifeNumber,
+          recentTurns: apiConfig.embedding?.recentTurns ?? 6,
+          currentLifeTurnIds: workingSave.messages.filter((m) => m.role === 'assistant').map((m) => m.id),
+        },
       });
       const ragMs = Math.round(performance.now() - ragStartedAt);
 
@@ -1022,6 +1051,7 @@ export const GamePlay: React.FC<Props> = ({
               pinned: retrieval.pinned,
               recalled: retrieval.recalled,
               relationLines: retrieval.relationLines,
+              excerpts: retrieval.excerpts,
             },
             apiConfig.narrativePerson,
             apiConfig.writingStyle,
@@ -1321,6 +1351,12 @@ export const GamePlay: React.FC<Props> = ({
         newMemories: persistedMemories,
         died: Boolean(applied.triggeredReincarnation) || Boolean(updatedSave.pendingSettlement),
       });
+      storeTurnExcerptInBackground(
+        updatedSave,
+        aiMessageId,
+        isOpening ? '' : actionText,
+        parsed.narrative || ''
+      );
       // 大跨度时间流逝：后台静默推演在世 NPC，不阻塞本回合正文阅读。
       const yearsPassed = ageGain;
       if (
@@ -1560,23 +1596,102 @@ export const GamePlay: React.FC<Props> = ({
         // 静默
       });
 
-    if (shouldCompactOldHistory(settled)) {
-      void compactOldHistoryWithAI({ save: settled, apiConfig })
-        .then((res) => {
-          if (!res || !valid()) return;
-          const latest = saveLatestRef.current;
-          if (!latest) return;
-          commitBackgroundSave({
-            ...latest,
-            aiStoryRecap: res.recap,
-            aiRecapUpToTurnCount: res.upToTurnCount,
-            updatedAt: Date.now(),
-          });
-        })
-        .catch(() => {
-          // 继续使用本地摘要
-        });
+    if (shouldSummarizeMidTerm(settled, shortWindowTurns(apiConfig))) {
+      void runMidTermSummary(settled, false);
+    } else if (shouldArchiveMidTerm(settled)) {
+      void runLongTermArchive(settled);
     }
+  };
+
+  const midTermInFlightRef = useRef<Set<string>>(new Set());
+  const archiveInFlightRef = useRef<Set<string>>(new Set());
+
+  /** 后台把刚滚出短期窗口的旧回合压成中期摘要；不阻塞正文，失败静默 */
+  const runMidTermSummary = async (source: SaveSlot, manual: boolean): Promise<boolean> => {
+    const saveId = source.id;
+    const life = source.state.lifeNumber;
+    const key = saveId + ':' + life;
+    if (midTermInFlightRef.current.has(key)) return false;
+    midTermInFlightRef.current.add(key);
+    try {
+      const res = await summarizeMidTermWithAI({ save: source, apiConfig, manual });
+      if (!res) return false;
+      if (!mountedRef.current || saveIdRef.current !== saveId) return false;
+      const latest = saveLatestRef.current;
+      if (!latest || latest.id !== saveId) return false;
+      const windowTurns = shortWindowTurns(apiConfig);
+      if (!midTermResultStillApplicable(latest, res, windowTurns)) return false;
+      const next: SaveSlot = {
+        ...latest,
+        midTermRecaps: appendMidTermRecap(latest, res.entry),
+        updatedAt: Date.now(),
+      };
+      commitBackgroundSave(next);
+      if (shouldArchiveMidTerm(next)) void runLongTermArchive(next);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      midTermInFlightRef.current.delete(key);
+    }
+  };
+
+  /** 中期摘要满 15 条时，后台把最早 10 条并入长期前情；失败则保留中期摘要 */
+  const runLongTermArchive = async (source: SaveSlot): Promise<void> => {
+    const saveId = source.id;
+    const life = source.state.lifeNumber;
+    const key = saveId + ':' + life;
+    if (archiveInFlightRef.current.has(key)) return;
+    archiveInFlightRef.current.add(key);
+    try {
+      const res = await archiveMidTermRecapsWithAI({ save: source, apiConfig });
+      if (!res) return;
+      if (!mountedRef.current || saveIdRef.current !== saveId) return;
+      const latest = saveLatestRef.current;
+      if (!latest || latest.id !== saveId) return;
+      const patch = applyLongTermArchive(latest, res);
+      if (!patch) return;
+      commitBackgroundSave({ ...latest, ...patch, updatedAt: Date.now() });
+    } catch {
+      // 保留中期摘要
+    } finally {
+      archiveInFlightRef.current.delete(key);
+    }
+  };
+
+  /** 回合结算后后台保存本回合原文切片并向量化；失败保留文本，供词法兜底 */
+  const storeTurnExcerptInBackground = (settled: SaveSlot, turnId: string, actionText: string, narrative: string) => {
+    const saveId = settled.id;
+    const life = settled.state.lifeNumber;
+    const pairs = lifeTurnPairs(settled.messages);
+    const found = pairs.find((p) => p.turnId === turnId);
+    if (!found) return;
+    const excerpt = (narrative ? narrative : found.narrative).trim();
+    const cleaned = excerpt.replace(/\s+/g, ' ').trim().slice(0, 900);
+    if (!cleaned) return;
+    void (async () => {
+      try {
+        if (!backgroundTurnStillValid(saveId, life, turnId)) return;
+        const stored = await putTurnVector({
+          id: makeTurnVectorId(saveId, turnId),
+          saveId,
+          turnId,
+          lifeNumber: life,
+          turnIndex: found.turnIndex,
+          action: (actionText || found.action || '').slice(0, 120),
+          excerpt: cleaned,
+          embedding: null,
+          embeddingModel: null,
+          createdAt: Date.now(),
+        });
+        if (!stored || !hasUsableEmbeddingConfig(apiConfig)) return;
+        const vec = await fetchEmbeddingVector(apiConfig, cleaned, 15000);
+        if (!backgroundTurnStillValid(saveId, life, turnId)) return;
+        await updateTurnVectorEmbedding(saveId, turnId, vec, resolveEmbeddingCredentials(apiConfig).model.trim());
+      } catch {
+        // 保留文本，检索时走词法
+      }
+    })();
   };
 
   const settlementJudgeInFlightRef = useRef<Set<string>>(new Set());
@@ -1781,10 +1896,14 @@ export const GamePlay: React.FC<Props> = ({
       aiStoryRecap: base.aiStoryRecap,
       aiRecapUpToTurnCount: base.aiRecapUpToTurnCount,
     });
+    const segmented = dropMidTermRecapsAfterUndo(base, remainingMessages, turnId);
     const patch: Partial<SaveSlot> = {
       hiddenThreads: rollbackHiddenThreadsByTurnId(base.hiddenThreads, turnId),
       aiStoryRecap: recap.aiStoryRecap,
       aiRecapUpToTurnCount: recap.aiRecapUpToTurnCount,
+      midTermRecaps: segmented.midTermRecaps,
+      longTermRecap: segmented.longTermRecap,
+      longTermRecapToTurn: segmented.longTermRecapToTurn,
     };
     if (typeof base.lastDirectorTurnCount === 'number' && base.lastDirectorTurnCount > remainingTurns) {
       patch.lastDirectorTurnCount = remainingTurns;
@@ -1825,6 +1944,7 @@ export const GamePlay: React.FC<Props> = ({
       updatedAt: Date.now(),
     });
     await rollbackTurnMemories(undoneTurnId);
+    if (undoneTurnId) void deleteTurnVector(save.id, undoneTurnId);
   };
 
   const handleRegenerate = async () => {
@@ -1870,6 +1990,7 @@ export const GamePlay: React.FC<Props> = ({
     onUpdateSave(rolledBack);
     // 先回滚旧回合记忆，再生成新回合写入新记忆
     await rollbackTurnMemories(replacedTurnId);
+    if (replacedTurnId) void deleteTurnVector(save.id, replacedTurnId);
     void runTurn(rolledBack, actionToReplay, wasOpening);
   };
 
@@ -2672,6 +2793,15 @@ export const GamePlay: React.FC<Props> = ({
         refreshToken={memoryRefreshToken}
         onClose={() => setMemoryDrawerOpen(false)}
         onMemoriesChanged={() => setMemoryRefreshToken((n) => n + 1)}
+        save={save}
+        getLatestSave={() => saveLatestRef.current}
+        onPatchSave={(saveId, patch) => {
+          const latest = saveLatestRef.current;
+          if (!latest || latest.id !== saveId) return;
+          const resolved = typeof patch === 'function' ? patch(latest) : patch;
+          if (!resolved) return;
+          commitBackgroundSave({ ...latest, ...resolved, updatedAt: Date.now() });
+        }}
       />
 
       {/* NPC Book & Portrait Drawer */}

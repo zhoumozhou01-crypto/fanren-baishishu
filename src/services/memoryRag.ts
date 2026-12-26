@@ -21,8 +21,10 @@ import type {
   MemoryCategory,
   MemoryItem,
   MemoryRecallSnapshot,
+  RecalledTurnExcerpt,
   SettlementData,
 } from '../types/game';
+import { getTurnVectorsBySaveId, type TurnVectorRecord } from './turnVectorDb';
 
 export interface EmbeddingPreset {
   id: string;
@@ -365,6 +367,10 @@ export interface MemoryRetrievalResult {
   snapshot: MemoryRecallSnapshot;
   /** 与本回合相关的精简图谱关系链（最多 6 条），注入提示词 */
   relationLines: string[];
+  /** 双路召回：捞回的往昔剧情原文片段（最多 2 段） */
+  excerpts?: RecalledTurnExcerpt[];
+  /** 本回合记忆检索实际得到的查询向量；未请求或失败时为 null */
+  queryVector: number[] | null;
 }
 
 export interface GraphRetrievalInfo {
@@ -410,13 +416,89 @@ function graphBoostFor(item: MemoryItem, expansion: GraphExpansion, ctx: GraphCo
   return best;
 }
 
-export async function retrieveMemoriesForTurn(params: {
+
+export const TURN_EXCERPT_MIN_SCORE = 0.35;
+export const TURN_EXCERPT_TOP_N = 2;
+
+export interface TurnRecallScope {
+  saveId: string;
+  lifeNumber: number;
+  /** 短期原文窗口轮数 */
+  recentTurns: number;
+  /** 当前世仍存在的回合消息 ID，按先后顺序；用于排除最近 recentTurns 轮，并跳过已撤回的记录 */
+  currentLifeTurnIds: string[];
+}
+
+function excerptLexicalScore(query: string, rec: TurnVectorRecord): number {
+  const qTokens = extractTokens(query);
+  if (qTokens.size === 0) return 0;
+  const dTokens = extractTokens((rec.action || '') + ' ' + (rec.excerpt || ''));
+  if (dTokens.size === 0) return 0;
+  let hit = 0;
+  for (const t of qTokens) if (dTokens.has(t)) hit++;
+  return Math.min(1, hit / Math.max(1, Math.min(qTokens.size, 18)));
+}
+
+/** 用已有 queryVector 检索已滚出短期窗口的历史回合原文。失败时返回空数组。 */
+export async function recallTurnExcerpts(
+  scope: TurnRecallScope,
+  queryText: string,
+  queryVector: number[] | null
+): Promise<RecalledTurnExcerpt[]> {
+  try {
+    const rows = await getTurnVectorsBySaveId(scope.saveId);
+    if (rows.length === 0) return [];
+    const ids = scope.currentLifeTurnIds ?? [];
+    const indexById = new Map<string, number>();
+    ids.forEach((id, i) => indexById.set(id, i + 1));
+    const windowStart = ids.length - Math.max(0, scope.recentTurns); // 0-based：下标 >= windowStart 的属于短期窗口
+    const scored: { rec: TurnVectorRecord; score: number; turnIndex: number }[] = [];
+    for (const rec of rows) {
+      if (!rec || typeof rec.excerpt !== 'string' || !rec.excerpt.trim()) continue;
+      let turnIndex = rec.turnIndex;
+      if (rec.lifeNumber === scope.lifeNumber) {
+        const idx = indexById.get(rec.turnId);
+        if (idx === undefined) continue; // 已撤回或不属于当前存档正文
+        if (idx - 1 >= windowStart) continue; // 仍在短期原文窗口内
+        turnIndex = idx;
+      } else if (rec.lifeNumber > scope.lifeNumber) {
+        continue;
+      }
+      let score: number;
+      if (
+        queryVector &&
+        Array.isArray(rec.embedding) &&
+        rec.embedding.length === queryVector.length &&
+        rec.embedding.length > 0
+      ) {
+        score = cosineSimilarity(queryVector, rec.embedding);
+      } else {
+        score = excerptLexicalScore(queryText, rec);
+      }
+      if (score < TURN_EXCERPT_MIN_SCORE) continue;
+      scored.push({ rec, score, turnIndex });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, TURN_EXCERPT_TOP_N).map(({ rec, score, turnIndex }) => ({
+      lifeNumber: rec.lifeNumber,
+      turnIndex,
+      excerpt: rec.excerpt.replace(/\s+/g, ' ').trim().slice(0, 160),
+      score: Number(score.toFixed(3)),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+async function retrieveMemoriesCore(params: {
   memories: MemoryItem[];
   queryText: string;
   currentLifeNumber: number;
   apiConfig: ApiConfig;
   topK?: number;
   includePinnedInSearch?: boolean;
+  /** 传入时，用本回合同一条 queryVector 顺带检索历史回合原文（不再额外请求向量接口） */
+  turnRecall?: TurnRecallScope;
 } & GraphRetrievalInfo): Promise<MemoryRetrievalResult> {
   const { queryText, currentLifeNumber, apiConfig, includePinnedInSearch = false } = params;
   // 已被新进展替代的旧记忆不参与召回，避免新旧事实冲突
@@ -468,6 +550,7 @@ export async function retrieveMemoriesForTurn(params: {
           status: m.status,
         })),
       },
+      queryVector: null,
       relationLines: buildRelationLines(edges, expansion, pinned),
     };
   }
@@ -554,11 +637,34 @@ export async function retrieveMemoriesForTurn(params: {
       recalledCount: recalled.length,
       items: snapshotItems,
     },
+    queryVector,
     relationLines: buildRelationLines(
       edges,
       expansion,
       [...pinned, ...recalled.map((r) => r.item)]
     ),
+  };
+}
+
+
+export async function retrieveMemoriesForTurn(
+  params: Parameters<typeof retrieveMemoriesCore>[0]
+): Promise<MemoryRetrievalResult> {
+  const base = await retrieveMemoriesCore(params);
+  let excerpts: RecalledTurnExcerpt[] = [];
+  if (params.turnRecall) {
+    // 复用记忆检索已经拿到的 queryVector；没有向量时走本地词法，不额外请求向量接口
+    excerpts = await recallTurnExcerpts(params.turnRecall, params.queryText, base.queryVector);
+  }
+  if (excerpts.length === 0) return { ...base, excerpts };
+  return {
+    ...base,
+    excerpts,
+    snapshot: {
+      ...base.snapshot,
+      excerptCount: excerpts.length,
+      excerpts,
+    },
   };
 }
 

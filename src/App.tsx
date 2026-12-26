@@ -26,6 +26,7 @@ import {
 } from './services/otaUpdater';
 import { deleteMemoriesBySaveId } from './services/memoryDb';
 import { deletePortraitsBySaveId } from './services/portraitDb';
+import { deleteTurnVectorsBySaveId } from './services/turnVectorDb';
 import {
   loadApiConfig,
   hydrateSaveSlots,
@@ -250,6 +251,7 @@ export function App() {
     setSaves((prev) => prev.filter((item) => item.id !== id));
     void deleteMemoriesBySaveId(id);
     void deletePortraitsBySaveId(id);
+    void deleteTurnVectorsBySaveId(id);
     if (activeSaveId === id) {
       setActiveSaveId(null);
       setView('lobby');

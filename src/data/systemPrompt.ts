@@ -20,7 +20,7 @@ import { buildWorldYearContext, resolveWorldYear } from '../services/chronicle';
 import { compressOldMessages } from '../services/stateEngine';
 import { buildHiddenThreadsContext } from '../services/hiddenDirector';
 import { stripGameStateForDisplay, stripTrailingChoiceBlock } from '../services/streamParser';
-import type { PastLifeRecord } from '../types/game';
+import type { PastLifeRecord, RecalledTurnExcerpt } from '../types/game';
 
 export interface ChatMessage {
   role: 'user' | 'assistant';
@@ -32,6 +32,8 @@ export interface PromptMemoryContext {
   recalled: ScoredMemoryItem[];
   /** 与本回合相关的精简图谱关系链（最多 6 条） */
   relationLines?: string[];
+  /** 双路召回捞回的往昔剧情原文片段（可选） */
+  excerpts?: RecalledTurnExcerpt[];
 }
 
 /**
@@ -220,12 +222,60 @@ export function buildDynamicContextBlock(
 
   // 旧存档里可能累积了重复的压缩纪要；发送前按原文重建/去重，不改存档
   const localCompressed = compressOldMessages(save, 14);
+  const enhanceOn = dynamicOptions?.backgroundEnhanceEnabled !== false;
   const aiRecap =
-    dynamicOptions?.backgroundEnhanceEnabled !== false && typeof save.aiStoryRecap === 'string'
+    enhanceOn && typeof save.aiStoryRecap === 'string'
       ? save.aiStoryRecap.trim()
       : '';
-  const compressedForPrompt = aiRecap || localCompressed;
-  const compressedLabel = aiRecap ? '本世前情脉络：' : '本世早年压缩纪要：';
+  const lifeNo = s.lifeNumber;
+  const longTerm =
+    enhanceOn && typeof save.longTermRecap === 'string' ? save.longTermRecap.trim() : '';
+  const midTerms = enhanceOn
+    ? (Array.isArray(save.midTermRecaps) ? save.midTermRecaps : [])
+        .filter(
+          (e) =>
+            e &&
+            typeof e.summary === 'string' &&
+            e.summary.trim() &&
+            (typeof e.lifeNumber !== 'number' || e.lifeNumber === lifeNo)
+        )
+        .slice()
+        .sort((a, b) => a.fromTurn - b.fromTurn || a.toTurn - b.toTurn)
+    : [];
+  const segmentedParts: string[] = [];
+  if (longTerm) segmentedParts.push('长期前情大纲：\n' + longTerm);
+  // 旧版前情脉络覆盖的是更早的回合；长期大纲尚未吸收它时继续带上，避免老存档丢掉早年经过
+  const legacyTo =
+    aiRecap && typeof save.aiRecapUpToTurnCount === 'number' ? save.aiRecapUpToTurnCount : 0;
+  const longTermAbsorbedLegacy =
+    Boolean(longTerm) &&
+    typeof save.longTermRecapToTurn === 'number' &&
+    legacyTo > 0 &&
+    save.longTermRecapToTurn >= legacyTo;
+  if (aiRecap && (longTerm || midTerms.length > 0) && !longTermAbsorbedLegacy) {
+    segmentedParts.push('此前前情脉络：\n' + aiRecap);
+  }
+  if (midTerms.length > 0) {
+    segmentedParts.push(
+      '中期分段摘要：\n' +
+        midTerms.map((e) => '第' + e.fromTurn + '~' + e.toTurn + '回合：' + e.summary.trim()).join('\n')
+    );
+  }
+  const useSegmented = segmentedParts.length > 0;
+  const compressedForPrompt = useSegmented ? segmentedParts.join('\n\n') : aiRecap || localCompressed;
+  const compressedLabel = useSegmented ? '本世前情：' : aiRecap ? '本世前情脉络：' : '本世早年压缩纪要：';
+
+  const excerptLines = (memoryContext?.excerpts ?? [])
+    .filter((x) => x && typeof x.excerpt === 'string' && x.excerpt.trim())
+    .slice(0, 2)
+    .map(
+      (x) =>
+        '第' + x.lifeNumber + '世·第' + x.turnIndex + '回合：' + x.excerpt.replace(/\s+/g, ' ').trim().slice(0, 160)
+    );
+  const excerptBlock =
+    excerptLines.length > 0
+      ? '\n\n【检索到的往昔剧情原文片段（防漏细节）】\n' + excerptLines.join('\n')
+      : '';
   const hiddenThreadsBlock = buildHiddenThreadsContext(save.hiddenThreads, s.lifeNumber);
   const worldYear = resolveWorldYear(save);
   const worldYearLine = buildWorldYearContext(worldYear, save.eraChronicles, s.lifeNumber);
@@ -258,7 +308,7 @@ ${karmaText}
 ${pinnedMemoriesText}
 
 ${relationLinesText}【检索到的前尘与当世记忆】
-${recalledMemoriesText}
+${recalledMemoriesText}${excerptBlock}
 
 【信息差铁律】
 NPC 只能基于 public（未标注）记忆、或自己名字列在「仅知情者」中的记忆来行动与说话；标注「仅主角独知」的记忆，其他任何 NPC 在未被告知或未亲眼撞破前都不得知晓、暗示或据此行动。

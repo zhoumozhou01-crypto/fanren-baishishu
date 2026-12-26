@@ -32,7 +32,8 @@ import {
   resolveEmbeddingCredentials,
   retrieveMemoriesForTurn,
 } from '../services/memoryRag';
-import type { ApiConfig, MemoryCategory, MemoryEdge, MemoryItem } from '../types/game';
+import type { ApiConfig, MemoryCategory, MemoryEdge, MemoryItem, SaveSlot } from '../types/game';
+import { MemoryRecapPanel } from './MemoryRecapPanel';
 import { consolidateMemoriesInBackground } from '../services/memoryGraphAi';
 
 interface Props {
@@ -43,6 +44,9 @@ interface Props {
   refreshToken: number;
   onClose: () => void;
   onMemoriesChanged?: () => void;
+  save?: SaveSlot;
+  onPatchSave?: (saveId: string, patch: Partial<SaveSlot> | ((latest: SaveSlot) => Partial<SaveSlot> | null)) => void;
+  getLatestSave?: () => SaveSlot | null;
 }
 
 interface EditorForm {
@@ -72,6 +76,9 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
   refreshToken,
   onClose,
   onMemoriesChanged,
+  save,
+  onPatchSave,
+  getLatestSave,
 }) => {
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -130,7 +137,7 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
     }
   };
 
-  const [vaultView, setVaultView] = useState<'cards' | 'graph'>('cards');
+  const [vaultView, setVaultView] = useState<'cards' | 'graph' | 'recap'>('cards');
   const [relations, setRelations] = useState<MemoryEdge[]>([]);
   const [selectedEntity, setSelectedEntity] = useState<string | null>(null);
 
@@ -496,12 +503,13 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
           <div
             role="tablist"
             aria-label="记忆阁视图切换"
-            className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]"
+            className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]"
           >
             {(
               [
                 ['cards', '记忆卡片'],
                 ['graph', '因果关系网'],
+                ['recap', '本世前情'],
               ] as const
             ).map(([key, label]) => (
               <button
@@ -718,6 +726,16 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
         </div>
 
         </>
+        )}
+
+        {vaultView === 'recap' && save && onPatchSave && getLatestSave && (
+          <MemoryRecapPanel
+            save={save}
+            apiConfig={apiConfig}
+            refreshToken={refreshToken}
+            onPatchSave={onPatchSave}
+            getLatestSave={getLatestSave}
+          />
         )}
 
         {vaultView === 'graph' && (

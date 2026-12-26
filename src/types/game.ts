@@ -255,12 +255,23 @@ export interface MemoryRecallSnapshotItem {
   status: MemoryStatus;
 }
 
+export interface RecalledTurnExcerpt {
+  lifeNumber: number;
+  turnIndex: number;
+  excerpt: string;
+  score: number;
+}
+
 export interface MemoryRecallSnapshot {
   engine: 'vector' | 'lexical';
   fallbackReason?: string;
   pinnedCount: number;
   recalledCount: number;
   items: MemoryRecallSnapshotItem[];
+  /** 本回合捞回的往昔剧情原文片段数（可选，老存档没有） */
+  excerptCount?: number;
+  /** 本回合捞回的往昔剧情原文片段（可选） */
+  excerpts?: RecalledTurnExcerpt[];
 }
 
 export type BackgroundQuality = '普通' | '精良' | '稀有' | '传世';
@@ -695,4 +706,22 @@ export interface SaveSlot {
   aiRecapUpToTurnCount?: number;
   /** 本世已身故、尚未写入前世记录的判词与野史（可选） */
   pendingLifeEpitaph?: { lifeNumber: number; epitaphPoem: string; folkLegend?: string };
+  /** 本世中期分段前情摘要（可选，老存档没有） */
+  midTermRecaps?: MidTermRecapEntry[];
+  /** 本世长期前情大纲（可选，由较早的中期摘要归档浓缩而来） */
+  longTermRecap?: string;
+  /** 长期前情大纲覆盖到的本世回合序号（可选，用于撤回时判断是否需要清空） */
+  longTermRecapToTurn?: number;
+}
+
+/** 中期分段前情摘要：把刚滚出短期原文窗口的若干旧回合压成一条 */
+export interface MidTermRecapEntry {
+  id: string;
+  lifeNumber: number;
+  fromTurn: number;
+  toTurn: number;
+  summary: string;
+  createdAt: number;
+  /** 该摘要覆盖的回合消息 ID（可选，撤回时精确判断） */
+  turnIds?: string[];
 }
