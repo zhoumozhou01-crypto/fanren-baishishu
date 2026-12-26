@@ -18,7 +18,7 @@ import {
   getAffinityTier,
 } from '../services/npcBook';
 import { resolveImageGenConfig } from '../services/imageGenClient';
-import { npcPortraitKey, protagonistPortraitKey, type PortraitRecord } from '../services/portraitDb';
+import { npcPortraitKey, portraitLightboxSrc, protagonistPortraitKey, type PortraitRecord } from '../services/portraitDb';
 import type { ApiConfig, CharacterState, NpcProfile, NpcStatus } from '../types/game';
 import { AncientCorners } from './AncientDecor';
 import { AncientSilhouette, PortraitLightbox, PortraitPromptModal } from './PortraitPromptModal';
@@ -235,7 +235,7 @@ export const NpcBookDrawer: React.FC<Props> = ({
                     onClick={(e) => {
                       e.stopPropagation();
                       setLightbox({
-                        src: heroPortrait.dataUrl,
+                        src: portraitLightboxSrc(heroPortrait) ?? heroPortrait.dataUrl,
                         title: `第 ${state.lifeNumber} 世 · ${state.identity.name}`,
                       });
                     }}
@@ -365,7 +365,7 @@ export const NpcBookDrawer: React.FC<Props> = ({
                             data-testid="npc-portrait-img-btn"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setLightbox({ src: portrait.dataUrl, title: `${npc.name} · ${npc.title}` });
+                              setLightbox({ src: portraitLightboxSrc(portrait) ?? portrait.dataUrl, title: `${npc.name} · ${npc.title}` });
                             }}
                             className="shrink-0 w-[68px] h-[90px] rounded-xl overflow-hidden border border-[var(--accent-gold-border)] shadow-xs"
                           >
@@ -616,6 +616,7 @@ export const NpcBookDrawer: React.FC<Props> = ({
               bytes: res.bytes,
               isExternalUrl: res.isExternalUrl,
               updatedAt: Date.now(),
+              ...(res.originalDataUrl ? { originalDataUrl: res.originalDataUrl } : {}),
             },
             promptTarget.npcId
           );

@@ -94,6 +94,7 @@ import {
 import {
   getPortraitsBySaveId,
   protagonistPortraitKey,
+  portraitLightboxSrc,
   putPortrait,
   type PortraitRecord,
 } from '../services/portraitDb';
@@ -2081,6 +2082,7 @@ export const GamePlay: React.FC<Props> = ({
         achievementStore={achievementStore}
         codexStore={codexStore}
         protagonistPortraitUrl={portraits[protagonistPortraitKey(save.id, save.state.lifeNumber)]?.dataUrl ?? null}
+        protagonistPortraitLightboxUrl={portraitLightboxSrc(portraits[protagonistPortraitKey(save.id, save.state.lifeNumber)])}
         npcCount={npcCount}
         onClose={() => setDrawerOpen(false)}
         onUpdateState={handleManualStateUpdate}

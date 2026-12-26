@@ -45,6 +45,8 @@ interface Props {
   achievementStore?: AchievementStore;
   codexStore?: CodexStore;
   protagonistPortraitUrl?: string | null;
+  /** 点开大图时显示的图片（有原图时为原图）；未提供时用 protagonistPortraitUrl */
+  protagonistPortraitLightboxUrl?: string | null;
   npcCount?: number;
   onClose: () => void;
   onUpdateState: (next: CharacterState) => void;
@@ -63,6 +65,7 @@ export const AttributesDrawer: React.FC<Props> = ({
   achievementStore = { unlocked: {} },
   codexStore = { entries: {} },
   protagonistPortraitUrl,
+  protagonistPortraitLightboxUrl,
   npcCount = 0,
   onClose,
   onUpdateState,
@@ -929,7 +932,7 @@ export const AttributesDrawer: React.FC<Props> = ({
         </div>
       </div>
       <PortraitLightbox
-        src={portraitLightboxOpen && protagonistPortraitUrl ? protagonistPortraitUrl : null}
+        src={portraitLightboxOpen ? (protagonistPortraitLightboxUrl || protagonistPortraitUrl || null) : null}
         title={`第 ${s.lifeNumber} 世 · ${s.identity.name}`}
         onClose={() => setPortraitLightboxOpen(false)}
       />

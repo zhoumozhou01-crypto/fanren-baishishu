@@ -160,15 +160,30 @@ async function compressDataUrlOrBlob(
   }
 }
 
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(reader.error ?? new Error('读取原图失败'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/** 原图与压缩图完全相同时不必重复保存 */
+function pickOriginal(original: string | undefined, compressed: string): string | undefined {
+  if (!original || !original.startsWith('data:image/')) return undefined;
+  return original === compressed ? undefined : original;
+}
+
 async function normalizeAndCompressResult(raw: {
   b64?: string;
   url?: string;
-}): Promise<{ dataUrl: string; mimeType: string; bytes: number; isExternalUrl: boolean }> {
+}): Promise<{ dataUrl: string; mimeType: string; bytes: number; isExternalUrl: boolean; originalDataUrl?: string }> {
   if (raw.b64) {
     const src = raw.b64.startsWith('data:image/') ? raw.b64 : `data:image/png;base64,${raw.b64}`;
     try {
       const c = await compressDataUrlOrBlob(src, 512);
-      return { ...c, isExternalUrl: false };
+      return { ...c, isExternalUrl: false, originalDataUrl: pickOriginal(src, c.dataUrl) };
     } catch {
       return { dataUrl: src, mimeType: 'image/png', bytes: dataUrlByteSize(src), isExternalUrl: false };
     }
@@ -179,7 +194,14 @@ async function normalizeAndCompressResult(raw: {
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const blob = await res.blob();
       const c = await compressDataUrlOrBlob(blob, 512);
-      return { ...c, isExternalUrl: false };
+      // 原图只用于点开大图；读取失败不影响压缩图与生成流程
+      let original: string | undefined;
+      try {
+        original = pickOriginal(await blobToDataUrl(blob), c.dataUrl);
+      } catch {
+        original = undefined;
+      }
+      return { ...c, isExternalUrl: false, originalDataUrl: original };
     } catch {
       // CORS 无法抓取时优雅回退直存 URL，不报错崩溃
       return { dataUrl: raw.url, mimeType: 'url', bytes: raw.url.length, isExternalUrl: true };
@@ -232,6 +254,8 @@ export interface GeneratedPortraitResult {
   bytes: number;
   isExternalUrl: boolean;
   durationMs: number;
+  /** 生图接口返回的原图（未缩小、未降质），仅用于点开大图；旧记录或外链回退时没有 */
+  originalDataUrl?: string;
 }
 
 export async function generatePortraitImage(
