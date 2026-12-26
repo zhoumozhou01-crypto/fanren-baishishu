@@ -29,6 +29,7 @@ import { appendFormatReminder, buildChatMessages, buildSystemPrompt } from '../d
 import ClickSpark from './reactbits/ClickSpark';
 import {
   evaluateAchievements,
+  claimUnlockedAchievementRewards,
   type AchievementStore,
 } from '../services/achievements';
 import { audioEngine } from '../services/audioEngine';
@@ -86,6 +87,7 @@ import { NpcBookDrawer } from './NpcBookDrawer';
 import {
   ageLivingNpcs,
   ageNpcsForYearJump,
+  reconcileNpcLifespanForYearJump,
   applyNpcUpdates,
   collectNpcIdsWithExplicitAge,
   evolveNpcsForNewLife,
@@ -1254,6 +1256,7 @@ export const GamePlay: React.FC<Props> = ({
         content: parsed.narrative,
         timestamp: Date.now(),
         stateSnapshotBefore: snapshotBefore,
+        claimedAchievementIdsBefore: [...(workingSave.claimedAchievementIds ?? [])],
         worldYearBefore: prevWorldYear,
         deltas: applied.deltas,
         highlightEvent: parsed.payload?.highlightEvent ?? null,
@@ -1931,11 +1934,15 @@ export const GamePlay: React.FC<Props> = ({
     const last = msgs[msgs.length - 1];
     let restoredState = save.state;
     let restoredYear = resolveWorldYear(save);
+    let restoredClaimedAchievements: string[] | null = null;
     const undoneTurnId: string | null = last.role === 'assistant' ? last.id : null;
     if (last.role === 'assistant') {
       if (last.stateSnapshotBefore) restoredState = last.stateSnapshotBefore;
       if (typeof last.worldYearBefore === 'number' && Number.isFinite(last.worldYearBefore)) {
         restoredYear = Math.round(last.worldYearBefore);
+      }
+      if (Array.isArray(last.claimedAchievementIdsBefore)) {
+        restoredClaimedAchievements = [...last.claimedAchievementIdsBefore];
       }
       msgs.pop();
       if (msgs.length > 0 && msgs[msgs.length - 1].role === 'user') {
@@ -1946,6 +1953,7 @@ export const GamePlay: React.FC<Props> = ({
     }
     onUpdateSave({
       ...save,
+      ...(restoredClaimedAchievements ? { claimedAchievementIds: restoredClaimedAchievements } : {}),
       state: restoredState,
       worldYear: restoredYear,
       messages: msgs,
@@ -1967,12 +1975,16 @@ export const GamePlay: React.FC<Props> = ({
     let restoredYear = resolveWorldYear(save);
     let actionToReplay = '';
     let wasOpening = false;
+    let restoredClaimedAchievements: string[] | null = null;
     const replacedTurnId: string | null = last.role === 'assistant' ? last.id : null;
 
     if (last.role === 'assistant') {
       if (last.stateSnapshotBefore) restoredState = last.stateSnapshotBefore;
       if (typeof last.worldYearBefore === 'number' && Number.isFinite(last.worldYearBefore)) {
         restoredYear = Math.round(last.worldYearBefore);
+      }
+      if (Array.isArray(last.claimedAchievementIdsBefore)) {
+        restoredClaimedAchievements = [...last.claimedAchievementIdsBefore];
       }
       actionToReplay = last.rawAction || '';
       msgs.pop();
@@ -1990,6 +2002,7 @@ export const GamePlay: React.FC<Props> = ({
     if (!actionToReplay) return;
     const rolledBack: SaveSlot = {
       ...save,
+      ...(restoredClaimedAchievements ? { claimedAchievementIds: restoredClaimedAchievements } : {}),
       state: restoredState,
       worldYear: restoredYear,
       messages: msgs,
@@ -2092,7 +2105,7 @@ export const GamePlay: React.FC<Props> = ({
     let evolution: Awaited<ReturnType<typeof runCrossLifeEvolution>> | null = null;
     let yearJump: number | undefined;
     if (save.state.lifeNumber < 100) {
-      yearJump = computeYearJumpForNewLife();
+      yearJump = computeYearJumpForNewLife(plan.singleLifeOptions);
       const nextWorldYearPlanned = resolveWorldYear(save) + yearJump;
       let prevMemories: Awaited<ReturnType<typeof getMemoriesBySaveId>> = [];
       try {
@@ -2132,7 +2145,7 @@ export const GamePlay: React.FC<Props> = ({
       }
     });
     const reincarnated = executeReincarnation(sourceSave, plan, evolution, yearJump);
-    const evolvedNpcs = evolveNpcsForNewLife(reincarnated.npcs, reincarnated.state.lifeNumber);
+    const evolvedNpcs = evolveNpcsForNewLife(reincarnated.npcs, reincarnated.state.lifeNumber, yearJump);
     const fatedNpcs =
       evolution && !reincarnated.isEnded
         ? applyCrossLifeNpcFates(
@@ -2147,11 +2160,17 @@ export const GamePlay: React.FC<Props> = ({
     const nextSaveBase: SaveSlot = {
       ...reincarnated,
       worldEvents: archiveEventsForNewLife(reincarnated.worldEvents),
-      // 跨世跨越的年月里，仍在世且记录了年龄的故人同步长岁（纯本地）
+      // 跨世跨越的年月里，仍在世且记录了年龄的故人同步长岁（纯本地）；
+      // 再按本次跨越年数校正生死：几年后凡人故人多半仍在，百余年后凡人与低重通灵按寿元老死
       npcs: reincarnated.isEnded
         ? fatedNpcs
         : archivePastLifeAffinityForNewLife(
-            ageNpcsForYearJump(fatedNpcs, crossLifeYears),
+            reconcileNpcLifespanForYearJump(
+              sourceSave.npcs,
+              ageNpcsForYearJump(fatedNpcs, crossLifeYears),
+              crossLifeYears,
+              reincarnated.state.lifeNumber
+            ),
             reincarnated.state.lifeNumber
           ),
     };
@@ -2230,7 +2249,7 @@ export const GamePlay: React.FC<Props> = ({
               </span>
               {achievementToast.totalPoints > 0 && (
                 <span className="text-[10px] font-bold text-[var(--accent-jade)] shrink-0">
-                  +{achievementToast.totalPoints} 点
+                  轮回点数 +{achievementToast.totalPoints}
                 </span>
               )}
             </div>
@@ -2860,6 +2879,12 @@ export const GamePlay: React.FC<Props> = ({
         pastLives={save.pastLives}
         worldYear={worldYear}
         achievementStore={achievementStore}
+        claimedAchievementIds={save.claimedAchievementIds ?? []}
+        onClaimAchievementRewards={() => {
+          const latest = saveLatestRef.current ?? save;
+          const res = claimUnlockedAchievementRewards(latest, achievementStoreRef.current);
+          if (res.points > 0) onUpdateSave(res.save);
+        }}
         codexStore={codexStore}
         protagonistPortraitUrl={portraits[protagonistPortraitKey(save.id, save.state.lifeNumber)]?.dataUrl ?? null}
         protagonistPortraitLightboxUrl={portraitLightboxSrc(portraits[protagonistPortraitKey(save.id, save.state.lifeNumber)])}

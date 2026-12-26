@@ -68,11 +68,31 @@ export const ReincarnationModal: React.FC<Props> = ({
   const [traits, setTraits] = useState<string[]>([...state.heritage.traits]);
   const [singleOpts, setSingleOpts] = useState<string[]>([]);
   const [singleNotes, setSingleNotes] = useState('');
+  const [imprintPick, setImprintPick] = useState<string | null>(null);
   const [backupDone, setBackupDone] = useState(false);
 
   // 前世终局境界：决定「前世修为继承」能否购买，以及各档起步境界预览
   const prevRealm = state.realm;
   const canInheritRealm = hasInheritableRealm(prevRealm);
+
+  // 上一世可刻印的功法 / 秘术 / 百艺（随身物不可刻印），同名只列一次
+  const imprintableSkills = useMemo(() => {
+    const seen = new Set<string>();
+    return (state.skills ?? []).filter((sk) => {
+      if (!sk || sk.category === '随身物') return false;
+      if (sk.category !== '功法' && sk.category !== '秘术' && sk.category !== '百艺') return false;
+      const name = (sk.name || '').trim();
+      if (!name || seen.has(name)) return false;
+      seen.add(name);
+      return true;
+    });
+  }, [state.skills]);
+  const canImprint = imprintableSkills.length > 0;
+  const imprintSelected = singleOpts.some((id) => id.startsWith('imprint_art'));
+  const chosenImprintSkill =
+    imprintPick && imprintableSkills.some((sk) => sk.name.trim() === imprintPick)
+      ? imprintPick
+      : (imprintableSkills[0]?.name.trim() ?? null);
 
   const spent = useMemo(() => {
     let total = 0;
@@ -93,14 +113,18 @@ export const ReincarnationModal: React.FC<Props> = ({
     for (const id of singleOpts) {
       // 前世无可继承修为时，修为继承档即使曾被选中也不计费
       if (!canInheritRealm && isRealmInheritOption(id)) continue;
+      // 前世没有可刻印的功法/百艺时，刻印档不计费
+      if (!canImprint && id.startsWith('imprint_art')) continue;
       total += SINGLE_LIFE_OPTIONS.find((o) => o.id === id)?.cost ?? 0;
     }
     return total;
-  }, [aptIdx, compIdx, bloodIdx, traits, singleOpts, state.heritage, canInheritRealm]);
+  }, [aptIdx, compIdx, bloodIdx, traits, singleOpts, state.heritage, canInheritRealm, canImprint]);
 
-  const purchasedSingleOpts = canInheritRealm
-    ? singleOpts
-    : singleOpts.filter((id) => !isRealmInheritOption(id));
+  const purchasedSingleOpts = singleOpts.filter(
+    (id) =>
+      (canInheritRealm || !isRealmInheritOption(id)) &&
+      (canImprint || !id.startsWith('imprint_art'))
+  );
   const highBirthSelected = singleOpts.some((id) =>
     (HIGH_BIRTH_OPTION_IDS as readonly string[]).includes(id)
   );
@@ -143,7 +167,7 @@ export const ReincarnationModal: React.FC<Props> = ({
   };
 
   const selectSingleTier = (
-    groupId: 'region_bias' | 'imprint_art' | 'realm_inherit',
+    groupId: 'region_bias' | 'imprint_art' | 'realm_inherit' | 'time_jump',
     tierId: string,
     cost: number
   ) => {
@@ -152,6 +176,7 @@ export const ReincarnationModal: React.FC<Props> = ({
       return;
     }
     if (groupId === 'realm_inherit' && !canInheritRealm) return;
+    if (groupId === 'imprint_art' && !canImprint) return;
     const group = SINGLE_LIFE_TIER_GROUPS.find((g) => g.id === groupId);
     const groupIds = new Set(group?.tiers.map((t) => t.id) ?? []);
     const currentInGroup = singleOpts.find((x) => groupIds.has(x));
@@ -505,7 +530,9 @@ export const ReincarnationModal: React.FC<Props> = ({
               {SINGLE_LIFE_TIER_GROUPS.map((group) => {
                 const groupIds = new Set(group.tiers.map((t) => t.id));
                 const inheritBlocked = group.id === 'realm_inherit' && !canInheritRealm;
-                const activeId = inheritBlocked ? undefined : singleOpts.find((id) => groupIds.has(id));
+                const imprintBlocked = group.id === 'imprint_art' && !canImprint;
+                const groupBlocked = inheritBlocked || imprintBlocked;
+                const activeId = groupBlocked ? undefined : singleOpts.find((id) => groupIds.has(id));
                 const activeCost = activeId
                   ? (group.tiers.find((t) => t.id === activeId)?.cost ?? 0)
                   : 0;
@@ -539,10 +566,18 @@ export const ReincarnationModal: React.FC<Props> = ({
                           : '前世终局修为：' + prevRealm + '。各档起步境界如下，绝不超过前世。'}
                       </p>
                     )}
+                    {imprintBlocked && (
+                      <p
+                        data-testid="imprint-empty-hint"
+                        className="text-[11px] leading-relaxed mb-2 break-words text-[var(--accent-cinnabar,#c4362c)]"
+                      >
+                        前世未习功法/百艺，暂无可刻印条目
+                      </p>
+                    )}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                       {group.tiers.map((tier) => {
                         const selected = activeId === tier.id;
-                        const canSelect = !inheritBlocked && (selected || remaining + activeCost >= tier.cost);
+                        const canSelect = !groupBlocked && (selected || remaining + activeCost >= tier.cost);
                         const inheritPreview =
                           group.id === 'realm_inherit' && !inheritBlocked
                             ? computeInheritedRealm(prevRealm, tier.id)
@@ -559,7 +594,7 @@ export const ReincarnationModal: React.FC<Props> = ({
                             disabled={!canSelect}
                             onClick={() => selectSingleTier(group.id, tier.id, tier.cost)}
                             className={`min-w-0 px-2.5 py-2 rounded-lg border text-left transition flex items-center justify-between gap-2 ${
-                              inheritBlocked ? 'opacity-45 cursor-not-allowed' : ''
+                              groupBlocked ? 'opacity-45 cursor-not-allowed' : ''
                             } ${
                               selected
                                 ? 'border-[var(--accent-jade)] bg-[var(--accent-jade-soft)]'
@@ -597,6 +632,37 @@ export const ReincarnationModal: React.FC<Props> = ({
                         );
                       })}
                     </div>
+                    {group.id === 'imprint_art' && !imprintBlocked && activeId && (
+                      <div className="mt-2.5 min-w-0" data-testid="imprint-skill-picker">
+                        <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed mb-1.5 break-words">
+                          点选 1 门前世功法 / 秘术 / 百艺，作为本世深度刻印：
+                        </p>
+                        <div className="flex flex-wrap gap-1.5 min-w-0">
+                          {imprintableSkills.map((sk) => {
+                            const name = sk.name.trim();
+                            const picked = chosenImprintSkill === name;
+                            return (
+                              <button
+                                key={name}
+                                type="button"
+                                data-imprint-skill={name}
+                                aria-pressed={picked}
+                                onClick={() => setImprintPick(name)}
+                                className={
+                                  'max-w-full px-2.5 py-1 rounded-full border text-[11px] leading-snug break-words text-left transition ' +
+                                  (picked
+                                    ? 'border-[var(--accent-jade)] bg-[var(--accent-jade-soft)] text-[var(--text-primary)] font-semibold'
+                                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]')
+                                }
+                              >
+                                {name}
+                                <span className="ml-1 text-[10px] text-[var(--text-muted)]">{sk.category}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -676,6 +742,9 @@ export const ReincarnationModal: React.FC<Props> = ({
                   traits,
                   singleLifeOptions: purchasedSingleOpts,
                   singleLifeNotes: singleNotes,
+                  ...(purchasedSingleOpts.some((id) => id.startsWith('imprint_art')) && chosenImprintSkill
+                    ? { imprintedSkillName: chosenImprintSkill }
+                    : {}),
                   remainingPoints: remaining,
                 });
               }}

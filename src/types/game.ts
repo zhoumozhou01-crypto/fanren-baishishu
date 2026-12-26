@@ -321,6 +321,8 @@ export interface ReincarnationHeritage {
   traits: string[];
   activeSingleLifeOptions: string[];
   singleLifeNotes?: string;
+  /** 本世深度刻印的前世功法 / 秘术 / 百艺名称（可选，老存档没有） */
+  imprintedSkillName?: string;
 }
 
 export interface IdentityInfo {
@@ -616,6 +618,8 @@ export interface StoryMessage {
   content: string;
   timestamp: number;
   stateSnapshotBefore?: CharacterState;
+  /** 本回合开始前该存档已领取点数的成就 ID 快照（用于撤回/重生成同步回滚，可选） */
+  claimedAchievementIdsBefore?: string[];
   /** 本回合前的九州纪年快照（用于撤回/重生成同步回滚） */
   worldYearBefore?: number;
   deltas?: StateDeltaPill[];

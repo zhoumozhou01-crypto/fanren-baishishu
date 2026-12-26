@@ -305,7 +305,11 @@ ${skillsText}
 ${karmaText}
 本世开局背景：${s.openingBackground}${(() => {
   const directive = buildRebirthCustomizationDirective(s);
-  return directive ? '\n\n' + directive : '';
+  const imprinted = (s.heritage.imprintedSkillName ?? '').trim();
+  const imprintLine = imprinted
+    ? '\n\n【本世功法深度刻印】本世重点刻印了前世的「' + imprinted + '」。此门已以【百世书深度刻印·重修倍速】烙入神魂，主角重修此功法 / 百艺时进境倍速、触类旁通；请在剧情中体现这份深刻感悟，但重修仍须修为与条件达标，不可凭空直接大成。'
+    : '';
+  return (directive ? '\n\n' + directive : '') + imprintLine;
 })()}
 
 【常驻核心记忆】

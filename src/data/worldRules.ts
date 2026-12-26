@@ -47,7 +47,7 @@ export interface DestinyTrait {
   desc: string;
 }
 
-export const MAX_DESTINY_TRAITS = 5;
+export const MAX_DESTINY_TRAITS = 6;
 
 export const DESTINY_TRAITS: DestinyTrait[] = [
   { id: 'cangfeng', name: '藏锋敛息', cost: 60, desc: '隐匿修为与杀机，高一两重修士亦难看穿底细。' },
@@ -58,6 +58,10 @@ export const DESTINY_TRAITS: DestinyTrait[] = [
   { id: 'daoxin', name: '道心如磐', cost: 180, desc: '心志坚如磐石，结丹死关与心魔大劫抗性极强。' },
   { id: 'niming', name: '逆命一搏', cost: 220, desc: '绝境死战时可燃烧潜能爆发，一线生机化险为夷。' },
   { id: 'wuxing', name: '先天五行亲和', cost: 300, desc: '金木水火土五行灵气无碍运转，兼修诸法无冲突。' },
+  { id: 'jueshi', name: '绝世容颜', cost: 90, desc: '容貌气质出众，初见路人与宗门修士更易心生好感，但也容易招致觊觎与是非。' },
+  { id: 'jucai', name: '商贾奇才', cost: 110, desc: '眼光毒辣擅辨真伪与行情，坊市捡漏、交易议价与经营产业收益显著提升。' },
+  { id: 'fuyuan', name: '福缘深厚', cost: 240, desc: '冥冥中常遇隐秘线索与漏网机缘，探险逢凶化吉的概率提升。' },
+  { id: 'zhanhun', name: '天生战骨', cost: 260, desc: '斗法直觉敏锐、越战越勇，临阵破绽捕捉与同阶搏杀占尽先机。' },
 ];
 
 export interface SingleLifeOption {
@@ -65,12 +69,12 @@ export interface SingleLifeOption {
   name: string;
   cost: number;
   desc: string;
-  groupId?: 'region_bias' | 'imprint_art' | 'realm_inherit';
+  groupId?: 'region_bias' | 'imprint_art' | 'realm_inherit' | 'time_jump';
   tierLabel?: string;
 }
 
 export interface SingleLifeTierGroup {
-  id: 'region_bias' | 'imprint_art' | 'realm_inherit';
+  id: 'region_bias' | 'imprint_art' | 'realm_inherit' | 'time_jump';
   name: string;
   desc: string;
   tiers: SingleLifeOption[];
@@ -228,6 +232,29 @@ export const SINGLE_LIFE_TIER_GROUPS: SingleLifeTierGroup[] = [
         name: '前世修为继承·完整继承前世修为',
         cost: 450,
         desc: '耗费巨额轮回点数，新一世直接完整承接上一世终局修为境界（对应寿元与气血上限同步提升）。',
+      },
+    ],
+  },
+  {
+    id: 'time_jump',
+    name: '转生时间锚定',
+    desc: '指定前世陨落与新一世降生之间相隔的岁月（两档单选，可再次点击取消；不选则照常随机跨越 30~80 年）。',
+    tiers: [
+      {
+        id: 'time_jump_short',
+        groupId: 'time_jump',
+        tierLabel: '紧随其后 · 3~10 年后',
+        name: '转生时间锚定·紧随其后（3~10 年后）',
+        cost: 30,
+        desc: '趁凡人故人犹在、仇家未远或前世遗产尚温，立即再入轮回。',
+      },
+      {
+        id: 'time_jump_long',
+        groupId: 'time_jump',
+        tierLabel: '避世沧桑 · 150~300 年后',
+        name: '转生时间锚定·避世沧桑（150~300 年后）',
+        cost: 30,
+        desc: '蛰伏漫长岁月，避开金丹/灵台大敌锋芒，坐看沧海桑田与灵药成珍。',
       },
     ],
   },

@@ -14,6 +14,10 @@ interface PanelProps {
   store: AchievementStore;
   codexStore?: CodexStore;
   defaultView?: 'achievements' | 'codex';
+  /** 当前存档已领取点数的成就；不传则不显示补领按钮 */
+  claimedAchievementIds?: string[];
+  /** 一键补发当前存档已解锁但未领取的成就点数 */
+  onClaimAchievementRewards?: () => void;
 }
 
 const CATEGORIES: Array<'all' | AchievementCategory> = [
@@ -28,7 +32,14 @@ export const AchievementsPanel: React.FC<PanelProps> = ({
   store,
   codexStore,
   defaultView = 'achievements',
+  claimedAchievementIds,
+  onClaimAchievementRewards,
 }) => {
+  const claimedSet = new Set(claimedAchievementIds ?? []);
+  const unclaimed = onClaimAchievementRewards
+    ? ACHIEVEMENTS.filter((a) => Boolean(store.unlocked[a.id]) && !claimedSet.has(a.id))
+    : [];
+  const unclaimedPoints = unclaimed.reduce((sum, a) => sum + a.rewardPoints, 0);
   const [subView, setSubView] = useState<'achievements' | 'codex'>(defaultView);
   const [filter, setFilter] = useState<'all' | AchievementCategory>('all');
   const unlockedCount = ACHIEVEMENTS.filter((a) => Boolean(store.unlocked[a.id])).length;
@@ -76,6 +87,17 @@ export const AchievementsPanel: React.FC<PanelProps> = ({
         <CodexPanel store={codexStore} />
       ) : (
         <>
+          {unclaimed.length > 0 && onClaimAchievementRewards && (
+            <button
+              type="button"
+              data-testid="claim-achievement-rewards"
+              onClick={() => onClaimAchievementRewards()}
+              className="w-full max-w-full px-3 py-2 rounded-xl border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[12px] font-bold text-[var(--accent-gold)] leading-snug break-words active:scale-[0.98] transition"
+            >
+              ✨ 领取已解锁成就点数（+{unclaimedPoints} 点）
+            </button>
+          )}
+
           {/* Progress Card */}
           <div className="gold-frame rounded-2xl p-3.5 space-y-2">
             <div className="flex items-center justify-between gap-2">
@@ -199,9 +221,11 @@ interface ModalProps {
   store: AchievementStore;
   codexStore?: CodexStore;
   onClose: () => void;
+  claimedAchievementIds?: string[];
+  onClaimAchievementRewards?: () => void;
 }
 
-export const AchievementsModal: React.FC<ModalProps> = ({ open, store, codexStore, onClose }) => {
+export const AchievementsModal: React.FC<ModalProps> = ({ open, store, codexStore, onClose, claimedAchievementIds, onClaimAchievementRewards }) => {
   if (!open) return null;
   return (
     <div
@@ -233,7 +257,7 @@ export const AchievementsModal: React.FC<ModalProps> = ({ open, store, codexStor
           </div>
         </div>
         <div className="flex-1 overflow-y-auto overscroll-contain px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-          <AchievementsPanel store={store} codexStore={codexStore} />
+          <AchievementsPanel store={store} codexStore={codexStore} claimedAchievementIds={claimedAchievementIds} onClaimAchievementRewards={onClaimAchievementRewards} />
         </div>
       </div>
     </div>

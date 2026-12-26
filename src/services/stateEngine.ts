@@ -707,6 +707,8 @@ export interface ReincarnationPurchasePlan {
   singleLifeOptions: string[];
   singleLifeNotes: string;
   remainingPoints: number;
+  /** 本世深度刻印的前世功法 / 秘术 / 百艺名称（可选） */
+  imprintedSkillName?: string;
 }
 
 export function executeReincarnation(
@@ -779,7 +781,7 @@ export function executeReincarnation(
       ? Math.round(yearJumpOverride)
       : evolution && evolution.yearJump > 0
         ? Math.round(evolution.yearJump)
-        : computeYearJumpForNewLife();
+        : computeYearJumpForNewLife(plan.singleLifeOptions);
   const nextWorldYear = prevWorldYear + yearJump;
   const chronicleText = generateEraChronicleText({
     prevYear: prevWorldYear,
@@ -802,13 +804,40 @@ export function executeReincarnation(
   const nextChronicles = [...(save.eraChronicles ?? []), nextChronicle];
   const nextBaseMaxAge = BLOODLINE_TIERS[plan.bloodlineIndex]?.baseMaxAge ?? 80;
 
+  const imprintChosen =
+    plan.singleLifeOptions.some((id) => id.startsWith('imprint_art')) &&
+    typeof plan.imprintedSkillName === 'string' &&
+    plan.imprintedSkillName.trim().length > 0;
+  const imprintedName = imprintChosen ? (plan.imprintedSkillName as string).trim() : '';
+  const imprintTag = '【百世书深度刻印·重修倍速】';
+  let imprintMatched = false;
   const carriedSkills: SkillEntry[] = prev.skills
     .filter((sk) => sk.category !== '随身物')
-    .map((sk) => ({
-      ...sk,
-      isPastLifeMemory: true,
-      note: sk.note ? `${sk.note}（前世记忆·待重修）` : '前世记忆·待重修',
-    }));
+    .map((sk) => {
+      const baseNote = sk.note ? `${sk.note}（前世记忆·待重修）` : '前世记忆·待重修';
+      const isImprinted =
+        imprintChosen &&
+        !imprintMatched &&
+        (sk.name || '').trim() === imprintedName;
+      if (isImprinted) imprintMatched = true;
+      return {
+        ...sk,
+        isPastLifeMemory: true,
+        note: isImprinted && !baseNote.includes(imprintTag) ? `${baseNote}${imprintTag}` : baseNote,
+      };
+    });
+  if (imprintChosen && !imprintMatched) {
+    const src = prev.skills.find((sk) => sk.category !== '随身物' && (sk.name || '').trim() === imprintedName);
+    if (src) {
+      carriedSkills.push({
+        ...src,
+        isPastLifeMemory: true,
+        note: `前世记忆·待重修${imprintTag}`,
+      });
+      imprintMatched = true;
+    }
+  }
+  const imprintedSkillName = imprintMatched ? imprintedName : undefined;
 
   const highBirthId = HIGH_BIRTH_OPTION_IDS.find((id) => plan.singleLifeOptions.includes(id));
   const highBirthIdentity = highBirthId ? HIGH_BIRTH_IDENTITY[highBirthId] : undefined;
@@ -835,6 +864,7 @@ export function executeReincarnation(
       traits: [...plan.traits],
       activeSingleLifeOptions: [...plan.singleLifeOptions],
       singleLifeNotes: plan.singleLifeNotes.trim() || undefined,
+      ...(imprintedSkillName ? { imprintedSkillName } : {}),
     },
     identity: {
       name: prev.identity.name,

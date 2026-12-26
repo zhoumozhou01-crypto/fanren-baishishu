@@ -55,6 +55,8 @@ interface Props {
   onPlayPageTurn?: () => void;
   onTravelTo?: (destinationName: string) => void;
   onOpenPastLifePoster?: (record: PastLifeRecord) => void;
+  claimedAchievementIds?: string[];
+  onClaimAchievementRewards?: () => void;
 }
 
 export const AttributesDrawer: React.FC<Props> = ({
@@ -68,6 +70,8 @@ export const AttributesDrawer: React.FC<Props> = ({
   protagonistPortraitLightboxUrl,
   npcCount = 0,
   onClose,
+  claimedAchievementIds,
+  onClaimAchievementRewards,
   onUpdateState,
   onOpenNpcBook,
   onOpenProtagonistPortrait,
@@ -267,7 +271,12 @@ export const AttributesDrawer: React.FC<Props> = ({
               }
             />
           ) : drawerTab === 'achievements' ? (
-            <AchievementsPanel store={achievementStore} codexStore={codexStore} />
+            <AchievementsPanel
+              store={achievementStore}
+              codexStore={codexStore}
+              claimedAchievementIds={claimedAchievementIds}
+              onClaimAchievementRewards={onClaimAchievementRewards}
+            />
           ) : (
             <>
           {onOpenProtagonistPortrait && (

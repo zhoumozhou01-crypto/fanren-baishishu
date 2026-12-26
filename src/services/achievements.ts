@@ -217,3 +217,37 @@ export function evaluateAchievements({
     nextStore: currentStore,
   };
 }
+
+/** 当前存档中「已解锁但尚未领取点数」的成就（成就解锁记录是全局的，领取记录按存档保存） */
+export function listUnclaimedAchievements(save: Pick<SaveSlot, 'claimedAchievementIds'>, store?: AchievementStore): AchievementDef[] {
+  const s = store ?? loadAchievementStore();
+  const claimed = new Set(save.claimedAchievementIds ?? []);
+  return ACHIEVEMENTS.filter((a) => Boolean(s.unlocked[a.id]) && !claimed.has(a.id));
+}
+
+/** 一键补发已解锁但未领取的成就点数；每项在同一存档只发一次 */
+export function claimUnlockedAchievementRewards(
+  save: SaveSlot,
+  store?: AchievementStore
+): { save: SaveSlot; points: number; claimedIds: string[] } {
+  const pending = listUnclaimedAchievements(save, store);
+  if (pending.length === 0) return { save, points: 0, claimedIds: [] };
+  const points = pending.reduce((sum, a) => sum + (Number.isFinite(a.rewardPoints) ? a.rewardPoints : 0), 0);
+  const claimedIds = pending.map((a) => a.id);
+  return {
+    save: {
+      ...save,
+      state: {
+        ...save.state,
+        heritage: {
+          ...save.state.heritage,
+          points: save.state.heritage.points + points,
+        },
+      },
+      claimedAchievementIds: [...(save.claimedAchievementIds ?? []), ...claimedIds],
+      updatedAt: Date.now(),
+    },
+    points,
+    claimedIds,
+  };
+}

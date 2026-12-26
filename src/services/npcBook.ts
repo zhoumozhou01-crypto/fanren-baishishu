@@ -415,12 +415,18 @@ export function archivePastLifeAffinityForNewLife(
 }
 
 /** 跨世演进：转世跨越数十年上百年后，凡人/武者 NPC 自然老死标为已故，高阶修士仍可能在世重逢。 */
-export function evolveNpcsForNewLife(npcs: NpcProfile[] | undefined, nextLifeNumber: number): NpcProfile[] {
+export function evolveNpcsForNewLife(
+  npcs: NpcProfile[] | undefined,
+  nextLifeNumber: number,
+  yearJump?: number
+): NpcProfile[] {
   if (!Array.isArray(npcs) || npcs.length === 0) return [];
   const evolved: NpcProfile[] = npcs.map((n) => {
     if (n.status !== 'alive') return n;
     const isHighCultivator = CULTIVATOR_REALM_RE.test(n.realm || '');
     if (isHighCultivator) return n;
+    // 紧随其后（跨越不超过 12 年）：凡人/武者故人不再一刀切寿尽，交给后面按年龄判断
+    if (typeof yearJump === 'number' && Number.isFinite(yearJump) && yearJump > 0 && yearJump <= 12) return n;
     const suffix = `（第 ${nextLifeNumber} 世流年已逝，故人寿尽）`;
     const nextSummary = n.summary.includes('故人寿尽') ? n.summary : (n.summary + suffix).slice(0, 220);
     return {
@@ -931,4 +937,78 @@ export function ageNpcsForYearJump(npcs: NpcProfile[] | undefined, years: number
       ? { ...n, age: Math.min(9999, n.age + add) }
       : n
   );
+}
+
+/** 凡人合理寿元：长到这个岁数即视为自然老死 */
+export const MORTAL_NATURAL_DEATH_AGE = 85;
+
+function isLowTonglingRealm(realm: string): boolean {
+  const r = realm || '';
+  if (!/通灵/.test(r)) return false;
+  if (/灵台|金丹|金身|法相|十重|知命|信命|改命|羽化|仙/.test(r)) return false;
+  if (/[四五六七八九]重/.test(r)) return false;
+  return true;
+}
+
+function lowTonglingLifespan(realm: string): number {
+  const r = realm || '';
+  if (/三重|凝神/.test(r)) return 220;
+  if (/二重|初窥/.test(r)) return 180;
+  return 150;
+}
+
+/**
+ * 跨世演化结果写回、长岁之后，按本次跨越年数校正前世故人的生死（纯本地）：
+ * - 跨越 <= 12 年：前世在世的凡人/武者按 age + yearJump 长岁，未满 85 岁仍在世，可在几年后重逢；满 85 岁自然老死。
+ * - 跨越 >= 150 年：前世在世的凡人/武者寿尽；低重通灵（一至三重）按寿元（150/180/220）判断是否坐化。
+ * - 其余跨越年数保持原有演化结果。
+ * 前世已故者不会被改回在世。
+ */
+export function reconcileNpcLifespanForYearJump(
+  beforeNpcs: NpcProfile[] | undefined,
+  npcs: NpcProfile[] | undefined,
+  yearJump: number,
+  nextLifeNumber: number
+): NpcProfile[] {
+  const list = Array.isArray(npcs) ? npcs : [];
+  const years = Math.round(yearJump);
+  if (!Number.isFinite(years) || years <= 0) return list;
+  const short = years <= 12;
+  const long = years >= 150;
+  if (!short && !long) return list;
+  const before = new Map((beforeNpcs ?? []).map((n) => [n.id, n]));
+  return list.map((n) => {
+    const orig = before.get(n.id);
+    if (!orig || orig.status !== 'alive') return n;
+    const realm = orig.realm || n.realm || '';
+    const cultivator = CULTIVATOR_REALM_RE.test(realm);
+    const hasAge = typeof orig.age === 'number' && Number.isFinite(orig.age);
+    const aged = hasAge ? Math.min(9999, (orig.age as number) + years) : undefined;
+    const markDead = (reason: string): NpcProfile => {
+      const summary = (n.summary || '').includes(reason) ? n.summary : ((n.summary || '') + '（' + reason + '）').slice(0, 220);
+      return { ...n, status: 'dead', summary, ...(aged !== undefined ? { age: aged } : {}), updatedAt: Date.now() };
+    };
+    const keepAlive = (): NpcProfile => {
+      let summary = (n.summary || '').replace(/（第 \d+ 世流年已逝，故人寿尽）/g, '');
+      summary = summary.replace(/（前世已故[^）]*）/g, '');
+      return { ...n, status: 'alive', summary, ...(aged !== undefined ? { age: aged } : {}), updatedAt: Date.now() };
+    };
+    if (short && !cultivator) {
+      if (aged !== undefined && aged >= MORTAL_NATURAL_DEATH_AGE) {
+        return markDead('第 ' + nextLifeNumber + ' 世前夕寿尽而终');
+      }
+      return keepAlive();
+    }
+    if (long && !cultivator) {
+      return markDead('历经' + years + '载，凡寿有尽');
+    }
+    if (long && isLowTonglingRealm(realm)) {
+      const assumedAge = hasAge ? (orig.age as number) : 30;
+      if (assumedAge + years >= lowTonglingLifespan(realm)) {
+        return markDead('历经' + years + '载，寿元耗尽坐化');
+      }
+      return keepAlive();
+    }
+    return n;
+  });
 }

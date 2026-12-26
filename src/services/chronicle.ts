@@ -18,7 +18,10 @@ export function formatWorldYear(year: number): string {
 }
 
 /** 轮回转世跳跃 30~80 年（含两端） */
-export function computeYearJumpForNewLife(): number {
+export function computeYearJumpForNewLife(singleLifeOptions?: string[]): number {
+  const opts = Array.isArray(singleLifeOptions) ? singleLifeOptions : [];
+  if (opts.includes('time_jump_short')) return 3 + Math.floor(Math.random() * 8);
+  if (opts.includes('time_jump_long')) return 150 + Math.floor(Math.random() * 151);
   return 30 + Math.floor(Math.random() * 51);
 }
 
