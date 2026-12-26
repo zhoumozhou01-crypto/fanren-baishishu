@@ -207,6 +207,54 @@ export function withGeminiAdultTailReminder(
   return out;
 }
 
+/**
+ * DeepSeek 专用去八股提示词（按酒馆社区预设的通行做法适配）：
+ * 八股是模型反复使用的套话零件，泛泛说「别用套话」改不掉，必须把原句点名禁掉，
+ * 并给正向替代写法；再要求句长段长不均匀、结尾落在具体画面上。
+ * 放在系统提示词末尾，最后一条用户消息加尾部提醒，头尾呼应。
+ */
+export const DEEPSEEK_ANTI_CLICHE_PROMPT = `【DeepSeek 专用 · 去八股写法】
+1. 以下套话原句本回合一律不用：「眼中闪过一丝」「嘴角勾起一抹」「空气仿佛凝固」「深吸一口气」「倒吸一口凉气」「瞳孔骤然收缩」「心中暗道」「心中一沉」「一股暖流涌上心头」「时间仿佛静止」「这一切才刚刚开始」「声音低沉而富有磁性」「不易察觉」「意味深长」「映入眼帘」「夜色如墨」。「缓缓」「微微」「轻轻」「淡淡」「顿时」「瞬间」「不由得」「仿佛」「宛如」每回合各最多出现一次。
+2. 神态和情绪不靠套话零件：人物惊讶、紧张、心动时，写他手上正在做什么、把什么东西碰倒了、话说到一半怎么改口，用具体动作和对白代替神态描写；环境只写和本回合剧情有关的具体物件、气味、声音与温度。
+3. 节奏不均匀：长短句穿插，段落长短不一，短句可以单独成段；对话占正文相当比例，人物说话带各自身份的口吻，可以停顿、打断、改口、说半句，不写成整齐的书面语。
+4. 不用「不是……而是……」的说教句式，不用三连排比，不让每段结构相同；少用「然而」「紧接着」「下一秒」「与此同时」这类过渡词，直接写下一件事。
+5. 段末和回合结尾不总结、不升华、不感慨，落在具体动作、半句对白或一个具体画面上。
+6. 历史回合里出现过的套话写法不要学、不要复读，本回合按上面的写法重新落笔。`;
+
+/** DeepSeek 专用尾部提醒：附在最后一条用户消息末尾，与系统提示词末尾的整段呼应。 */
+export const DEEPSEEK_ANTI_CLICHE_TAIL_REMINDER =
+  '（提醒：本回合不用「眼中闪过一丝」「嘴角勾起一抹」「深吸一口气」这类套话，神态情绪改写具体动作和对白；长短句穿插，结尾落在具体画面上，不总结不升华，写完再输出 <game_state>。）';
+
+/** 主对话是否走 DeepSeek 模型（模型名包含 deepseek） */
+export function isDeepSeekChatModel(config: ApiConfig): boolean {
+  return /deepseek/i.test(config.model || '');
+}
+
+/** DeepSeek 模型才追加去八股提示词；其他模型原样返回 */
+export function withDeepSeekAntiClichePrompt(config: ApiConfig, systemPrompt: string): string {
+  if (!isDeepSeekChatModel(config)) return systemPrompt;
+  if (systemPrompt.includes('【DeepSeek 专用 · 去八股写法】')) return systemPrompt;
+  return `${systemPrompt}\n\n${DEEPSEEK_ANTI_CLICHE_PROMPT}`;
+}
+
+/** 给最后一条用户消息追加 DeepSeek 专用尾部提醒；不改动调用方传入的消息数组 */
+export function withDeepSeekAntiClicheTailReminder(
+  config: ApiConfig,
+  messages: ChatMessage[]
+): ChatMessage[] {
+  if (!isDeepSeekChatModel(config)) return messages;
+  const out = messages.map((m) => ({ ...m }));
+  const last = out[out.length - 1];
+  if (last && last.role === 'user') {
+    if (!last.content.includes(DEEPSEEK_ANTI_CLICHE_TAIL_REMINDER)) {
+      last.content = `${last.content}\n\n${DEEPSEEK_ANTI_CLICHE_TAIL_REMINDER}`;
+    }
+    return out;
+  }
+  out.push({ role: 'user', content: DEEPSEEK_ANTI_CLICHE_TAIL_REMINDER });
+  return out;
+}
+
 export async function streamCompletion(
   config: ApiConfig,
   systemPrompt: string,
@@ -251,6 +299,11 @@ async function streamCompletionRaw(
   // 流式 / 非流式、原生 / 中转站都从这里进，只加一次；非 Gemini 模型不受影响。
   systemPrompt = withGeminiAdultPrompt(config, systemPrompt);
   messages = withGeminiAdultTailReminder(config, messages);
+
+  // DeepSeek 专用去八股提示词：同样是系统提示词末尾整段 + 最后一条用户消息尾部提醒；
+  // 非 DeepSeek 模型不受影响。
+  systemPrompt = withDeepSeekAntiClichePrompt(config, systemPrompt);
+  messages = withDeepSeekAntiClicheTailReminder(config, messages);
 
   const run = async (): Promise<string> => {
     if (config.disableStreaming) {
@@ -514,6 +567,12 @@ export function buildOpenAIChatRequestBody(
     if (mode === 'off') body.reasoning_effort = 'minimal';
     else if (mode === 'low') body.reasoning_effort = 'low';
     else if (mode === 'high') body.reasoning_effort = 'high';
+  }
+  // DeepSeek 去八股的采样侧配合：惩罚已出现过的词，压套话复读。
+  // 思考模式下官方说明这两个参数不生效（设了也不报错）；中转站不认识时走既有兼容兜底。
+  if (isDeepSeekChatModel(config)) {
+    body.frequency_penalty = 0.35;
+    body.presence_penalty = 0.15;
   }
   return body;
 }

@@ -640,7 +640,7 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
               data-testid="temperature-hint"
               className="mt-1 text-[10px] text-[var(--text-secondary)]"
             >
-              推荐 0.65~0.75（过高易出语病或漏字，过低易重复）
+              推荐 0.65~0.75；DeepSeek 写剧情建议 1.15~1.3，太低容易满篇套话（过高易出语病或漏字）
             </p>
           </div>
 
