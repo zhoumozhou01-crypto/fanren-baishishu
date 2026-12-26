@@ -203,7 +203,7 @@ export const SINGLE_LIFE_TIER_GROUPS: SingleLifeTierGroup[] = [
         tierLabel: '三成 · 保留约三成修为',
         name: '前世修为继承·保留约三成修为',
         cost: 45,
-        desc: '承接前世部分筋骨底子或低阶修为，省去最苦的凡俗起步。',
+        desc: '承接前世部分筋骨底子或低阶修为，省去最苦的凡俗起步（如通灵五重→通灵一重·入门，金丹→通灵二重·初窥）。',
       },
       {
         id: 'realm_inherit_50',
@@ -211,7 +211,7 @@ export const SINGLE_LIFE_TIER_GROUPS: SingleLifeTierGroup[] = [
         tierLabel: '五成 · 保留约五成修为',
         name: '前世修为继承·保留约五成修为',
         cost: 100,
-        desc: '承接前世半数修为底蕴（如通灵高重→通灵一二重，金丹→通灵高重）。',
+        desc: '承接前世半数修为底蕴（如通灵三重→通灵一重·入门，通灵五重→通灵二重·初窥，灵台→通灵三重·凝神，金丹→通灵三重·凝神）。',
       },
       {
         id: 'realm_inherit_70',
@@ -219,7 +219,7 @@ export const SINGLE_LIFE_TIER_GROUPS: SingleLifeTierGroup[] = [
         tierLabel: '七成 · 保留约七成修为',
         name: '前世修为继承·保留约七成修为',
         cost: 220,
-        desc: '神魂深度反哺，保留大部分修为境界（如金丹→灵台境，通灵五重→通灵三重）。',
+        desc: '神魂深度反哺，保留大部分修为境界（如通灵三重→通灵二重·初窥，通灵五重→通灵四重·神识，灵台→通灵五重·神通，金丹→通灵五重·神通）。',
       },
       {
         id: 'realm_inherit_100',
@@ -429,12 +429,37 @@ const INHERIT_RATIO: Record<string, number> = {
 };
 
 /**
- * 前世修为继承：按阶梯下标 × 比例向下取整，得到新一世起步境界。
+ * 前世修为继承：分段折算，得到新一世起步境界。
  * - 前世为凡人、为空或无法识别为任何修为：返回 null（无可继承）。
- * - 折算后仍落在「凡人」而前世确有修为：至少给到「武者·三流」，免得玩家白花点数。
- * - 完整继承（100%）原样返回前世境界文字。
+ * - 完整继承（100%）：原样返回前世境界文字。
+ * - 前世为凡俗武者（阶梯 1~7）：在武者阶梯内按 30% / 50% / 70% 向下取整，至少「武者·三流」，不超过前世。
+ * - 前世为修仙境（阶梯 >= 8，c = prevIdx - 8）：只在修仙阶梯上折算，避免被武者七个小阶拉低：
+ *   七成：c=0 → 武者·大先天(7)；c=1 → 通灵一重(8)；c>=2 → min(prevIdx-1, 8 + round(c*0.72))
+ *   五成：c=0 → 武者·小后天(4)；c=1 → 武者·大先天(7)；c>=2 → min(prevIdx-1, 8 + floor((c-1)*0.55))
+ *   三成：c=0/1/2 → 武者·一流(3) / 武者·小后天(4) / 武者·大后天(5)；c>=3 → 8 + floor((c-3)*0.45)
  * - 结果绝不超过前世境界。
  */
+function computeInheritedRealmIndex(prevIdx: number, ratio: number): number {
+  let target: number;
+  if (ratio === 10) {
+    target = prevIdx;
+  } else if (prevIdx <= 7) {
+    target = Math.floor((prevIdx * ratio) / 10);
+  } else {
+    const c = prevIdx - 8;
+    if (ratio === 7) {
+      target = c === 0 ? 7 : c === 1 ? 8 : Math.min(prevIdx - 1, 8 + Math.round(c * 0.72));
+    } else if (ratio === 5) {
+      target = c === 0 ? 4 : c === 1 ? 7 : Math.min(prevIdx - 1, 8 + Math.floor((c - 1) * 0.55));
+    } else {
+      target = c <= 2 ? 3 + c : 8 + Math.floor((c - 3) * 0.45);
+    }
+  }
+  if (target < 1) target = 1;
+  if (target > prevIdx) target = prevIdx;
+  return target;
+}
+
 export function computeInheritedRealm(
   prevRealm: string,
   optionId: string
@@ -443,9 +468,7 @@ export function computeInheritedRealm(
   if (!ratio) return null;
   const prevIdx = locateRealmOnLadder(prevRealm);
   if (prevIdx <= 0) return null;
-  let target = Math.floor((prevIdx * ratio) / 10);
-  if (target < 1) target = 1;
-  if (target > prevIdx) target = prevIdx;
+  const target = computeInheritedRealmIndex(prevIdx, ratio);
   const realm = ratio === 10 ? (prevRealm || '').trim() : REALM_LADDER[target];
   return {
     realm,
