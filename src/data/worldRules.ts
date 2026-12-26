@@ -65,12 +65,12 @@ export interface SingleLifeOption {
   name: string;
   cost: number;
   desc: string;
-  groupId?: 'region_bias' | 'imprint_art';
+  groupId?: 'region_bias' | 'imprint_art' | 'realm_inherit';
   tierLabel?: string;
 }
 
 export interface SingleLifeTierGroup {
-  id: 'region_bias' | 'imprint_art';
+  id: 'region_bias' | 'imprint_art' | 'realm_inherit';
   name: string;
   desc: string;
   tiers: SingleLifeOption[];
@@ -100,8 +100,8 @@ export const SINGLE_LIFE_TOGGLES: SingleLifeOption[] = [
 export const SINGLE_LIFE_TIER_GROUPS: SingleLifeTierGroup[] = [
   {
     id: 'region_bias',
-    name: '转生定向微调',
-    desc: '指定下一世的大致投生方向（三档单选，可再次点击取消；仅决定起点环境，家族内斗等自然波折仍按现实逻辑发生）。',
+    name: '转生身世与地域定向',
+    desc: '指定下一世的投生地域与出身档次（六档单选，可再次点击取消；仅决定起点环境，家族内斗等自然波折仍按现实逻辑发生）。',
     tiers: [
       {
         id: 'region_bias_prefecture',
@@ -126,6 +126,30 @@ export const SINGLE_LIFE_TIER_GROUPS: SingleLifeTierGroup[] = [
         name: '转生定向微调·修仙小族/边关将门/大宗山脚',
         cost: 60,
         desc: '起点直抵修仙小族、北疆边关将门或中州大宗山脚。',
+      },
+      {
+        id: 'region_bias_cultivator_clan',
+        groupId: 'region_bias',
+        tierLabel: '筑基修仙世家嫡子 / 中等宗门内门子弟',
+        name: '转生身世定制·筑基修仙世家嫡子/中等宗门内门子弟',
+        cost: 110,
+        desc: '生于修仙世家核心脉络或中等宗门内门，幼年即享丹药功法，但也卷入嫡庶之争与家族联姻。',
+      },
+      {
+        id: 'region_bias_major_elder',
+        groupId: 'region_bias',
+        tierLabel: '一州大族少主 / 名门仙宗金丹长老之子或亲传',
+        name: '转生身世定制·一州大族少主/名门仙宗金丹长老之子或亲传',
+        cost: 200,
+        desc: '起点直抵一州上层，坐拥丰厚灵石与护道人脉，同时面临宗门派系倾轧与强敌觊觎。',
+      },
+      {
+        id: 'region_bias_supreme_heir',
+        groupId: 'region_bias',
+        tierLabel: '顶级仙宗圣子候补 / 皇室核心嫡脉 / 元婴老祖血亲',
+        name: '转生身世定制·顶级仙宗圣子候补/皇室核心嫡脉/元婴老祖血亲',
+        cost: 360,
+        desc: '天下顶尖出身，生而立于云端，执掌大势与重宝，一举一动牵动九州格局。',
       },
     ],
   },
@@ -165,6 +189,45 @@ export const SINGLE_LIFE_TIER_GROUPS: SingleLifeTierGroup[] = [
         name: '功法/技艺深度刻印·天阶及以上',
         cost: 100,
         desc: '刻印天阶及以上无上功法或绝世百艺真意。',
+      },
+    ],
+  },
+  {
+    id: 'realm_inherit',
+    name: '前世修为继承（百世书反哺）',
+    desc: '以轮回点数请百世书暗中反哺，承接前世部分或全部修为底蕴，新一世起步便高于凡人（四档单选，可再次点击取消；起步境界按前世终局境界折算，绝不超过前世）。',
+    tiers: [
+      {
+        id: 'realm_inherit_30',
+        groupId: 'realm_inherit',
+        tierLabel: '三成 · 保留约三成修为',
+        name: '前世修为继承·保留约三成修为',
+        cost: 45,
+        desc: '承接前世部分筋骨底子或低阶修为，省去最苦的凡俗起步。',
+      },
+      {
+        id: 'realm_inherit_50',
+        groupId: 'realm_inherit',
+        tierLabel: '五成 · 保留约五成修为',
+        name: '前世修为继承·保留约五成修为',
+        cost: 100,
+        desc: '承接前世半数修为底蕴（如通灵高重→通灵一二重，金丹→通灵高重）。',
+      },
+      {
+        id: 'realm_inherit_70',
+        groupId: 'realm_inherit',
+        tierLabel: '七成 · 保留约七成修为',
+        name: '前世修为继承·保留约七成修为',
+        cost: 220,
+        desc: '神魂深度反哺，保留大部分修为境界（如金丹→灵台境，通灵五重→通灵三重）。',
+      },
+      {
+        id: 'realm_inherit_100',
+        groupId: 'realm_inherit',
+        tierLabel: '完整 · 完整继承前世修为',
+        name: '前世修为继承·完整继承前世修为',
+        cost: 450,
+        desc: '耗费巨额轮回点数，新一世直接完整承接上一世终局修为境界（对应寿元与气血上限同步提升）。',
       },
     ],
   },
@@ -257,6 +320,144 @@ export const REALM_GROUPS: RealmGroup[] = [
 ];
 
 export const ALL_REALMS: string[] = REALM_GROUPS.flatMap((g) => g.realms);
+
+/** 高阶身世定制（110 / 200 / 360 点）的选项 ID */
+export const HIGH_BIRTH_OPTION_IDS = [
+  'region_bias_cultivator_clan',
+  'region_bias_major_elder',
+  'region_bias_supreme_heir',
+] as const;
+
+export function isRealmInheritOption(id: string): boolean {
+  return /^realm_inherit_(30|50|70|100)$/.test(id);
+}
+
+/**
+ * 修为阶梯（与本游戏实际使用的境界名一致，取自 REALM_GROUPS）：
+ * 0 凡人 → 1~7 武者七阶 → 8~19 通灵一重至十重（知命/信命/改命）→ 20~29 羽化一重至十重 → 30 仙人境
+ */
+export const REALM_LADDER: string[] = [...ALL_REALMS];
+
+/** 各阶梯对应的气血上限（凡人起步 100，随境界递增） */
+const REALM_LADDER_MAX_HP: number[] = [
+  100,
+  110, 120, 135,
+  150, 165,
+  185, 210,
+  250, 300, 360, 430, 510,
+  620,
+  760,
+  920,
+  1100,
+  1280, 1420, 1580,
+  1900, 2100, 2300, 2500, 2750, 3000, 3300, 3600, 3900, 4300,
+  5000,
+];
+
+const CN_NUM: Record<string, number> = {
+  一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10,
+};
+
+function parseCnNumber(token: string): number | null {
+  if (/^\d+$/.test(token)) return Number(token);
+  if (token === '十') return 10;
+  if (token.length === 1) return CN_NUM[token] ?? null;
+  const m = /^(十)?([一二三四五六七八九])?$/.exec(token);
+  if (token.startsWith('十') && token.length === 2) return 10 + (CN_NUM[token[1]] ?? 0);
+  if (token.endsWith('十') && token.length === 2) return (CN_NUM[token[0]] ?? 0) * 10;
+  return m ? null : null;
+}
+
+/**
+ * 把存档里的境界文字定位到阶梯下标；无法识别时返回 -1。
+ * 兼容「三流武者」「金丹境」「通灵七重」「灵台」等常见写法。
+ */
+export function locateRealmOnLadder(realm: string): number {
+  const r = (realm || '').replace(/\s+/g, '');
+  if (!r) return -1;
+  const exact = REALM_LADDER.indexOf(r);
+  if (exact >= 0) return exact;
+  const idx = (name: string) => REALM_LADDER.indexOf(name);
+
+  if (r.includes('仙人')) return idx('仙人境');
+  if (r.includes('羽化')) {
+    const m = /羽化([一二三四五六七八九十\d]+)重/.exec(r) ?? /([一二三四五六七八九十\d]+)重/.exec(r);
+    let n = m ? parseCnNumber(m[1]) : null;
+    if (!n) {
+      if (r.includes('飞升')) n = 10;
+      else if (r.includes('心魔')) n = 6;
+      else if (r.includes('精神世界')) n = 5;
+      else if (r.includes('精神领域')) n = 4;
+      else if (r.includes('无漏')) n = 3;
+      else if (r.includes('神力')) n = 2;
+      else n = 1;
+    }
+    n = Math.min(10, Math.max(1, n));
+    return idx('羽化一重·无疆') + (n - 1);
+  }
+  if (r.includes('改命')) return idx('通灵十重·改命');
+  if (r.includes('信命')) return idx('通灵十重·信命');
+  if (r.includes('知命') || r.includes('逆天') || r.includes('十重')) return idx('通灵十重·知命');
+  if (r.includes('法相') || r.includes('九重')) return idx('通灵九重·法相');
+  if (r.includes('金身') || r.includes('八重')) return idx('通灵八重·金身');
+  if (r.includes('金丹') || r.includes('结丹') || r.includes('七重')) return idx('通灵七重·金丹');
+  if (r.includes('灵台') || r.includes('六重')) return idx('通灵六重·灵台');
+  if (r.includes('神通') || r.includes('五重')) return idx('通灵五重·神通');
+  if (r.includes('神识') || r.includes('四重')) return idx('通灵四重·神识');
+  if (r.includes('凝神') || r.includes('三重')) return idx('通灵三重·凝神');
+  if (r.includes('初窥') || r.includes('二重')) return idx('通灵二重·初窥');
+  if (r.includes('通灵') || r.includes('炼气') || r.includes('引气') || r.includes('一重') || r.includes('入门')) {
+    return idx('通灵一重·入门');
+  }
+  if (r.includes('筑基')) return idx('通灵六重·灵台');
+  if (r.includes('大先天')) return idx('武者·大先天');
+  if (r.includes('小先天') || r.includes('先天')) return idx('武者·小先天');
+  if (r.includes('大后天')) return idx('武者·大后天');
+  if (r.includes('小后天') || r.includes('后天')) return idx('武者·小后天');
+  if (r.includes('一流')) return idx('武者·一流');
+  if (r.includes('二流')) return idx('武者·二流');
+  if (r.includes('三流') || r.includes('武者') || r.includes('武徒') || r.includes('习武')) return idx('武者·三流');
+  if (r.includes('凡人') || r.includes('凡俗') || r.includes('平民') || r.includes('布衣')) return 0;
+  return -1;
+}
+
+const INHERIT_RATIO: Record<string, number> = {
+  realm_inherit_30: 3,
+  realm_inherit_50: 5,
+  realm_inherit_70: 7,
+  realm_inherit_100: 10,
+};
+
+/**
+ * 前世修为继承：按阶梯下标 × 比例向下取整，得到新一世起步境界。
+ * - 前世为凡人、为空或无法识别为任何修为：返回 null（无可继承）。
+ * - 折算后仍落在「凡人」而前世确有修为：至少给到「武者·三流」，免得玩家白花点数。
+ * - 完整继承（100%）原样返回前世境界文字。
+ * - 结果绝不超过前世境界。
+ */
+export function computeInheritedRealm(
+  prevRealm: string,
+  optionId: string
+): { realm: string; maxAge: number; maxHp: number } | null {
+  const ratio = INHERIT_RATIO[optionId];
+  if (!ratio) return null;
+  const prevIdx = locateRealmOnLadder(prevRealm);
+  if (prevIdx <= 0) return null;
+  let target = Math.floor((prevIdx * ratio) / 10);
+  if (target < 1) target = 1;
+  if (target > prevIdx) target = prevIdx;
+  const realm = ratio === 10 ? (prevRealm || '').trim() : REALM_LADDER[target];
+  return {
+    realm,
+    maxAge: getRealmBaseMaxAge(REALM_LADDER[target], 0),
+    maxHp: REALM_LADDER_MAX_HP[target] ?? 100,
+  };
+}
+
+/** 前世是否有可继承的修为 */
+export function hasInheritableRealm(prevRealm: string): boolean {
+  return locateRealmOnLadder(prevRealm) > 0;
+}
 
 export const RATING_META: Record<
   RatingGrade,

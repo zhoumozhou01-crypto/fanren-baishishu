@@ -5,6 +5,7 @@ import {
   DESTINY_TRAITS,
   getSingleLifeOptionMeta,
 } from './worldRules';
+import { buildRebirthCustomizationDirective } from '../services/stateEngine';
 import {
   FULL_WORLDBOOK_STATIC_PREFIX,
   STATIC_OUTPUT_PROTOCOL_PREFIX,
@@ -302,7 +303,10 @@ ${worldYearLine}${evolutionBlock}${timeSkipReminder}${slopReminder}
 ${skillsText}
 8. 跨世因果与伏笔：
 ${karmaText}
-本世开局背景：${s.openingBackground}
+本世开局背景：${s.openingBackground}${(() => {
+  const directive = buildRebirthCustomizationDirective(s);
+  return directive ? '\n\n' + directive : '';
+})()}
 
 【常驻核心记忆】
 ${pinnedMemoriesText}

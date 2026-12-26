@@ -49,6 +49,8 @@ import {
   compressOldMessages,
   buildFallbackSettlement,
   executeReincarnation,
+  buildRebirthCustomizationDirective,
+  preserveInheritedRealmOnOpening,
   type ReincarnationPurchasePlan,
 } from '../services/stateEngine';
 import type { CodexStore } from '../services/codex';
@@ -867,7 +869,10 @@ export const GamePlay: React.FC<Props> = ({
         save,
         save.state.lifeNumber === 1
           ? '【启卷入世】请严格依据我的第一世初始背景、境界与随身物，生成第一世开篇剧情，并让我在日常中自然觉醒《凡人百世书》。'
-          : `【第 ${save.state.lifeNumber} 世重开】前世已逝数十年，请结合我本世新的资质、悟性、血脉、命格与跨世因果，生成全新一世的开篇剧情。`,
+          : `【第 ${save.state.lifeNumber} 世重开】前世已逝数十年，请结合我本世新的资质、悟性、血脉、命格与跨世因果，生成全新一世的开篇剧情。${(() => {
+            const directive = buildRebirthCustomizationDirective(save.state);
+            return directive ? '\n' + directive : '';
+          })()}`,
         true
       );
     }
@@ -1180,7 +1185,13 @@ export const GamePlay: React.FC<Props> = ({
         };
       }
 
-      const applied = applyGameStatePayload(snapshotBefore, parsed.payload);
+      const appliedRaw = applyGameStatePayload(snapshotBefore, parsed.payload);
+      const applied = isOpening
+        ? {
+            ...appliedRaw,
+            nextState: preserveInheritedRealmOnOpening(snapshotBefore, appliedRaw.nextState),
+          }
+        : appliedRaw;
 
       const aiMessageId = 'msg-a-' + Date.now();
       // 随机事件板：应用本回合 event_updates（新增绑定本回合 ID，便于撤回回滚）

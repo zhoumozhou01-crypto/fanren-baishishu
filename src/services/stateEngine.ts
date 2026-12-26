@@ -3,6 +3,10 @@ import { summarizeNpcFates } from './crossLifeEvolution';
 import { archivePastLifeAffinityForNewLife } from './npcBook';
 import { BLOODLINE_TIERS, getRealmBaseMaxAge,
   getSingleLifeOptionMeta,
+  computeInheritedRealm,
+  isRealmInheritOption,
+  locateRealmOnLadder,
+  HIGH_BIRTH_OPTION_IDS,
 } from '../data/worldRules';
 import { protagonistPortraitKey } from './portraitDb';
 import {
@@ -616,6 +620,85 @@ export function compressOldMessages(save: SaveSlot, maxTurns = 14): string {
   return [...lines, ...appended].join('\n').slice(-1400);
 }
 
+export { computeInheritedRealm } from '../data/worldRules';
+
+/** 高阶身世档对应的当世出身 / 势力文字 */
+const HIGH_BIRTH_IDENTITY: Record<string, { origin: string; faction: string; region: string }> = {
+  region_bias_cultivator_clan: {
+    origin: '轮回转世·筑基修仙世家嫡子 / 中等宗门内门子弟',
+    faction: '修仙世家 / 中等宗门内门',
+    region: '青州·修仙世家府邸 / 中等宗门内门',
+  },
+  region_bias_major_elder: {
+    origin: '轮回转世·一州大族少主 / 名门仙宗金丹长老之子或亲传',
+    faction: '一州大族 / 名门仙宗',
+    region: '一州大族府邸 / 名门仙宗山门',
+  },
+  region_bias_supreme_heir: {
+    origin: '轮回转世·顶级仙宗圣子候补 / 皇室核心嫡脉 / 元婴老祖血亲',
+    faction: '顶级仙宗 / 皇室核心 / 元婴老祖一脉',
+    region: '顶级仙宗圣地 / 中州皇都',
+  },
+};
+
+/**
+ * 本世若启用了高阶身世或前世修为继承，生成给 AI 的落实要求。
+ * 老存档没有这些选项时返回空串。
+ */
+export function buildRebirthCustomizationDirective(state: CharacterState): string {
+  const opts = state.heritage?.activeSingleLifeOptions ?? [];
+  const highBirth = HIGH_BIRTH_OPTION_IDS.find((id) => opts.includes(id));
+  const inheritId = opts.find((id) => isRealmInheritOption(id));
+  if (!highBirth && !inheritId) return '';
+  const note = (state.heritage?.singleLifeNotes ?? '').trim();
+  const lines: string[] = ['【本世转生定制落实铁律】'];
+  if (highBirth) {
+    const meta = getSingleLifeOptionMeta(highBirth);
+    lines.push(
+      '· 高阶身世：本世玩家以轮回点数定制了「' + (meta?.tierLabel ?? meta?.name ?? highBirth) + '」。' +
+        (note ? '玩家补充的具体身份意向：「' + note + '」。' : '') +
+        '新一世开篇必须严格落实这一豪门 / 宗门嫡系身份：写明所属家族或宗门势力、父母与长辈等亲属关系、幼年即可动用的丹药功法灵石等初始资源，以及随之而来的嫡庶之争、联姻安排、派系倾轧或强敌觊觎等压力；不可把主角写成寒门孤儿或与该身份不符的平民。'
+    );
+  } else if (note && inheritId) {
+    lines.push('· 玩家补充意向：「' + note + '」。');
+  }
+  if (inheritId) {
+    const inherited = Boolean(state.realm) && state.realm !== '凡人';
+    lines.push(
+      '· 前世修为继承：本世玩家购买了「' + (getSingleLifeOptionMeta(inheritId)?.name ?? inheritId) + '」，' +
+        (inherited
+          ? '新一世初始修为已由百世书反哺为「' + state.realm + '」（寿元上限 ' + state.maxAge + ' 岁，气血上限 ' + state.maxHp + '）。'
+          : '但前世并无修为可继承，本世仍从凡人起步。') +
+        '开篇须把这份修为写成百世书暗中反哺、天生早慧或胎中带修的结果，主角自幼便有相应的筋骨、内气或灵力底子；绝不可无视已继承的修为，把主角写回凡人，也不可在 <game_state> 中把境界改回「凡人」。'
+    );
+  }
+  return lines.join('\n');
+}
+
+/**
+ * 新一世开篇回合：若本世继承了前世修为，而模型仍按轮回重置惯例把境界写回更低境界，
+ * 或把气血 / 寿元上限写回凡人默认值，则保留转生时写入的继承数值。
+ */
+export function preserveInheritedRealmOnOpening(
+  before: CharacterState,
+  after: CharacterState
+): CharacterState {
+  const opts = before.heritage?.activeSingleLifeOptions ?? [];
+  if (!opts.some((id) => isRealmInheritOption(id))) return after;
+  const startIdx = locateRealmOnLadder(before.realm);
+  if (startIdx <= 0) return after;
+  const next: CharacterState = { ...after };
+  const afterIdx = locateRealmOnLadder(after.realm);
+  if (afterIdx < startIdx) next.realm = before.realm;
+  if (next.maxAge < before.maxAge) next.maxAge = before.maxAge;
+  if (next.maxHp < before.maxHp) {
+    next.maxHp = before.maxHp;
+    if (next.hp < before.hp && next.hp > 0) next.hp = Math.min(before.hp, next.maxHp);
+  }
+  if (next.hp > next.maxHp) next.hp = next.maxHp;
+  return next;
+}
+
 export interface ReincarnationPurchasePlan {
   aptitudeIndex: number;
   comprehensionIndex: number;
@@ -727,13 +810,21 @@ export function executeReincarnation(
       note: sk.note ? `${sk.note}（前世记忆·待重修）` : '前世记忆·待重修',
     }));
 
+  const highBirthId = HIGH_BIRTH_OPTION_IDS.find((id) => plan.singleLifeOptions.includes(id));
+  const highBirthIdentity = highBirthId ? HIGH_BIRTH_IDENTITY[highBirthId] : undefined;
+
+  // 前世修为继承：以前一世终局境界折算，写入新一世初始属性
+  const inheritOptId = plan.singleLifeOptions.find((id) => isRealmInheritOption(id));
+  const inherited = inheritOptId ? computeInheritedRealm(prev.realm, inheritOptId) : null;
+  const inheritedMaxAge = inherited ? Math.max(nextBaseMaxAge, inherited.maxAge) : nextBaseMaxAge;
+
   const nextState: CharacterState = {
     lifeNumber: nextLifeNumber,
     age: 16,
-    maxAge: nextBaseMaxAge,
-    hp: 100,
-    maxHp: 100,
-    realm: '凡人',
+    maxAge: inheritedMaxAge,
+    hp: inherited ? inherited.maxHp : 100,
+    maxHp: inherited ? inherited.maxHp : 100,
+    realm: inherited ? inherited.realm : '凡人',
     wealth: '铜钱数十文',
     pillToxicity: 0,
     heritage: {
@@ -748,21 +839,27 @@ export function executeReincarnation(
     identity: {
       name: prev.identity.name,
       gender: prev.identity.gender,
-      origin: plan.singleLifeOptions.includes('region_bias_sect')
+      origin: highBirthIdentity
+        ? highBirthIdentity.origin
+        : plan.singleLifeOptions.includes('region_bias_sect')
         ? '轮回转世·修仙小族/边关将门/大宗山脚出身'
         : plan.singleLifeOptions.includes('region_bias_family')
           ? '轮回转世·书香/商贾/武林世家子弟'
           : plan.singleLifeOptions.includes('region_bias_prefecture')
             ? '轮回转世·定向州府寒门'
             : '轮回转世·新降凡尘',
-      faction: plan.singleLifeOptions.includes('region_bias_sect')
+      faction: highBirthIdentity
+        ? highBirthIdentity.faction
+        : plan.singleLifeOptions.includes('region_bias_sect')
         ? '宗门山脚/将门外围'
         : plan.singleLifeOptions.includes('region_bias_family')
           ? '地方世家'
           : '无门无派',
       region:
         plan.singleLifeNotes.trim() ||
-        (plan.singleLifeOptions.includes('region_bias_sect')
+        (highBirthIdentity
+          ? highBirthIdentity.region
+          : plan.singleLifeOptions.includes('region_bias_sect')
           ? '中州大宗山脚 / 镇妖关外城'
           : plan.singleLifeOptions.includes('region_bias_family')
             ? '青州府城·世家宅院'
@@ -778,7 +875,13 @@ export function executeReincarnation(
         optNames.length > 0
           ? `本世已启用单世定制项：【${optNames.join('】、【')}】${plan.singleLifeNotes.trim() ? `（补充意向：${plan.singleLifeNotes.trim()}）` : ''}。`
           : '';
-      return `第 ${nextLifeNumber} 世转世重生（${formatWorldYear(nextWorldYear)}），距前世已历 ${yearJump} 载沧桑，宿慧于十六岁之年悄然苏醒。${optClause}`;
+      const birthClause = highBirthId
+        ? `本世定制高阶身世：【${getSingleLifeOptionMeta(highBirthId)?.tierLabel ?? highBirthId}】${plan.singleLifeNotes.trim() ? `，玩家指定身份意向：${plan.singleLifeNotes.trim()}` : ''}。`
+        : '';
+      const inheritClause = inherited
+        ? `百世书暗中反哺前世修为，本世起步境界为「${inherited.realm}」，寿元上限 ${inheritedMaxAge} 岁，气血上限 ${inherited.maxHp}。`
+        : '';
+      return `第 ${nextLifeNumber} 世转世重生（${formatWorldYear(nextWorldYear)}），距前世已历 ${yearJump} 载沧桑，宿慧于十六岁之年悄然苏醒。${optClause}${birthClause}${inheritClause}`;
     })(),
   };
 

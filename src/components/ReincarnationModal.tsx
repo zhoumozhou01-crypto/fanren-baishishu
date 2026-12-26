@@ -19,6 +19,10 @@ import {
   SINGLE_LIFE_OPTIONS,
   SINGLE_LIFE_TIER_GROUPS,
   SINGLE_LIFE_TOGGLES,
+  computeInheritedRealm,
+  hasInheritableRealm,
+  isRealmInheritOption,
+  HIGH_BIRTH_OPTION_IDS,
 } from '../data/worldRules';
 import { AncientCorners } from './AncientDecor';
 import ClickSpark from './reactbits/ClickSpark';
@@ -66,6 +70,10 @@ export const ReincarnationModal: React.FC<Props> = ({
   const [singleNotes, setSingleNotes] = useState('');
   const [backupDone, setBackupDone] = useState(false);
 
+  // 前世终局境界：决定「前世修为继承」能否购买，以及各档起步境界预览
+  const prevRealm = state.realm;
+  const canInheritRealm = hasInheritableRealm(prevRealm);
+
   const spent = useMemo(() => {
     let total = 0;
     for (let i = state.heritage.aptitudeIndex + 1; i <= aptIdx; i++) {
@@ -83,10 +91,19 @@ export const ReincarnationModal: React.FC<Props> = ({
       }
     }
     for (const id of singleOpts) {
+      // 前世无可继承修为时，修为继承档即使曾被选中也不计费
+      if (!canInheritRealm && isRealmInheritOption(id)) continue;
       total += SINGLE_LIFE_OPTIONS.find((o) => o.id === id)?.cost ?? 0;
     }
     return total;
-  }, [aptIdx, compIdx, bloodIdx, traits, singleOpts, state.heritage]);
+  }, [aptIdx, compIdx, bloodIdx, traits, singleOpts, state.heritage, canInheritRealm]);
+
+  const purchasedSingleOpts = canInheritRealm
+    ? singleOpts
+    : singleOpts.filter((id) => !isRealmInheritOption(id));
+  const highBirthSelected = singleOpts.some((id) =>
+    (HIGH_BIRTH_OPTION_IDS as readonly string[]).includes(id)
+  );
 
 
   const remaining = basePoints - spent;
@@ -126,7 +143,7 @@ export const ReincarnationModal: React.FC<Props> = ({
   };
 
   const selectSingleTier = (
-    groupId: 'region_bias' | 'imprint_art',
+    groupId: 'region_bias' | 'imprint_art' | 'realm_inherit',
     tierId: string,
     cost: number
   ) => {
@@ -134,6 +151,7 @@ export const ReincarnationModal: React.FC<Props> = ({
       setSingleOpts(singleOpts.filter((x) => x !== tierId));
       return;
     }
+    if (groupId === 'realm_inherit' && !canInheritRealm) return;
     const group = SINGLE_LIFE_TIER_GROUPS.find((g) => g.id === groupId);
     const groupIds = new Set(group?.tiers.map((t) => t.id) ?? []);
     const currentInGroup = singleOpts.find((x) => groupIds.has(x));
@@ -486,7 +504,8 @@ export const ReincarnationModal: React.FC<Props> = ({
               {/* Tiered single-choice groups: 转生定向微调 (20/35/60) & 功法/技艺深度刻印 (30/50/80/100) */}
               {SINGLE_LIFE_TIER_GROUPS.map((group) => {
                 const groupIds = new Set(group.tiers.map((t) => t.id));
-                const activeId = singleOpts.find((id) => groupIds.has(id));
+                const inheritBlocked = group.id === 'realm_inherit' && !canInheritRealm;
+                const activeId = inheritBlocked ? undefined : singleOpts.find((id) => groupIds.has(id));
                 const activeCost = activeId
                   ? (group.tiers.find((t) => t.id === activeId)?.cost ?? 0)
                   : 0;
@@ -504,13 +523,34 @@ export const ReincarnationModal: React.FC<Props> = ({
                         {activeId ? '已选定档位（再点可取消）' : '单选分档 · 可不选'}
                       </span>
                     </div>
-                    <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed mb-2">
+                    <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed mb-2 break-words">
                       {group.desc}
                     </p>
+                    {group.id === 'realm_inherit' && (
+                      <p
+                        data-testid="realm-inherit-hint"
+                        className={
+                          'text-[11px] leading-relaxed mb-2 break-words ' +
+                          (inheritBlocked ? 'text-[var(--accent-cinnabar,#c4362c)]' : 'text-[var(--text-muted)]')
+                        }
+                      >
+                        {inheritBlocked
+                          ? '前世为凡人，暂无修为可继承'
+                          : '前世终局修为：' + prevRealm + '。各档起步境界如下，绝不超过前世。'}
+                      </p>
+                    )}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                       {group.tiers.map((tier) => {
                         const selected = activeId === tier.id;
-                        const canSelect = selected || remaining + activeCost >= tier.cost;
+                        const canSelect = !inheritBlocked && (selected || remaining + activeCost >= tier.cost);
+                        const inheritPreview =
+                          group.id === 'realm_inherit' && !inheritBlocked
+                            ? computeInheritedRealm(prevRealm, tier.id)
+                            : null;
+                        const shortLabel =
+                          group.id === 'realm_inherit'
+                            ? (tier.tierLabel ?? tier.name).split(' · ')[0]
+                            : (tier.tierLabel ?? tier.name);
                         return (
                           <button
                             key={tier.id}
@@ -518,14 +558,37 @@ export const ReincarnationModal: React.FC<Props> = ({
                             data-single-opt={tier.id}
                             disabled={!canSelect}
                             onClick={() => selectSingleTier(group.id, tier.id, tier.cost)}
-                            className={`px-2.5 py-2 rounded-lg border text-left transition flex items-center justify-between gap-2 ${
+                            className={`min-w-0 px-2.5 py-2 rounded-lg border text-left transition flex items-center justify-between gap-2 ${
+                              inheritBlocked ? 'opacity-45 cursor-not-allowed' : ''
+                            } ${
                               selected
                                 ? 'border-[var(--accent-jade)] bg-[var(--accent-jade-soft)]'
                                 : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] disabled:opacity-45'
                             }`}
                           >
-                            <span className="text-[11px] font-medium text-[var(--text-primary)] leading-snug">
-                              {tier.tierLabel ?? tier.name}
+                            <span className="min-w-0 text-[11px] font-medium text-[var(--text-primary)] leading-snug break-words">
+                              {group.id === 'realm_inherit' ? (
+                                <>
+                                  <span className="block">{tier.tierLabel ?? tier.name}</span>
+                                  {inheritPreview && (
+                                    <span className="block text-[10.5px] text-[var(--accent-gold)] break-words">
+                                      {shortLabel} · 起步：{inheritPreview.realm}
+                                    </span>
+                                  )}
+                                  <span className="block text-[10px] text-[var(--text-muted)] break-words">
+                                    {tier.desc}
+                                  </span>
+                                </>
+                              ) : (
+                                <>
+                                  <span className="block">{tier.tierLabel ?? tier.name}</span>
+                                  {(HIGH_BIRTH_OPTION_IDS as readonly string[]).includes(tier.id) && (
+                                    <span className="block text-[10px] text-[var(--text-muted)] break-words">
+                                      {tier.desc}
+                                    </span>
+                                  )}
+                                </>
+                              )}
                             </span>
                             <span className="text-[11px] font-semibold text-[var(--accent-jade)] shrink-0">
                               {selected ? `已选 (${tier.cost}点)` : `${tier.cost} 点`}
@@ -544,7 +607,11 @@ export const ReincarnationModal: React.FC<Props> = ({
                     type="text"
                     value={singleNotes}
                     onChange={(e) => setSingleNotes(e.target.value)}
-                    placeholder="选填：如期望转生地域（如北疆镇妖关/青云集）或重点刻印功法名…"
+                    placeholder={
+                      highBirthSelected
+                        ? '选填：可写具体家族/宗门身份，如“青云宗金丹长老独子、中州皇室三皇子”…'
+                        : '选填：如期望转生地域（如北疆镇妖关/青云集）或重点刻印功法名…'
+                    }
                     className="w-full rounded-xl px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
                   />
                 </div>
@@ -607,7 +674,7 @@ export const ReincarnationModal: React.FC<Props> = ({
                   comprehensionIndex: compIdx,
                   bloodlineIndex: bloodIdx,
                   traits,
-                  singleLifeOptions: singleOpts,
+                  singleLifeOptions: purchasedSingleOpts,
                   singleLifeNotes: singleNotes,
                   remainingPoints: remaining,
                 });
