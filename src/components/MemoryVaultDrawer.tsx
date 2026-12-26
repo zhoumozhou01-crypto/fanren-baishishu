@@ -33,6 +33,7 @@ import {
   retrieveMemoriesForTurn,
 } from '../services/memoryRag';
 import type { ApiConfig, MemoryCategory, MemoryEdge, MemoryItem } from '../types/game';
+import { consolidateMemoriesInBackground } from '../services/memoryGraphAi';
 
 interface Props {
   open: boolean;
@@ -93,6 +94,41 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorForm, setEditorForm] = useState<EditorForm>(EMPTY_FORM);
+
+  const [aiOrganizing, setAiOrganizing] = useState(false);
+  const [aiOrganizeNotice, setAiOrganizeNotice] = useState<string | null>(null);
+  const aiOrganizeTimerRef = useRef<number | null>(null);
+
+  const handleAiOrganize = async () => {
+    if (aiOrganizing) return;
+    setAiOrganizing(true);
+    setAiOrganizeNotice(null);
+    try {
+      const res = await consolidateMemoriesInBackground({
+        apiConfig,
+        saveId,
+        lifeNumber: currentLifeNumber,
+      });
+      if (!res.ok) {
+        setAiOrganizeNotice('AI 整理没有完成，记忆保持原样');
+      } else if (res.superseded === 0 && res.edgesAdded === 0) {
+        setAiOrganizeNotice('整理完成，没有发现需要合并的重复记忆');
+      } else {
+        setAiOrganizeNotice(`整理完成：合并 ${res.superseded} 条重复或过时记忆，补全 ${res.edgesAdded} 条关系`);
+      }
+      await reload();
+      onMemoriesChanged?.();
+    } catch {
+      setAiOrganizeNotice('AI 整理没有完成，记忆保持原样');
+    } finally {
+      setAiOrganizing(false);
+      if (aiOrganizeTimerRef.current !== null) window.clearTimeout(aiOrganizeTimerRef.current);
+      aiOrganizeTimerRef.current = window.setTimeout(() => {
+        aiOrganizeTimerRef.current = null;
+        setAiOrganizeNotice(null);
+      }, 3200);
+    }
+  };
 
   const [vaultView, setVaultView] = useState<'cards' | 'graph'>('cards');
   const [relations, setRelations] = useState<MemoryEdge[]>([]);
@@ -504,6 +540,16 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
               </span>
             </div>
 
+            <div className="flex flex-wrap items-center justify-end gap-1.5 shrink min-w-0">
+            <button
+              type="button"
+              data-testid="memory-ai-organize"
+              disabled={aiOrganizing}
+              onClick={() => void handleAiOrganize()}
+              className="shrink-0 px-2.5 py-1 rounded-lg border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] text-[11px] font-medium disabled:opacity-60"
+            >
+              {aiOrganizing ? '整理中…' : '✨ AI整理'}
+            </button>
             {rebuilding ? (
               <button
                 type="button"
@@ -523,7 +569,14 @@ export const MemoryVaultDrawer: React.FC<Props> = ({
                 一键重建全部向量
               </button>
             )}
+            </div>
           </div>
+
+          {aiOrganizeNotice && (
+            <div className="text-[11px] text-[var(--accent-gold)] break-words" data-testid="memory-ai-organize-notice">
+              {aiOrganizeNotice}
+            </div>
+          )}
 
           {rebuilding && rebuildProgress && (
             <div className="space-y-1">

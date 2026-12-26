@@ -690,6 +690,11 @@ export async function putRelationsBulk(edges: MemoryEdge[]): Promise<void> {
   });
 }
 
+/** 按 ID 删除关系边（后台语义边在回合已被撤回时用于清理） */
+export async function deleteRelationsByIds(ids: string[]): Promise<void> {
+  await deleteRelationsBulk(ids);
+}
+
 async function deleteRelationsBulk(ids: string[]): Promise<void> {
   if (ids.length === 0) return;
   const db = await openDb();

@@ -809,6 +809,21 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
               </div>
             </label>
 
+            <label data-testid="hidden-director-toggle" className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={draft.enableHiddenDirector !== false}
+                onChange={(e) => setDraft((prev) => ({ ...prev, enableHiddenDirector: e.target.checked }))}
+                className="mt-0.5 w-4 h-4 accent-[var(--accent-gold)] shrink-0"
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-[var(--text-primary)]">启用后台江湖暗线与记忆/前情精炼</div>
+                <div className="text-[10px] text-[var(--text-muted)] leading-relaxed mt-0.5">
+                  回合结算后在后台推演暗线、整理记忆与前情，不拖慢正文；关闭后跳过这些自动调用，记忆阁里的「AI整理」仍可手动使用。
+                </div>
+              </div>
+            </label>
+
             <div>
               <div className="text-[11px] font-medium text-[var(--text-secondary)] mb-1">后台辅助模型来源</div>
               <div className="grid grid-cols-2 gap-2">

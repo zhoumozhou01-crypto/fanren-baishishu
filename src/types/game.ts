@@ -126,6 +126,8 @@ export interface ApiConfig {
   enableAiFateJudge?: boolean;
   /** 显示每回合耗时与 Token 统计（默认 true） */
   showTurnStats?: boolean;
+  /** 启用后台江湖暗线与记忆/前情精炼（默认 true；关闭则跳过回合后的后台自动调用，记忆阁手动整理仍可用） */
+  enableHiddenDirector?: boolean;
   embedding: EmbeddingConfig;
   imageGen?: ImageGenConfig;
   audio?: AudioConfig;
@@ -606,6 +608,26 @@ export interface StoryMessage {
   evolutionRumors?: string[];
 }
 
+/** 幕后暗线：后台导演从幕后势力视角推演出的隐患（主角暂不知情） */
+export interface HiddenThread {
+  id: string;
+  title: string;
+  detail: string;
+  actor?: string;
+  stage: 'brewing' | 'approaching' | 'triggered';
+  createdLife: number;
+  createdTurnId?: string;
+  updatedAt: number;
+  /** 已被导演判定了结（可选） */
+  resolved?: boolean;
+  /** 标记了结的回合（AI 消息 ID），撤回时还原 */
+  resolvedByTurnId?: string;
+  /** 推进阶段的回合（AI 消息 ID），撤回时还原 */
+  advancedByTurnId?: string;
+  /** 推进前的阶段，撤回时还原 */
+  previousStage?: 'brewing' | 'approaching' | 'triggered';
+}
+
 export interface PastLifeRecord {
   lifeNumber: number;
   name: string;
@@ -620,6 +642,10 @@ export interface PastLifeRecord {
   summary: string;
   rating: RatingGrade;
   pointsEarned: number;
+  /** 4 句专属古风挽诗/判词（AI 生成，可选） */
+  epitaphPoem?: string;
+  /** 60~100 字百年后江湖野史评价（AI 生成，可选，允许后人半真半假的误传或神化） */
+  folkLegend?: string;
 }
 
 export interface SaveSlot {
@@ -644,4 +670,14 @@ export interface SaveSlot {
   claimedAchievementIds?: string[];
   isEnded: boolean;
   endReason?: 'ascended' | 'exhausted_100';
+  /** 本世幕后暗线（可选，老存档没有） */
+  hiddenThreads?: HiddenThread[];
+  /** 上次后台暗线推演时的本世回合数（可选） */
+  lastDirectorTurnCount?: number;
+  /** AI 精炼的本世前情脉络（可选） */
+  aiStoryRecap?: string;
+  /** 上述前情脉络覆盖到的已滚出短期窗口的旧回合数（可选） */
+  aiRecapUpToTurnCount?: number;
+  /** 本世已身故、尚未写入前世记录的判词与野史（可选） */
+  pendingLifeEpitaph?: { lifeNumber: number; epitaphPoem: string; folkLegend?: string };
 }

@@ -172,8 +172,9 @@ export function buildLocalCrossLifeEvolution(params: {
     .map((f) => `${f.name}${f.fateNote}`)
     .join('；');
   const filler = `山河未改，人事已非。${region}一带的旧坊、旧人多已换了模样，唯有前尘因果仍在暗处流转，待有缘人再度叩问。`;
+  const legend = prevFolkLegend(save);
   const eraSummary = ensureSummaryLength(
-    `距前世已历${yearJump}载。${base}${fateBrief ? `故人各有归途：${fateBrief}。` : ''}`,
+    `距前世已历${yearJump}载。${base}${fateBrief ? `故人各有归途：${fateBrief}。` : ''}${legend ? `百年后江湖野史相传：${legend}` : ''}`,
     filler
   );
 
@@ -271,8 +272,23 @@ export function buildCrossLifeEvolutionUserPrompt(params: {
         .slice(0, 4)
         .join('\n') || '（无）'
     }`,
+    ...(prevFolkLegend(save)
+      ? [
+          `【前世百年后的江湖野史（后人半真半假的误传或神化，可作参考）】\n${prevFolkLegend(save)}\n推演百年后的江湖传闻时，可自然带出这份野史的说法，但不要把它当成全部事实。`,
+        ]
+      : []),
     '请只输出 JSON。',
   ].join('\n\n');
+}
+
+/** 前世野史：本世尚未写入前世记录时，取结算后后台生成的 pendingLifeEpitaph */
+function prevFolkLegend(save: SaveSlot): string {
+  const pending = save.pendingLifeEpitaph;
+  if (pending && pending.lifeNumber === save.state.lifeNumber && typeof pending.folkLegend === 'string') {
+    return clip(pending.folkLegend, 140);
+  }
+  const rec = [...(save.pastLives ?? [])].reverse().find((p) => p.lifeNumber === save.state.lifeNumber);
+  return rec && typeof rec.folkLegend === 'string' ? clip(rec.folkLegend, 140) : '';
 }
 
 function extractJsonObject(text: string): any {

@@ -215,6 +215,8 @@ const SETTLEMENT_KEYWORDS = ['轮回', '转世', '百世书结算', '点数', '�
 
 const YUHUA_KEYWORDS = ['羽化', '飞升', '仙人'];
 
+const RISK_EVENT_KEYWORDS = ['黑市', '鬼市', '坊市', '交易', '灵石', '重宝', '夜路', '山林', '妖兽', '邪修', '押镖', '仇家', '追查', '突破', '冲关', '受伤'];
+
 const MOVE_KEYWORDS = ['前往', '赶往', '动身', '启程', '离开', '出发', '远行', '上路', '赶路', '跋涉'];
 
 function regionsInText(text: string): Set<JiuzhouRegionId> {
@@ -359,7 +361,20 @@ export function buildModularWorldbook(input: WorldbookTurnInput): ModularWorldbo
   const regionChanged = Boolean(prevRegion && prevRegion !== s.identity.region);
   const movedByAction =
     includesAny(action, MOVE_KEYWORDS) && [...mentioned].some((id) => !currentRegions.has(id));
-  if (crossLifeOpening || (!isOpening && turnNumber % 5 === 0) || regionChanged || movedByAction) {
+  // 涉险 / 是非语境：本回合行动、最近 2 轮正文、活跃暗线或记忆中出现时按需加载
+  const hiddenThreadText = (save.hiddenThreads ?? [])
+    .filter((t) => t && !t.resolved && t.createdLife === s.lifeNumber)
+    .map((t) => `${t.title} ${t.detail} ${t.actor ?? ''}`)
+    .join('\n');
+  const riskContext = [action, recentStory, hiddenThreadText, recalled, pinned, eventsText].join('\n');
+  const riskySituation = RISK_EVENT_KEYWORDS.some((kw) => riskContext.includes(kw));
+  if (
+    crossLifeOpening ||
+    (!isOpening && turnNumber % 5 === 0) ||
+    regionChanged ||
+    movedByAction ||
+    riskySituation
+  ) {
     add('world_events_lib');
     modules.push('WORLD_EVENTS_LIB');
   }

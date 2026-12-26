@@ -656,6 +656,14 @@ export function executeReincarnation(
     summary: settlement.summary,
     rating: settlement.rating,
     pointsEarned: settlement.pointsEarned,
+    ...(save.pendingLifeEpitaph &&
+    save.pendingLifeEpitaph.lifeNumber === prev.lifeNumber &&
+    save.pendingLifeEpitaph.epitaphPoem
+      ? {
+          epitaphPoem: save.pendingLifeEpitaph.epitaphPoem,
+          ...(save.pendingLifeEpitaph.folkLegend ? { folkLegend: save.pendingLifeEpitaph.folkLegend } : {}),
+        }
+      : {}),
   };
 
   if (prev.lifeNumber >= 100) {
@@ -666,6 +674,11 @@ export function executeReincarnation(
       pendingSettlement: null,
       isEnded: true,
       endReason: 'exhausted_100',
+      hiddenThreads: [],
+      lastDirectorTurnCount: undefined,
+      aiStoryRecap: undefined,
+      aiRecapUpToTurnCount: undefined,
+      pendingLifeEpitaph: undefined,
       updatedAt: Date.now(),
     };
   }
@@ -768,6 +781,12 @@ export function executeReincarnation(
     messages: [],
     pastLives: [...save.pastLives, pastRecord],
     compressedMemory: '',
+    // 转生开启新一世：清空当世暗线与 AI 前情脉络
+    hiddenThreads: [],
+    lastDirectorTurnCount: undefined,
+    aiStoryRecap: undefined,
+    aiRecapUpToTurnCount: undefined,
+    pendingLifeEpitaph: undefined,
     pendingSettlement: null,
     worldYear: nextWorldYear,
     eraChronicles: nextChronicles,

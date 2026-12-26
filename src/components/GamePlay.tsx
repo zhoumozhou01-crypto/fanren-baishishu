@@ -103,6 +103,25 @@ import {
   type PortraitRecord,
 } from '../services/portraitDb';
 import {
+  applyHiddenDirectorResult,
+  countLifeTurns,
+  isBackgroundEnhanceEnabled,
+  rollbackHiddenThreadsByTurnId,
+  runHiddenDirectorInBackground,
+  shouldRunHiddenDirector,
+} from '../services/hiddenDirector';
+import {
+  consolidateMemoriesInBackground,
+  extractSemanticEdgesInBackground,
+  shouldAutoConsolidate,
+} from '../services/memoryGraphAi';
+import {
+  compactOldHistoryWithAI,
+  dropStaleRecapAfterUndo,
+  shouldCompactOldHistory,
+} from '../services/historyCompactor';
+import { generateLifeEpitaphWithAI } from '../services/lifeEpitaph';
+import {
   applyEventUpdates,
   rollbackWorldEventsByTurnId,
   archiveEventsForNewLife,
@@ -1008,7 +1027,7 @@ export const GamePlay: React.FC<Props> = ({
               actionText,
               isOpening,
             },
-            { fateRoll }
+            { fateRoll, backgroundEnhanceEnabled: isBackgroundEnhanceEnabled(apiConfig) }
           );
           const chatMsgs = appendFormatReminder(
             isOpening
@@ -1229,6 +1248,7 @@ export const GamePlay: React.FC<Props> = ({
       // Persist AI-extracted memory_updates to IndexedDB & vectorize asynchronously
       const rawMemUpdates =
         parsed.payload?.memory_updates ?? parsed.payload?.memoryUpdates ?? [];
+      let persistedMemories: Awaited<ReturnType<typeof upsertMemoryUpdates>> = [];
       if (Array.isArray(rawMemUpdates) && rawMemUpdates.length > 0) {
         const persisted = await upsertMemoryUpdates(
           workingSave.id,
@@ -1237,6 +1257,7 @@ export const GamePlay: React.FC<Props> = ({
           aiMessageId,
           graphCtx
         );
+        persistedMemories = persisted;
         setMemoryRefreshToken((n) => n + 1);
         if (hasUsableEmbeddingConfig(apiConfig) && persisted.length > 0) {
           void embedMemoryItemsInBackground(apiConfig, persisted).then(() => {
@@ -1287,6 +1308,15 @@ export const GamePlay: React.FC<Props> = ({
         haptics.heavyDamage(hapticsEnabled);
       }
       onUpdateSave(updatedSave);
+      saveLatestRef.current = updatedSave;
+      scheduleBackgroundEnhancements({
+        settled: updatedSave,
+        turnId: aiMessageId,
+        actionText: isOpening ? '' : actionText,
+        narrative: parsed.narrative || '',
+        newMemories: persistedMemories,
+        died: Boolean(applied.triggeredReincarnation) || Boolean(updatedSave.pendingSettlement),
+      });
       // 大跨度时间流逝：后台静默推演在世 NPC，不阻塞本回合正文阅读。
       const yearsPassed = ageGain;
       if (
@@ -1428,6 +1458,211 @@ export const GamePlay: React.FC<Props> = ({
     });
   }, [settlementModalOpen, npcDrawerOpen, memoryDrawerOpen, eventsDrawerOpen, drawerOpen]);
 
+  /** 后台任务写回前的竞态检查：仍是同一存档、同一世，且触发它的回合没有被撤回或重新生成 */
+  const backgroundTurnStillValid = (saveId: string, lifeNumber: number, turnId: string): boolean => {
+    if (!mountedRef.current || saveIdRef.current !== saveId) return false;
+    const latest = saveLatestRef.current;
+    if (!latest || latest.id !== saveId) return false;
+    if (latest.state.lifeNumber !== lifeNumber) return false;
+    return latest.messages.some((m) => m.id === turnId);
+  };
+
+  const commitBackgroundSave = (next: SaveSlot) => {
+    saveLatestRef.current = next;
+    onUpdateSave(next);
+  };
+
+  /**
+   * 回合结算完成后，在后台异步执行：江湖暗线导演、语义关系抽取、记忆整理、早年剧情精炼。
+   * 全部不 await，不阻塞正文；失败或超时静默放弃，保留本地结果。
+   */
+  const scheduleBackgroundEnhancements = (args: {
+    settled: SaveSlot;
+    turnId: string;
+    actionText: string;
+    narrative: string;
+    newMemories: Awaited<ReturnType<typeof upsertMemoryUpdates>>;
+    died: boolean;
+  }) => {
+    const { settled, turnId } = args;
+    const saveId = settled.id;
+    const life = settled.state.lifeNumber;
+    const valid = () => backgroundTurnStillValid(saveId, life, turnId);
+    const enhanceOn = isBackgroundEnhanceEnabled(apiConfig);
+
+    if (args.died) {
+      void ensureLifeEpitaph(life);
+    }
+    if (!enhanceOn) return;
+
+    if (
+      !args.died &&
+      shouldRunHiddenDirector({
+        save: settled,
+        apiConfig,
+        actionText: args.actionText,
+        narrative: args.narrative,
+      })
+    ) {
+      void runHiddenDirectorInBackground({ save: settled, apiConfig })
+        .then((result) => {
+          if (!result || !valid()) return;
+          const latest = saveLatestRef.current;
+          if (!latest || latest.pendingSettlement || latest.isEnded) return;
+          const threads = applyHiddenDirectorResult(latest.hiddenThreads, result, { turnId, lifeNumber: life });
+          commitBackgroundSave({
+            ...latest,
+            hiddenThreads: threads,
+            lastDirectorTurnCount: countLifeTurns(latest),
+            updatedAt: Date.now(),
+          });
+        })
+        .catch(() => {
+          // 静默回退
+        });
+    }
+
+    if (args.newMemories.length > 0) {
+      void extractSemanticEdgesInBackground({
+        apiConfig,
+        saveId,
+        lifeNumber: life,
+        turnId,
+        memories: args.newMemories,
+        stillValid: valid,
+      })
+        .then((edges) => {
+          if (edges.length > 0) setMemoryRefreshToken((n) => n + 1);
+        })
+        .catch(() => {
+          // 本地建边已兜底
+        });
+    }
+
+    void shouldAutoConsolidate(saveId, life)
+      .then((yes) => {
+        if (!yes || !valid()) return;
+        return consolidateMemoriesInBackground({
+          apiConfig,
+          saveId,
+          lifeNumber: life,
+          sourceTurnId: turnId,
+          stillValid: valid,
+        }).then((res) => {
+          if (res.superseded > 0 || res.edgesAdded > 0) setMemoryRefreshToken((n) => n + 1);
+        });
+      })
+      .catch(() => {
+        // 静默
+      });
+
+    if (shouldCompactOldHistory(settled)) {
+      void compactOldHistoryWithAI({ save: settled, apiConfig })
+        .then((res) => {
+          if (!res || !valid()) return;
+          const latest = saveLatestRef.current;
+          if (!latest) return;
+          commitBackgroundSave({
+            ...latest,
+            aiStoryRecap: res.recap,
+            aiRecapUpToTurnCount: res.upToTurnCount,
+            updatedAt: Date.now(),
+          });
+        })
+        .catch(() => {
+          // 继续使用本地摘要
+        });
+    }
+  };
+
+  const epitaphInFlightRef = useRef<Set<string>>(new Set());
+
+  /**
+   * 一世终局判词与野史：该世尚未生成时后台调用一次并写回。
+   * 已转生则写回对应前世记录；尚未转生则暂存在 pendingLifeEpitaph，转生时写入前世记录。
+   */
+  const ensureLifeEpitaph = async (lifeNumber: number): Promise<void> => {
+    const start = saveLatestRef.current;
+    if (!start) return;
+    const saveId = start.id;
+    const key = `${saveId}:${lifeNumber}`;
+    const recorded = (start.pastLives ?? []).find((pl) => pl.lifeNumber === lifeNumber);
+    if (recorded?.epitaphPoem) return;
+    if (!recorded && start.pendingLifeEpitaph?.lifeNumber === lifeNumber && start.pendingLifeEpitaph.epitaphPoem) return;
+    if (epitaphInFlightRef.current.has(key)) return;
+    if (!apiConfig.apiKey.trim() && apiConfig.auxModel?.keySource !== 'custom') return;
+    epitaphInFlightRef.current.add(key);
+    try {
+      let memories: Awaited<ReturnType<typeof getMemoriesBySaveId>> = [];
+      try {
+        memories = await getMemoriesBySaveId(saveId);
+      } catch {
+        memories = [];
+      }
+      const settlement = start.pendingSettlement;
+      const input = recorded
+        ? {
+            lifeNumber,
+            name: recorded.name,
+            finalRealm: recorded.finalRealm,
+            finalAge: recorded.finalAge,
+            causeOfDeath: recorded.causeOfDeath,
+            rating: recorded.rating,
+            summary: recorded.summary,
+            memories,
+          }
+        : {
+            lifeNumber,
+            name: start.state.identity.name,
+            finalRealm: start.state.realm,
+            finalAge: start.state.age,
+            causeOfDeath: settlement?.causeOfDeath,
+            rating: settlement?.rating,
+            summary: settlement?.summary,
+            memories,
+          };
+      const result = await generateLifeEpitaphWithAI(input, apiConfig);
+      if (!result) return;
+      if (!mountedRef.current || saveIdRef.current !== saveId) return;
+      const latest = saveLatestRef.current;
+      if (!latest || latest.id !== saveId) return;
+      const rec = (latest.pastLives ?? []).find((pl) => pl.lifeNumber === lifeNumber);
+      if (rec) {
+        if (rec.epitaphPoem) return;
+        commitBackgroundSave({
+          ...latest,
+          pastLives: latest.pastLives.map((pl) =>
+            pl.lifeNumber === lifeNumber
+              ? { ...pl, epitaphPoem: result.epitaphPoem, ...(result.folkLegend ? { folkLegend: result.folkLegend } : {}) }
+              : pl
+          ),
+          updatedAt: Date.now(),
+        });
+      } else if (latest.state.lifeNumber === lifeNumber && (latest.pendingSettlement || latest.isEnded)) {
+        commitBackgroundSave({
+          ...latest,
+          pendingLifeEpitaph: {
+            lifeNumber,
+            epitaphPoem: result.epitaphPoem,
+            ...(result.folkLegend ? { folkLegend: result.folkLegend } : {}),
+          },
+          updatedAt: Date.now(),
+        });
+      } else {
+        return;
+      }
+      setPosterInput((prev) =>
+        prev && prev.lifeNumber === lifeNumber
+          ? { ...prev, epitaphPoem: result.epitaphPoem, folkLegend: result.folkLegend }
+          : prev
+      );
+    } catch {
+      // 失败沿用原有本地文案
+    } finally {
+      epitaphInFlightRef.current.delete(key);
+    }
+  };
+
   /** 回滚被撤回/替换的 AI 回合写入的记忆，并刷新记忆阁与后续召回 */
   const rollbackTurnMemories = async (turnId: string | null) => {
     if (!turnId) return;
@@ -1437,6 +1672,31 @@ export const GamePlay: React.FC<Props> = ({
       // IndexedDB 不可用时不阻塞撤回/重新生成
     }
     setMemoryRefreshToken((n) => n + 1);
+  };
+
+  /** 撤回 / 重新生成时回滚后台增强写入的暗线、推演计数与前情摘要 */
+  const rollbackBackgroundFields = (
+    base: SaveSlot,
+    remainingMessages: StoryMessage[],
+    turnId: string | null
+  ): Partial<SaveSlot> => {
+    const remainingTurns = remainingMessages.filter((m) => m.role === 'assistant').length;
+    const recap = dropStaleRecapAfterUndo({
+      messages: remainingMessages,
+      aiStoryRecap: base.aiStoryRecap,
+      aiRecapUpToTurnCount: base.aiRecapUpToTurnCount,
+    });
+    const patch: Partial<SaveSlot> = {
+      hiddenThreads: rollbackHiddenThreadsByTurnId(base.hiddenThreads, turnId),
+      aiStoryRecap: recap.aiStoryRecap,
+      aiRecapUpToTurnCount: recap.aiRecapUpToTurnCount,
+    };
+    if (typeof base.lastDirectorTurnCount === 'number' && base.lastDirectorTurnCount > remainingTurns) {
+      patch.lastDirectorTurnCount = remainingTurns;
+    }
+    // 撤回了致死回合：本世尚未结束，丢弃为它生成的判词
+    if (base.pendingSettlement && base.pendingLifeEpitaph) patch.pendingLifeEpitaph = undefined;
+    return patch;
   };
 
   const handleUndo = async () => {
@@ -1465,6 +1725,7 @@ export const GamePlay: React.FC<Props> = ({
       messages: msgs,
       worldEvents: rollbackWorldEventsByTurnId(save.worldEvents, undoneTurnId),
       npcs: rollbackNpcsByTurnId(save.npcs, undoneTurnId),
+      ...rollbackBackgroundFields(save, msgs, undoneTurnId),
       pendingSettlement: null,
       updatedAt: Date.now(),
     });
@@ -1507,6 +1768,7 @@ export const GamePlay: React.FC<Props> = ({
       messages: msgs,
       worldEvents: rollbackWorldEventsByTurnId(save.worldEvents, replacedTurnId),
       npcs: rollbackNpcsByTurnId(save.npcs, replacedTurnId),
+      ...rollbackBackgroundFields(save, msgs, replacedTurnId),
       pendingSettlement: null,
       updatedAt: Date.now(),
     };
@@ -2363,8 +2625,11 @@ export const GamePlay: React.FC<Props> = ({
         }}
         onOpenPastLifePoster={(record) => {
           const pKey = record.portraitKey ?? protagonistPortraitKey(save.id, record.lifeNumber);
+          void ensureLifeEpitaph(record.lifeNumber);
           setPosterInput({
             lifeNumber: record.lifeNumber,
+            epitaphPoem: record.epitaphPoem,
+            folkLegend: record.folkLegend,
             name: record.name,
             origin: record.origin,
             finalRealm: record.finalRealm,
@@ -2446,7 +2711,14 @@ export const GamePlay: React.FC<Props> = ({
               .slice(0, 2);
             const tags = Array.from(new Set([...skillNames, ...karmaTitles])).slice(0, 4);
             const pKey = protagonistPortraitKey(save.id, save.state.lifeNumber);
+            void ensureLifeEpitaph(save.state.lifeNumber);
+            const pendingEpitaph =
+              save.pendingLifeEpitaph && save.pendingLifeEpitaph.lifeNumber === save.state.lifeNumber
+                ? save.pendingLifeEpitaph
+                : null;
             setPosterInput({
+              epitaphPoem: pendingEpitaph?.epitaphPoem,
+              folkLegend: pendingEpitaph?.folkLegend,
               lifeNumber: save.state.lifeNumber,
               name: save.state.identity.name,
               origin: save.state.identity.origin,

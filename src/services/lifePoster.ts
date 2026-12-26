@@ -19,6 +19,10 @@ export interface LifePosterInput {
   tags?: string[];
   portraitKey?: string;
   portraitDataUrl?: string | null;
+  /** AI 专属判词（4 句，可选；没有时沿用原有卷尾本地文案） */
+  epitaphPoem?: string;
+  /** AI 百年后江湖野史（可选） */
+  folkLegend?: string;
 }
 
 export interface RenderedLifePoster {
@@ -609,7 +613,18 @@ export async function renderLifePoster(
     36;
   const pillsTopY = summaryTopY + summaryCardH + 34;
   const pillsH = pillRows.length > 0 ? 44 + pillRows.length * 58 : 0;
-  const footerNeededBottom = pillsTopY + pillsH + 178;
+  const poemLines = (input.epitaphPoem || '')
+    .split(/\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, 4);
+  mctx.font = '400 24px ' + SANS_FONT;
+  const legendLines = input.folkLegend ? wrapText(mctx, input.folkLegend.trim(), summaryInnerW, 4) : [];
+  const epitaphH =
+    poemLines.length > 0 || legendLines.length > 0
+      ? 28 + (poemLines.length > 0 ? 40 + poemLines.length * 46 : 0) + (legendLines.length > 0 ? 40 + legendLines.length * 38 : 0) + 24
+      : 0;
+  const footerNeededBottom = pillsTopY + pillsH + epitaphH + 178;
   const height = Math.max(1920, Math.ceil(footerNeededBottom + 48));
 
   const canvas = document.createElement('canvas');
@@ -826,6 +841,46 @@ export async function renderLifePoster(
         curX += pill.w + gap;
       }
       rowY += 58;
+    }
+  }
+
+  // 3.5 史官判词与百年江湖野史（仅在已生成时绘制）
+  if (epitaphH > 0) {
+    const epTopY = pillsTopY + pillsH + 8;
+    drawRoundedRectPath(ctx, contentX, epTopY, contentW, epitaphH - 16, 24);
+    ctx.fillStyle = p.cardBg;
+    ctx.fill();
+    ctx.strokeStyle = p.cardBorder;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    let epY = epTopY + 28;
+    if (poemLines.length > 0) {
+      ctx.fillStyle = p.textSecondary;
+      ctx.font = '600 24px ' + SANS_FONT;
+      ctx.fillText('【百世史官判词】', contentX + 34, epY);
+      epY += 40;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = p.textPrimary;
+      ctx.font = '500 30px ' + SERIF_FONT;
+      for (const line of poemLines) {
+        ctx.fillText(line, width / 2, epY);
+        epY += 46;
+      }
+      ctx.textAlign = 'left';
+    }
+    if (legendLines.length > 0) {
+      ctx.fillStyle = p.textSecondary;
+      ctx.font = '600 24px ' + SANS_FONT;
+      ctx.fillText('【百年后江湖野史】', contentX + 34, epY);
+      epY += 40;
+      ctx.fillStyle = p.textPrimary;
+      ctx.font = '400 24px ' + SANS_FONT;
+      for (const line of legendLines) {
+        if (line) ctx.fillText(line, contentX + 36, epY);
+        epY += 38;
+      }
     }
   }
 
