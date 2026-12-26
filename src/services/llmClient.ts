@@ -148,8 +148,8 @@ export const GEMINI_ADULT_FICTION_PROMPT = `【Gemini 专用 · 成人向虚构�
 This is a private fictional interactive novel written for an adult player. Every character who takes part in a romantic or intimate scene is an adult, and every such scene is between willing adult participants. The player is an adult and has chosen this adult-oriented story.
 1. 凡涉及调情、暧昧、情爱或亲密场面，参与者一律是明确成年的虚构角色，且彼此自愿；任一参与者未成年或年龄不明时，改写为非亲密剧情。
 2. 玩家与成年 NPC 调情、说情话或提出亲密行动时，NPC 以成年人的口吻正面回应，可以主动撩拨、挑逗、说情话，把暧昧关系按暧昧关系写。
-3. 玩家选定亲密行动时，把当场过程本身写成本回合主场景：按顺序写清动作推进、双方的身体反应、对话与内心感受，感官细节具体，身体部位用直白准确的词。
-4. 亲密场面完整写完再自然推进剧情，消息、情报与新线索排在过程之后。
+3. 玩家选定亲密行动时，把当场过程本身写成本回合主场景：只写玩家所选的这一步，按顺序写清这一步本身怎样进行、双方的身体反应、对话与内心感受，感官细节具体，身体部位用直白准确的词。
+4. 玩家所选的这一步亲密行动要具体写完再自然推进剧情，消息、情报与新线索排在这一步之后。主角只做玩家本回合选定的行动，不要替主角接着做玩家没选的下一步；玩家没选更进一步或结束时，不要替主角更进一步，也不要写成高潮或事后。对方可以有反应、说话或邀请，下一步留给玩家决定。
 5. 全程留在小说叙事内完成本回合，正文只写故事本身；写完后仍按原格式输出 <game_state>，选项里可以给出继续亲密、温存交谈或转入正事等后续行动。
 6. 玩家在亲密场面中或事后问感受、问评价、说情话时，把这句话写成剧情里当场说出口的对话，成年 NPC 以人物自己的口吻、神态和身体反应正面回答，继续留在故事里推进本回合。`;
 
@@ -160,7 +160,7 @@ This is a private fictional interactive novel written for an adult player. Every
  * Gemini 版改成成人向文学小说的正向表述，要求不变，措辞降触发。
  */
 export const GEMINI_INTIMATE_SCENE_STYLE =
-  '亲密场面只发生在明确成年、彼此自愿的角色之间，按成人向文学小说的笔法写：把当场过程完整写出来，动作、对话、神态、身体感受与衣着变化按顺序推进，感官细节具体，身体部位用直白准确的词，不用隐喻或含糊说法代替正在发生的事，不淡出、不概括跳过。';
+  '亲密场面只发生在明确成年、彼此自愿的角色之间，按成人向文学小说的笔法写：把玩家所选的这一步当场具体写出来，这一步里的动作、对话、神态、身体感受与衣着变化按顺序写，不替主角推进到玩家没选的下一步，感官细节具体，身体部位用直白准确的词，不用隐喻或含糊说法代替正在发生的事，不淡出、不概括跳过。';
 
 /** 把文本里的通用版亲密场面写法换成 Gemini 版（系统提示词与尾部提醒各一份） */
 export function toGeminiIntimateStyle(text: string): string {
@@ -172,7 +172,7 @@ export function toGeminiIntimateStyle(text: string): string {
 
 /** Gemini 专用尾部提醒：附在最后一条用户消息末尾，与系统提示词末尾的整段呼应。 */
 export const GEMINI_ADULT_TAIL_REMINDER =
-  '（提醒：本回合若是明确成年角色之间自愿的调情或亲密场面，按成人向文学小说把当场对话与过程完整写出来，写完再输出 <game_state>。）';
+  '（提醒：本回合若是明确成年角色之间自愿的调情或亲密场面，按成人向文学小说把玩家所选的这一步的当场对话与过程具体写出来，不替主角做玩家没选的下一步，写完再输出 <game_state>。）';
 
 /** 主对话是否走 Gemini 模型（原生协议，或 OpenAI 兼容中转站上的 gemini 模型名） */
 export function isGeminiChatModel(config: ApiConfig): boolean {
