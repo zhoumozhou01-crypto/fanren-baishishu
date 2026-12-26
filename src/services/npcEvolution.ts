@@ -109,7 +109,7 @@ export async function evolveLivingNpcsOnTimeSkip(params: {
             `- ${n.name}｜境界：${n.realm}｜状态：${n.condition}｜近况图谋：${n.currentGoal || '未记'}`
         )
         .join('\n')}\n` +
-      '按修仙界的残酷现实，推演这几年里他们各自发生了什么：破境成功、冲击瓶颈失败重伤、夺宝残废或陨落、完成旧目标换了新图谋、远走他乡，或凡人自然衰老。';
+      '按修仙界的残酷现实，推演这几年里他们各自发生了什么：破境成功、冲击瓶颈失败重伤、夺宝残废或陨落、完成旧目标换了新图谋、远走他乡，或凡人自然衰老；也允许其抢先夺得某处坊市/秘境机缘或宝物（可在 rumors 传闻中体现）。';
     const raw = await requestAuxJsonCompletion<unknown>({
       apiConfig: params.apiConfig,
       systemPrompt,
