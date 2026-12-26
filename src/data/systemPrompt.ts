@@ -18,7 +18,7 @@ import { buildActiveEventsContext } from '../services/worldEvents';
 import { buildNpcsContext } from '../services/npcBook';
 import { buildWorldYearContext, resolveWorldYear } from '../services/chronicle';
 import { compressOldMessages } from '../services/stateEngine';
-import { stripTrailingChoiceBlock } from '../services/streamParser';
+import { stripGameStateForDisplay, stripTrailingChoiceBlock } from '../services/streamParser';
 import type { PastLifeRecord } from '../types/game';
 
 export interface ChatMessage {
@@ -222,6 +222,7 @@ export function buildDynamicContextBlock(
   const evolutionBlock = buildCrossLifeEvolutionOpeningBlock(save);
   const timeSkipReminder = buildPreviousTurnTimeSkipReminder(save);
   const slopReminder = buildSlopReminder(save.messages);
+  const endingAvoidReminder = buildEndingAvoidReminder(save);
 
   return `
 ---
@@ -267,7 +268,7 @@ memory_updates 每条可附带可选字段：entities（相关实体名数组）
 正文中人物说话用中文双引号“……”，不要像做笔记一样每段刻意加粗重点词，保持干净自然的小说阅读感（仅极少数招式名或器物专名可偶尔用书名号或【】）。
 3~4 个行动选项只能写在 <game_state> 的 choices 数组中，**严禁在剧情正文里写出【……你决定：】或 1. 2. 3. 4. 行动选项列表**。${buildActiveEventsContext(save.worldEvents, s.lifeNumber)}${buildNpcsContext(save.npcs, s.lifeNumber)}${
     dynamicOptions?.fateRoll ? `\n\n${formatFateDicePromptBlock(dynamicOptions.fateRoll)}` : ''
-  }`;
+  }${endingAvoidReminder ? `\n${endingAvoidReminder}` : ''}`;
 }
 
 
@@ -325,6 +326,56 @@ function buildSlopReminder(messages: SaveSlot['messages']): string {
   return `\n【本回合禁复读词】前几轮已高频出现：${words.join('、')}，本回合禁止再次使用，换用具体动作或直白说法。`;
 }
 
+
+/** 取上一轮正文的最后一段。先去掉可能残留的状态块和选项尾巴，只用于本次请求。 */
+function lastNarrativeParagraph(content: string): string {
+  const narrative = stripGameStateForDisplay(stripTrailingChoiceBlock(content || '', false).cleanedText || '');
+  const parts = narrative
+    .replace(/\r\n/g, '\n')
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return parts[parts.length - 1] ?? '';
+}
+
+/**
+ * 本地结尾防复读：上一轮正文最后一段若出现问号，或出现在世 NPC 的名字，
+ * 本回合在动态上下文末尾附一句避重提醒。不写入存档，不调用接口。
+ */
+export function buildEndingAvoidReminder(save: SaveSlot): string {
+  const assistants = (save.messages ?? []).filter(
+    (m) => m && m.role === 'assistant' && typeof m.content === 'string'
+  );
+  const last = assistants[assistants.length - 1];
+  if (!last) return '';
+  const paragraph = lastNarrativeParagraph(last.content);
+  if (!paragraph) return '';
+  const asked = /[？?]/.test(paragraph);
+  const living = (Array.isArray(save.npcs) ? save.npcs : [])
+    .filter(
+      (n) =>
+        n &&
+        n.status === 'alive' &&
+        typeof n.name === 'string' &&
+        n.name.trim().length >= 2
+    )
+    .map((n) => n.name.trim())
+    .sort((a, b) => b.length - a.length);
+  const names: string[] = [];
+  let rest = paragraph;
+  for (const name of living) {
+    if (names.includes(name) || !rest.includes(name)) continue;
+    names.push(name);
+    rest = rest.split(name).join('');
+  }
+  if (!asked && names.length === 0) return '';
+  if (names.length > 0) {
+    const askedBit = asked ? '或以发问收尾' : '';
+    return `【本回合收尾避重】上一回合文末已出现「${names.join('、')}」${askedBit}，本回合严禁再安排其在最后一段出场，也不要用“接下来怎么走”式问句结尾，请用干脆的动作或独处画面收笔。`;
+  }
+  return '【本回合收尾避重】上一回合文末以发问收尾，本回合不要再用“接下来怎么走”式问句结尾，请用干脆的动作或独处画面收笔。';
+}
+
 /** 新一世前 3 回合注入跨世演化摘要与关键故人变迁（精简 200 字内） */
 export function buildCrossLifeEvolutionOpeningBlock(save: SaveSlot): string {
   const life = save.state?.lifeNumber ?? 1;
@@ -377,7 +428,7 @@ const INTIMATE_SCENE_STYLE = `这种场面只写成年人之间，而且双方�
 /** 白描冷峻仙侠文风铁律（动态区，不改动静态世界书前缀） */
 export const STYLE_RULE_BLOCK = `【白描冷峻仙侠文风铁律】
 1. 通顺白描优先，严禁拗口与语病：采用自然流畅、有市井烟火气与修仙冷峻感的古典白话（类似成熟凡人流网文），严禁为了凹古风生造生僻拗口词、残缺短语或不通顺的倒装，绝不可出现错字漏字、词不达意或过度文青晦涩的句子。
-2. 单轮篇幅与节奏控制：每回合正文控制在 600~1000 字左右（与玩家所选行动无关的过场可略精简，玩家选定的行动以及关键博弈、斗法、奇遇要写具体），避免只堆与所选行动无关的静态微动作。讲究松紧有度的段落呼吸感：日常铺陈 2~3 句一段，关键转折、杀机或破局瞬间果断用短句独立成段；善用听觉、嗅觉、触觉等具体感官白描，多通过活人神态、简短贴合身份的江湖对话与现实利害来推进剧情。节奏必须张弛有度，严禁没事找事：当主角刚摆平麻烦，或明确选择闭关修炼、炼丹画符、养伤休整、安静发育时，必须尊重玩家节奏，允许安稳推进数月或数载并扎实收获修为与技艺进展，严禁为了制造冲突强行“刚解决一个麻烦立刻又踹门塞来一个新麻烦”；仅在确实身处险境或机缘当头时才留紧迫悬念，其余回合平静自然交代收获与去向即可。
+2. 单轮篇幅与节奏控制：每回合正文控制在 600~1000 字左右（与玩家所选行动无关的过场可略精简，玩家选定的行动以及关键博弈、斗法、奇遇要写具体），避免只堆与所选行动无关的静态微动作。讲究松紧有度的段落呼吸感：日常铺陈 2~3 句一段，关键转折、杀机或破局瞬间果断用短句独立成段；善用听觉、嗅觉、触觉等具体感官白描，多通过活人神态、简短贴合身份的江湖对话与现实利害来推进剧情。节奏必须张弛有度，严禁没事找事：当主角刚摆平麻烦，或明确选择闭关修炼、炼丹画符、养伤休整、安静发育时，必须尊重玩家节奏，允许安稳推进数月或数载并扎实收获修为与技艺进展，严禁为了制造冲突强行“刚解决一个麻烦立刻又踹门塞来一个新麻烦”；仅在确实身处险境或机缘当头时才留紧迫悬念，其余回合事情办完便自然收笔即可，不要替玩家规划或催问下一步去向。
 3. 玩家刚选的行动必须写成这一回合的主场景：按事情发生的顺序，写清当场有谁、各人做了什么、说了什么，以及场面怎样一步步进行下去；不要用一句概括代替这个过程（例如只写「倒真把苦头忘了大半」就结束这件事）。闲逛、吃喝、交际、休整这类行动同样要写当场经过。旁边的支线、偷听到的消息或新线索，只能在所选行动已经写具体之后再出现，而且不能挤掉它的篇幅。
 4. 严禁 AI 套话复读与战报说明腔：严禁频繁以「你没有……」作为段落起手式（尤其是首段第一句），避免反复堆砌「骤然」「微微」「不由得」「一丝」等高频口水词。保持纯正小说叙事：严禁在正文里夹带【真实判定】、战报小标题、风险核定清单或系统说明书腔；所有数值与物品变化均交由末尾隐藏的 <game_state> 处理。
 5. 若玩家选定的行动是成年人之间的亲密或情爱场面，必须把这场场面的过程本身写出来：按发生顺序写清动作怎样一步步推进、双方各自的反应、当场的对话和身体感受；不要淡出，不要用「事后」「一番云雨之后」或一句概括直接跳过，也不要在这段过程写完之前就切到穿衣、喝茶或讲剧情。旁边的消息、偷听到的情报或新线索，只能在这段过程写完之后再出现，不能代替这段过程。${INTIMATE_SCENE_STYLE}
@@ -385,6 +436,7 @@ export const STYLE_RULE_BLOCK = `【白描冷峻仙侠文风铁律】
 7. 严禁油腻微动作套词（嘴角勾起一抹弧度、瞳孔骤缩、指节发白、喉结滚动、空气仿佛凝固、眼神晦暗不明、声音低沉沙哑、死一般的寂静）；
 8. 严禁回合末尾强行升华、喊口号或写预告式短句排比（如“这就是修仙界。没有退路。”“真正的风暴才刚刚开始。”），事办完就自然收笔；
 9. 动作和对话要落地到具体器物、银钱、伤痛和市井细节，少用抽象形容词。
+【防模板收尾铁律】严禁每回合最后一段都安排同一位 NPC 走过来发问“接下来打算怎么走 / 要不要去某某地方”来引出选项（行动选项已有底部按钮承载，正文无需 NPC 充当引导员）。每回合收尾方式必须有变化：可停在主角独处的环境细节、手头物件、刚落定的一声响动或干脆利落收在事情完成那一刻；除非本回合玩家主动找某位 NPC 互动，否则对方不必强行刷脸。
 【正面文风样板 · 古典白描】仅模仿行文质感与节奏，严禁照抄剧情。
 陈老道把药锄靠在墙边，抖了抖袖口的土：“后山那株紫芝，昨夜叫人挖走了，坑还是新的。”你蹲下去看，泥里留着半枚靴印，边上掉了一截麻绳。他叹道：“这绳结是坊市货郎的打法，不是本门常用的。”你把麻绳收进怀里，起身往坊市去。`;
 
@@ -486,7 +538,7 @@ export const PLAIN_STYLE_RULE_BLOCK = `【通俗大白话网文风铁律】
 3. 对话口语自然：人物说话直接接地气（不出现现代网络热梗即可）。与玩家所选行动无关的重复杂务可以写得简短，但玩家这一回合选定的行动本身必须写具体，不能因为少写无关细节就一句带过。
 4. 不要用无关琐事代替玩家所选的行动：几文钱、扯皮、清药渣、来回跑腿这类与本回合行动无关的重复过程可以简写；但玩家选定的行动本身要写成当场经过，不能用一句结果概括后立刻转去别的进展。修为、技艺、财物、线索等进展，例如修为突破或打磨增长、炼丹画符与技艺提升、财物与资源的实际进出、新掌握的线索或功法，以及确有来由的机缘或交锋，可以在所选行动写清楚之后自然带出，不要为了赶进展而跳过所选行动。
 5. 多用直接对话与现场动作，少用转述腔：遇到交涉、交易、威胁或套话时，直接用简短有力、带性格的现场对话演出来，不要写成「某某说了一大堆」式的大段背景汇报；斗法与博弈要直写具体招数、底牌，以及吃亏或占便宜的痛快结果。
-6. 张弛有度，严禁没事找事：去掉“每回合结尾必须硬切到突发声响或逼近变数”的写法。当玩家刚摆平麻烦，或明确选择闭关修炼、炼丹画符、养伤休整、安静发育时，必须尊重玩家节奏，允许安稳推进数月或数载并收获修为、技艺进展，严禁为了制造冲突强行“刚解决一个麻烦立刻又踹门塞来一个新麻烦”；仅在确实身处险境或机缘当头时才留紧迫悬念，其余回合平静自然交代收获与去向即可。
+6. 张弛有度，严禁没事找事：去掉“每回合结尾必须硬切到突发声响或逼近变数”的写法。当玩家刚摆平麻烦，或明确选择闭关修炼、炼丹画符、养伤休整、安静发育时，必须尊重玩家节奏，允许安稳推进数月或数载并收获修为、技艺进展，严禁为了制造冲突强行“刚解决一个麻烦立刻又踹门塞来一个新麻烦”；仅在确实身处险境或机缘当头时才留紧迫悬念，其余回合事情办完便自然收笔即可，不要替玩家规划或催问下一步去向。
 7. 篇幅与段落：每回合正文约 600~1000 字，每段简短利落（2~3 句一段），让玩家在手机上扫一眼就能看懂全貌。
 8. 严禁 AI 套话与战报说明腔：严禁以「你没有……」作为段落起手式（尤其是首段第一句），避免反复堆砌「骤然」「微微」「不由得」「一丝」等口水词；严禁在正文里夹带【真实判定】、战报小标题、风险核定清单或系统说明书腔；所有数值与物品变化均交由末尾隐藏的 <game_state> 处理。
 9. 玩家刚选的行动必须写成这一回合的主场景：按事情发生的顺序，写清当场有谁、各人做了什么、说了什么，以及场面怎样一步步进行下去；不要用一句概括代替这个过程（例如只写「倒真把苦头忘了大半」就结束这件事）。闲逛、吃喝、交际、休整这类行动同样要写当场经过。旁边的支线、偷听到的消息或新线索，只能在所选行动已经写具体之后再出现，而且不能挤掉它的篇幅。
@@ -495,6 +547,7 @@ export const PLAIN_STYLE_RULE_BLOCK = `【通俗大白话网文风铁律】
 12. 严禁油腻微动作套词（嘴角勾起一抹弧度、瞳孔骤缩、指节发白、喉结滚动、空气仿佛凝固、眼神晦暗不明、声音低沉沙哑、死一般的寂静）；
 13. 严禁回合末尾强行升华、喊口号或写预告式短句排比（如“这就是修仙界。没有退路。”“真正的风暴才刚刚开始。”），事办完就自然收笔；
 14. 动作和对话要落地到具体器物、银钱、伤痛和市井细节，少用抽象形容词。
+【防模板收尾铁律】严禁每回合最后一段都安排同一位 NPC 走过来发问“接下来打算怎么走 / 要不要去某某地方”来引出选项（行动选项已有底部按钮承载，正文无需 NPC 充当引导员）。每回合收尾方式必须有变化：可停在主角独处的环境细节、手头物件、刚落定的一声响动或干脆利落收在事情完成那一刻；除非本回合玩家主动找某位 NPC 互动，否则对方不必强行刷脸。
 【正面文风样板 · 通俗网文】仅模仿行文质感与节奏，严禁照抄剧情。
 李掌柜把算盘往柜台上一推：“这瓶聚气散，三十两，少一文都不卖。”你摸出钱袋，里面只剩二十二两碎银，又把一块缺了角的下品灵石搁上去。他捏起来对着灯看了看，皱眉说：“灵石成色一般，再添二两。”你把二两银子拍在桌上，拿了药就走。门外雨还没停，鞋底沾了一层泥。`;
 
