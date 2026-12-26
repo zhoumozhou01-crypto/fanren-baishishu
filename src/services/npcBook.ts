@@ -484,6 +484,10 @@ export function stripPortraitsForExport(slot: SaveSlot): SaveSlot {
 
 // ── Tag 风格（NovelAI / FLUX）英文提示词拼装 ──
 const TAG_QUALITY_SUFFIX =
+  'anime style, official art, 2d, anime coloring, cel shading, clean lineart, vibrant colors, detailed anime eyes, soft lighting, masterpiece, best quality, very aesthetic, absurdres, no text, no watermark';
+
+/** 上一版英文日系动漫默认画风 Tag：仍保存在设置里时，按默认处理，不当作自定义画风 */
+const PREVIOUS_ANIME_TAG_STYLE_PROMPT =
   'anime style, anime coloring, cel shading, clean lineart, detailed anime eyes, soft lighting, vibrant colors, masterpiece, best quality, very aesthetic, absurdres, no text, no watermark';
 
 /** 旧版英文水墨默认画风 Tag：仍保存在设置里时，按默认处理，不当作自定义画风 */
@@ -517,20 +521,20 @@ function outfitTag(text: string): string {
   const monk = /僧|和尚|尼姑/.test(text);
   const sect = /宗|门|修士|仙子|仙|修/.test(text);
   const common = /掌柜|商|铁匠|农夫|药童|伙计|村|猎户|樵夫|凡人|郎中|大夫/.test(text);
-  if (martial) return 'martial artist tunic, traditional ancient chinese clothing';
-  if (taoist) return 'taoist robe, traditional ancient chinese clothing';
-  if (monk) return 'monk robe, traditional ancient chinese clothing';
-  if (common && !sect) return 'traditional ancient chinese clothing, simple hanfu';
-  return 'traditional ancient chinese xianxia hanfu robe';
+  if (martial) return 'sleeveless tunic, martial arts outfit, sash';
+  if (taoist) return 'wide sleeves, robe';
+  if (monk) return 'wide sleeves, robe, sash';
+  if (common && !sect) return 'eastern fantasy outfit, wide sleeves, ribbon';
+  return 'eastern fantasy outfit, wide sleeves, ribbon';
 }
 
 function realmAuraTag(realm: string | undefined): string {
   const r = realm || '';
-  if (/仙人|真仙|飞升/.test(r)) return 'immortal aura, radiant ethereal glow, divine presence';
-  if (/化神|炼虚|合体|大乘|渡劫/.test(r)) return 'transcendent aura, ethereal glow, majestic presence';
-  if (/元婴|玄丹|结丹|金丹/.test(r)) return 'powerful cultivator aura, faint spiritual glow, dignified presence';
-  if (/灵台|筑基|通灵|聚气|炼气|引气/.test(r)) return 'cultivator aura, faint spiritual qi, calm composed expression';
-  return 'mortal, calm natural expression';
+  if (/仙人|真仙|飞升/.test(r)) return 'radiant aura, faint glowing particles';
+  if (/化神|炼虚|合体|大乘|渡劫/.test(r)) return 'radiant aura, confident expression';
+  if (/元婴|玄丹|结丹|金丹/.test(r)) return 'confident expression, faint glowing particles';
+  if (/灵台|筑基|通灵|聚气|炼气|引气/.test(r)) return 'calm expression';
+  return 'calm expression';
 }
 
 function heldItemTag(text: string): string {
@@ -652,7 +656,7 @@ export function containsChinese(text: string | undefined | null): boolean {
 function styleTagFromUser(stylePrompt: string): string {
   const s = (stylePrompt || '').trim();
   if (!s || s === DEFAULT_STYLE_PROMPT_FOR_TAGS || s === LEGACY_STYLE_PROMPT_FOR_TAGS) return '';
-  if (s === TAG_QUALITY_SUFFIX || s === LEGACY_TAG_STYLE_PROMPT) return '';
+  if (s === TAG_QUALITY_SUFFIX || s === LEGACY_TAG_STYLE_PROMPT || s === PREVIOUS_ANIME_TAG_STYLE_PROMPT) return '';
   // 英文 Tag 模型：用户手写的中文画风前缀不原样拼接，只使用纯英文的自定义前缀
   if (containsChinese(s)) return '';
   return s;
@@ -705,13 +709,13 @@ function buildProtagonistTagPrompt(state: CharacterState, stylePrompt: string): 
   const tags = joinUniqueTags([
     gender,
     'solo',
+    tagStyleSuffix(stylePrompt),
     ageTagByNumber(Number.isFinite(state.age) ? state.age : 20, kind),
     'upper body portrait, clear face, detailed eyes',
     outfitTag(contextText),
     realmAuraTag(state.realm),
     heldItemTag(itemNames.join(' ')),
     featureTags,
-    tagStyleSuffix(stylePrompt),
   ]);
   return stripChineseFromTags(tags);
 }
@@ -724,13 +728,13 @@ function buildNpcTagPrompt(npc: NpcProfile, stylePrompt: string): string {
   const tags = joinUniqueTags([
     gender,
     'solo',
+    tagStyleSuffix(stylePrompt),
     ageTagByText(lookText, kind),
     'upper body portrait, clear face, detailed eyes',
     outfitTag(text),
     realmAuraTag(npc.realm),
     heldItemTag(lookText),
     featureTags,
-    tagStyleSuffix(stylePrompt),
   ]);
   return stripChineseFromTags(tags);
 }

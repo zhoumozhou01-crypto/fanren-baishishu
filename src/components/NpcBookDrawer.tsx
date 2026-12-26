@@ -125,7 +125,7 @@ export const NpcBookDrawer: React.FC<Props> = ({
   const openNpcPrompt = (npc: NpcProfile) => {
     const key = npc.imageKey || npcPortraitKey(saveId, npc.id);
     setPromptTarget({
-      title: `绘制「${npc.name}」古风立绘`,
+      title: `绘制「${npc.name}」角色立绘`,
       initialPrompt: buildNpcPortraitPrompt(npc, resolvedImg.stylePrompt, { model: resolvedImg.model }),
       tagSourceText: buildNpcTagSourceText(npc),
       imageKey: key,
@@ -596,7 +596,7 @@ export const NpcBookDrawer: React.FC<Props> = ({
       {/* Prompt tweak & unconfigured guide modal */}
       <PortraitPromptModal
         open={Boolean(promptTarget)}
-        title={promptTarget?.title || '绘制古风立绘'}
+        title={promptTarget?.title || '绘制角色立绘'}
         initialPrompt={promptTarget?.initialPrompt || ''}
         tagSourceText={promptTarget?.tagSourceText || ''}
         apiConfig={apiConfig}

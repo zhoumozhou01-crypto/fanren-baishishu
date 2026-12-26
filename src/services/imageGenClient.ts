@@ -16,6 +16,10 @@ export const LEGACY_DEFAULT_STYLE_PROMPT = '东方古典暗黑仙侠水墨厚涂
 
 /** 英文 Tag 生图模型（NovelAI / FLUX）的默认英文画风 Tag */
 export const DEFAULT_TAG_STYLE_PROMPT =
+  'anime style, official art, 2d, anime coloring, cel shading, clean lineart, vibrant colors, detailed anime eyes, soft lighting, masterpiece, best quality, very aesthetic, absurdres, no text, no watermark';
+
+/** 上一版英文日系动漫默认画风 Tag，英文 Tag 模型加载时自动换成更强的二次元默认 */
+export const PREVIOUS_ANIME_TAG_STYLE_PROMPT =
   'anime style, anime coloring, cel shading, clean lineart, detailed anime eyes, soft lighting, vibrant colors, masterpiece, best quality, very aesthetic, absurdres, no text, no watermark';
 
 /** 旧版英文水墨默认画风 Tag，英文 Tag 模型加载时自动换成纯日系动漫默认 */
@@ -30,7 +34,7 @@ export function stylePromptForImageModel(model: string | undefined | null, style
   const s = typeof stylePrompt === 'string' ? stylePrompt : '';
   if (!isTagStyleImageModel(model)) return s;
   const t = s.trim();
-  if (!t || t === DEFAULT_IMAGE_GEN_CONFIG.stylePrompt || t === LEGACY_DEFAULT_STYLE_PROMPT || t === LEGACY_TAG_STYLE_PROMPT) return DEFAULT_TAG_STYLE_PROMPT;
+  if (!t || t === DEFAULT_IMAGE_GEN_CONFIG.stylePrompt || t === LEGACY_DEFAULT_STYLE_PROMPT || t === LEGACY_TAG_STYLE_PROMPT || t === PREVIOUS_ANIME_TAG_STYLE_PROMPT) return DEFAULT_TAG_STYLE_PROMPT;
   return s;
 }
 
@@ -345,7 +349,7 @@ export async function testImageGenConnection(apiConfig: ApiConfig): Promise<{
   try {
     const resolved = resolveImageGenConfig(apiConfig);
     const prompt = isTagStyleImageModel(resolved.model)
-      ? `1boy, male focus, solo, young man, upper body portrait, clear face, detailed eyes, traditional ancient chinese hanfu robe, holding sword, ${DEFAULT_TAG_STYLE_PROMPT}`
+      ? `1boy, male focus, solo, ${DEFAULT_TAG_STYLE_PROMPT}, young man, upper body portrait, clear face, detailed eyes, eastern fantasy outfit, wide sleeves, ribbon, holding sword`
       : `${migrateStylePrompt(resolved.stylePrompt)}，青年剑客半身像，青衫负剑，五官清晰`;
     const result = await generatePortraitImage(apiConfig, prompt);
     const sec = (result.durationMs / 1000).toFixed(1);
