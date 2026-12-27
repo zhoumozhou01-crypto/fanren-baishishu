@@ -1204,7 +1204,7 @@ export const GamePlay: React.FC<Props> = ({
         };
       }
 
-      const appliedRaw = applyGameStatePayload(snapshotBefore, parsed.payload);
+      const appliedRaw = applyGameStatePayload(snapshotBefore, parsed.payload, { worldEvents: workingSave.worldEvents });
       const applied = isOpening
         ? {
             ...appliedRaw,

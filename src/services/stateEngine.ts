@@ -24,6 +24,7 @@ import type {
   EraChronicle,
   GameStatePayload,
   KarmaEntry,
+  WorldEvent,
   PastLifeRecord,
   RatingGrade,
   SaveSlot,
@@ -235,6 +236,90 @@ function normalizeKarma(item: Partial<KarmaEntry> | string, lifeNumber: number):
     lifeCreated: item.lifeCreated ?? lifeNumber,
     resolved: Boolean(item.resolved),
   };
+}
+
+/** 因果自动了结（零 Token 纯本地规则）：只把 resolved 置为 true，绝不删除记录。 */
+const KARMA_PLACEHOLDER_TITLES = new Set(['因果伏笔', '未了因果', '因果', '伏笔']);
+const KARMA_MILESTONE_RE = /突破|结丹|修成金身|修成法相|领月例|获赏|人赃并获|入关投军|分工产丹|开铺|武馆/;
+const KARMA_SUSPENSE_RE = /暗窖|遗藏|宝藏|遗落|秘境|丹方|古宝|法宝|血仇|死仇|宿敌|灭门|追杀|通缉|潜逃|失踪|暗线|托孤|器灵|封印|隐患/;
+const KARMA_CROSS_LIFE_RE = /暗窖|遗藏|宝藏|遗落|秘境|丹方|古宝|法宝|血仇|死仇|宿敌|灭门|追杀|通缉|托孤|器灵|誓约|约定|封印/;
+
+function karmaCombinedText(k: Pick<KarmaEntry, 'title' | 'detail'>): string {
+  return String(k.title || '') + ' ' + String(k.detail || '');
+}
+
+/** 规则 A：标题为泛指占位且没有实际内容。 */
+function isKarmaRuleA(k: KarmaEntry): boolean {
+  const title = String(k.title || '').trim();
+  const detail = String(k.detail || '').trim();
+  if (!KARMA_PLACEHOLDER_TITLES.has(title)) return false;
+  // 归一化时缺 detail 会回填为标题本身，同样视为空壳。
+  return detail === '' || detail === title;
+}
+
+/** 规则 B：一次性已完成的突破 / 领赏 / 入职 / 经营记录，且不含悬念或跨世后手词。 */
+function isKarmaRuleB(k: KarmaEntry): boolean {
+  const text = karmaCombinedText(k);
+  return KARMA_MILESTONE_RE.test(text) && !KARMA_SUSPENSE_RE.test(text);
+}
+
+/** 规则 A 或 B（本回合新增因果时使用，不套用跨世规则 C）。 */
+export function isCompletedMilestoneKarma(k: KarmaEntry): boolean {
+  return isKarmaRuleA(k) || isKarmaRuleB(k);
+}
+
+export function shouldAutoResolveKarma(k: KarmaEntry, currentLifeNumber: number): boolean {
+  if (!k || k.resolved === true) return false;
+  if (isKarmaRuleA(k)) return true;
+  if (isKarmaRuleB(k)) return true;
+  // 规则 C：前世因果只保留真正可跨世延续的条目。
+  if (typeof k.lifeCreated === 'number' && k.lifeCreated < currentLifeNumber) {
+    return !KARMA_CROSS_LIFE_RE.test(karmaCombinedText(k));
+  }
+  return false;
+}
+
+export function autoResolveStaleKarma(
+  karma: KarmaEntry[],
+  currentLifeNumber: number
+): { karma: KarmaEntry[]; resolvedCount: number } {
+  let resolvedCount = 0;
+  const next = (Array.isArray(karma) ? karma : []).map((k) => {
+    if (shouldAutoResolveKarma(k, currentLifeNumber)) {
+      resolvedCount += 1;
+      return { ...k, resolved: true };
+    }
+    return k;
+  });
+  return { karma: next, resolvedCount };
+}
+
+/** 取出本回合 event_updates.resolve 中的事件标题（ID 会借助事件板换成标题）。 */
+function collectResolvedEventTitles(payload: GameStatePayload, worldEvents?: WorldEvent[]): string[] {
+  const updates = (payload.event_updates ?? payload.eventUpdates) as unknown;
+  if (!updates || typeof updates !== 'object' || Array.isArray(updates)) return [];
+  const u = updates as Record<string, unknown>;
+  const raw = u.resolve ?? u.resolved ?? u.complete ?? u.remove;
+  const list: unknown[] = Array.isArray(raw) ? raw : typeof raw === 'string' ? [raw] : [];
+  const titles: string[] = [];
+  for (const r of list) {
+    let key = '';
+    let title = '';
+    if (typeof r === 'string') key = r.trim();
+    else if (r && typeof r === 'object') {
+      const o = r as { id?: unknown; title?: unknown };
+      title = typeof o.title === 'string' ? o.title.trim() : '';
+      key = title || (typeof o.id === 'string' ? o.id.trim() : '');
+    }
+    if (!key) continue;
+    if (title) titles.push(title);
+    const ev = Array.isArray(worldEvents)
+      ? worldEvents.find((e) => e && (e.id === key || normalizeKarmaTitle(e.title) === normalizeKarmaTitle(key)))
+      : undefined;
+    if (ev?.title) titles.push(String(ev.title));
+    if (!title && !ev) titles.push(key);
+  }
+  return titles.filter(Boolean);
 }
 
 export function buildFallbackSettlement(state: CharacterState, cause?: string): SettlementData {
@@ -525,7 +610,8 @@ export function collapseDuplicateSkills(skills: SkillEntry[]): SkillEntry[] {
 
 export function applyGameStatePayload(
   prev: CharacterState,
-  payload: GameStatePayload | null
+  payload: GameStatePayload | null,
+  options?: { worldEvents?: WorldEvent[] }
 ): ApplyStateResult {
   if (!payload) {
     return {
@@ -772,8 +858,12 @@ export function applyGameStatePayload(
           deltas.push({ label: `因果推进：${prevK.title}`, tone: 'gold' });
         }
       } else {
+        // 新增因果若只是空壳或已完成的一次性里程碑（且无悬念词），直接记入已了结历史。
+        if (!k.resolved && isCompletedMilestoneKarma(k)) {
+          k.resolved = true;
+        }
         next.karma.push(k);
-        deltas.push({ label: `因果：${k.title}`, tone: 'gold' });
+        deltas.push({ label: k.resolved ? `因果（已了结）：${k.title}` : `因果：${k.title}`, tone: 'gold' });
       }
     }
   }
@@ -789,6 +879,18 @@ export function applyGameStatePayload(
         return { ...k, resolved: true };
       }
       return k;
+    });
+  }
+
+  // 本回合事件板结案的事件：当世未了因果中标题与之高度重合的条目一并了结（只标记，不删除）。
+  const closedEventTitles = collectResolvedEventTitles(payload, options?.worldEvents);
+  if (closedEventTitles.length > 0) {
+    next.karma = next.karma.map((k) => {
+      if (k.resolved || k.lifeCreated !== next.lifeNumber) return k;
+      const hit = closedEventTitles.some((t) => karmaTitleMatches(k.title, t));
+      if (!hit) return k;
+      deltas.push({ label: `因果了结：${k.title}`, tone: 'positive' });
+      return { ...k, resolved: true };
     });
   }
 
@@ -1281,7 +1383,8 @@ export function executeReincarnation(
             : '青州·未知乡野'),
     },
     skills: carriedSkills,
-    karma: [...prev.karma],
+    // 转生时按新一世世数归档：刚结束的一世也算前世，只保留真正跨世的后手为未了。
+    karma: autoResolveStaleKarma(prev.karma, nextLifeNumber).karma,
     openingBackground: (() => {
       const optNames = plan.singleLifeOptions
         .map((id) => getSingleLifeOptionMeta(id)?.name ?? id)

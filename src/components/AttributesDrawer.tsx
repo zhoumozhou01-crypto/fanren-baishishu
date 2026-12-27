@@ -36,7 +36,7 @@ import {
 import type { AchievementStore } from '../services/achievements';
 import { getCodexLandmarkIds, type CodexStore } from '../services/codex';
 import { formatWorldYear } from '../services/chronicle';
-import { detectGradeInText, resolveSkillGrade, stripGradeFromSkillName } from '../services/stateEngine';
+import { autoResolveStaleKarma, detectGradeInText, resolveSkillGrade, stripGradeFromSkillName } from '../services/stateEngine';
 import type { CharacterState, DynamicMapLandmark, MapRegionOverride, NpcProfile, PastLifeRecord, WorldCalamity, WorldEvent } from '../types/game';
 import { AchievementsPanel } from './AchievementsPanel';
 import { JiuzhouMapPanel } from './JiuzhouMapPanel';
@@ -116,12 +116,14 @@ export const AttributesDrawer: React.FC<Props> = ({
   /** 融合推演已勾选的功法下标（最多 2 门） */
   const [fusionPicks, setFusionPicks] = useState<number[]>([]);
   const [primaryHint, setPrimaryHint] = useState('');
+  const [karmaCleanupHint, setKarmaCleanupHint] = useState('');
 
   if (!open) return null;
 
   const s = editing ? draft : state;
   const activeKarma = s.karma.filter((k) => !k.resolved);
   const resolvedKarma = s.karma.filter((k) => k.resolved);
+  const staleKarmaCleanup = autoResolveStaleKarma(s.karma, s.lifeNumber);
   const codexLandmarkIds = getCodexLandmarkIds(codexStore);
   const apt = APTITUDE_TIERS[s.heritage.aptitudeIndex]?.name ?? '凡品下';
   const comp = COMPREHENSION_TIERS[s.heritage.comprehensionIndex]?.name ?? '平庸';
@@ -1327,6 +1329,40 @@ export const AttributesDrawer: React.FC<Props> = ({
                 </span>
               )}
             </div>
+            {staleKarmaCleanup.resolvedCount > 0 && (
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const base = editing ? draft : state;
+                    const res = autoResolveStaleKarma(base.karma, base.lifeNumber);
+                    if (res.resolvedCount <= 0) return;
+                    if (editing) {
+                      setDraft({ ...draft, karma: res.karma });
+                    } else {
+                      onUpdateState({ ...state, karma: res.karma });
+                    }
+                    setKarmaCleanupHint(`已归档 ${res.resolvedCount} 条过时因果`);
+                    window.setTimeout(() => setKarmaCleanupHint(''), 2600);
+                  }}
+                  className="px-2 py-0.5 rounded-lg bg-[var(--accent-jade-soft)] text-[var(--accent-jade)] text-[11px] leading-5 whitespace-nowrap shrink-0"
+                  title="把前世凡俗琐事、已完成的突破领赏等过时因果归档到已了结（记录保留）"
+                  aria-label="一键清理过时"
+                >
+                  一键清理过时（{staleKarmaCleanup.resolvedCount}）
+                </button>
+                {karmaCleanupHint && (
+                  <span className="text-[11px] text-[var(--accent-jade)] min-w-0 break-words" role="status">
+                    {karmaCleanupHint}
+                  </span>
+                )}
+              </div>
+            )}
+            {staleKarmaCleanup.resolvedCount === 0 && karmaCleanupHint && (
+              <div className="text-[11px] text-[var(--accent-jade)]" role="status">
+                {karmaCleanupHint}
+              </div>
+            )}
             {s.karma.length === 0 ? (
               <div className="text-[var(--text-muted)]">尚无跨世伏笔（藏宝洞府、家族产业、仇敌与器灵羁绊将记录于此）</div>
             ) : activeKarma.length === 0 ? (
