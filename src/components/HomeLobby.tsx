@@ -12,6 +12,7 @@ import {
   Trash2,
   Upload,
   X,
+  KeyRound,
 } from 'lucide-react';
 import { ACHIEVEMENTS } from '../data/achievements';
 import { AchievementsModal } from './AchievementsPanel';
@@ -35,6 +36,11 @@ import {
   type ExportedPortrait,
   type SaveBundleEntry,
 } from '../services/storage';
+import {
+  fetchSaveByCode,
+  uploadAllSavesAsCode,
+  uploadSaveAsCode,
+} from '../services/saveCode';
 import type { ApiConfig, SaveSlot, ThemeMode } from '../types/game';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -77,6 +83,14 @@ export const HomeLobby: React.FC<Props> = ({
   const [importMsg, setImportMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [includePortraits, setIncludePortraits] = useState(true);
   const [exportingAll, setExportingAll] = useState(false);
+  const [codeImportOpen, setCodeImportOpen] = useState(false);
+  const [codeInput, setCodeInput] = useState('');
+  const [codeImporting, setCodeImporting] = useState(false);
+  const [codeImportError, setCodeImportError] = useState('');
+  const [codeBusyId, setCodeBusyId] = useState<string | null>(null);
+  const [codeResult, setCodeResult] = useState<{ code: string; provider: string; bytes: number } | null>(null);
+  const [codeCopyMsg, setCodeCopyMsg] = useState('');
+  const [codeCopied, setCodeCopied] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
@@ -210,11 +224,7 @@ export const HomeLobby: React.FC<Props> = ({
     }
   };
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
+  const applyImportedSaveText = async (text: string): Promise<boolean> => {
       const parsed = parseImportedSaveFile(text);
       if (parsed.ok) {
         let memCount = 0;
@@ -250,13 +260,116 @@ export const HomeLobby: React.FC<Props> = ({
             ? `已导入存档「${titles[0]}」（第 ${parsed.saves[0].save.state.lifeNumber} 世）`
             : `已导入 ${parsed.saves.length} 个存档`;
         setImportMsg({ ok: true, text: `${label}${memHint}${portraitHint}${failHint}` });
-      } else {
-        setImportMsg({ ok: false, text: parsed.error });
+        return true;
       }
+      setImportMsg({ ok: false, text: parsed.error });
+      return false;
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      await applyImportedSaveText(text);
     } catch {
       setImportMsg({ ok: false, text: '读取文件失败，请重试。' });
     } finally {
       e.target.value = '';
+    }
+  };
+
+  const copyShortCode = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        try {
+          if (navigator.clipboard.readText) {
+            const got = await navigator.clipboard.readText();
+            if (got !== text) return false;
+          }
+        } catch {
+          // 无法回读时，writeText 成功返回才算写入成功。
+        }
+        return true;
+      }
+    } catch {
+      // 继续尝试旧的复制办法
+    }
+    try {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', 'true');
+      area.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+      document.body.appendChild(area);
+      area.focus();
+      area.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(area);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleGenerateOneCode = async (slot: SaveSlot) => {
+    if (codeBusyId) return;
+    setCodeBusyId(slot.id);
+    setCodeCopyMsg('');
+    setCodeCopied(false);
+    try {
+      const memories = await getMemoriesBySaveId(slot.id).catch(() => []);
+      const relations = await getRelationsBySaveId(slot.id).catch(() => []);
+      const result = await uploadSaveAsCode(slot, memories, relations);
+      setCodeResult(result);
+    } catch (err) {
+      const message = err instanceof Error && err.message ? err.message : '存档码生成失败，请稍后再试';
+      setImportMsg({ ok: false, text: message });
+    } finally {
+      setCodeBusyId(null);
+    }
+  };
+
+  const handleGenerateAllCodes = async () => {
+    if (codeBusyId || saves.length === 0) return;
+    setCodeBusyId('__all__');
+    setCodeCopyMsg('');
+    setCodeCopied(false);
+    try {
+      const entries: SaveBundleEntry[] = [];
+      for (const slot of saves) {
+        const memories = await getMemoriesBySaveId(slot.id).catch(() => []);
+        const relations = await getRelationsBySaveId(slot.id).catch(() => []);
+        entries.push({ save: slot, memories, relations });
+      }
+      const result = await uploadAllSavesAsCode(entries);
+      setCodeResult(result);
+    } catch (err) {
+      const message = err instanceof Error && err.message ? err.message : '存档码生成失败，请稍后再试';
+      setImportMsg({ ok: false, text: message });
+    } finally {
+      setCodeBusyId(null);
+    }
+  };
+
+  const handleImportByCode = async () => {
+    if (codeImporting) return;
+    setCodeImporting(true);
+    setCodeImportError('');
+    try {
+      const payload = await fetchSaveByCode(codeInput);
+      const ok = await applyImportedSaveText(JSON.stringify(payload));
+      if (ok) {
+        setCodeImportOpen(false);
+        setCodeInput('');
+      } else {
+        setCodeImportError('存档码内容不是有效存档');
+      }
+    } catch (err) {
+      const message = err instanceof Error && err.message ? err.message : '存档码已失效或网络不通';
+      setCodeImportError(message);
+    } finally {
+      setCodeImporting(false);
     }
   };
 
@@ -379,9 +492,9 @@ export const HomeLobby: React.FC<Props> = ({
         </section>
 
         {/* Primary Action Buttons */}
-        <section className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-7 font-sans-ui">
+        <section className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-7 font-sans-ui">
           <ClickSpark
-            className="sm:col-span-2"
+            className="col-span-2"
             sparkColor={theme === 'ink' ? ['#cfa85f', '#f0cf84', '#e8cfa0'] : ['#845912', '#c89a45', '#9a6e22']}
             sparkCount={10}
             sparkRadius={30}
@@ -403,10 +516,22 @@ export const HomeLobby: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="py-3.5 px-4 rounded-[18px] border border-[var(--glass-border)] bg-[var(--bg-surface)] text-[var(--text-primary)] font-medium text-sm flex items-center justify-center gap-1.5 hover:border-[var(--accent-gold-border)]"
+            className="py-3.5 px-2 rounded-[18px] border border-[var(--glass-border)] bg-[var(--bg-surface)] text-[var(--text-primary)] font-medium text-sm flex items-center justify-center gap-1.5 hover:border-[var(--accent-gold-border)] min-w-0"
           >
-            <Upload className="w-4 h-4 text-[var(--accent-gold)]" />
-            导入存档
+            <Upload className="w-4 h-4 text-[var(--accent-gold)] shrink-0" />
+            <span className="truncate">导入存档</span>
+          </button>
+          <button
+            type="button"
+            data-testid="import-save-code"
+            onClick={() => {
+              setCodeImportError('');
+              setCodeImportOpen(true);
+            }}
+            className="py-3.5 px-2 rounded-[18px] border border-[var(--glass-border)] bg-[var(--bg-surface)] text-[var(--text-primary)] font-medium text-sm flex items-center justify-center gap-1.5 hover:border-[var(--accent-gold-border)] min-w-0"
+          >
+            <KeyRound className="w-4 h-4 text-[var(--accent-gold)] shrink-0" />
+            <span className="truncate">存档码导入</span>
           </button>
           <input
             ref={fileInputRef}
@@ -461,6 +586,16 @@ export const HomeLobby: React.FC<Props> = ({
               >
                 <Download className="w-3.5 h-3.5" />
                 {exportingAll ? '正在导出…' : '一键导出全部存档'}
+              </button>
+              <button
+                type="button"
+                data-testid="generate-all-save-code"
+                onClick={() => void handleGenerateAllCodes()}
+                disabled={codeBusyId !== null}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[var(--accent-gold-border)] bg-[var(--bg-surface)] text-[11px] font-semibold text-[var(--accent-gold)] whitespace-nowrap active:scale-[0.98] transition disabled:opacity-60"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                {codeBusyId === '__all__' ? '正在生成…' : '生成全部存档码'}
               </button>
             </div>
           )}
@@ -600,6 +735,15 @@ export const HomeLobby: React.FC<Props> = ({
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
+                    <button
+                      type="button"
+                      data-testid="generate-save-code"
+                      onClick={() => void handleGenerateOneCode(slot)}
+                      disabled={codeBusyId !== null}
+                      className="mt-2 w-full min-h-[36px] rounded-xl border border-[var(--accent-gold-border)] bg-[var(--bg-surface)] text-[var(--accent-gold)] text-xs font-semibold active:scale-[0.98] transition disabled:opacity-60"
+                    >
+                      {codeBusyId === slot.id ? '正在生成存档码…' : '生成存档码'}
+                    </button>
                   </SpotlightCard>
                 );
               })}
@@ -623,6 +767,121 @@ export const HomeLobby: React.FC<Props> = ({
         )}
       </main>
       </div>
+
+
+      {codeImportOpen && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/55 p-3"
+          role="dialog"
+          aria-modal="true"
+          aria-label="存档码导入"
+          data-testid="save-code-import-dialog"
+          onClick={() => {
+            if (!codeImporting) setCodeImportOpen(false);
+          }}
+        >
+          <div
+            className="w-full max-w-[358px] rounded-2xl border border-[var(--accent-gold-border)] bg-[var(--bg-surface)] p-3 text-[var(--text-primary)] shadow-lg"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <h3 className="text-base font-bold">存档码导入</h3>
+              <button
+                type="button"
+                aria-label="关闭"
+                onClick={() => setCodeImportOpen(false)}
+                className="min-w-[36px] min-h-[36px] rounded-xl border border-[var(--border-subtle)] flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs leading-relaxed text-[var(--text-secondary)] mb-2 font-sans-ui">
+              粘贴短存档码（如 B1-xxxxxxxx）。导入会新增存档，不会清空现有存档，也不会改动 API Key。
+            </p>
+            <input
+              data-testid="save-code-input"
+              value={codeInput}
+              onChange={(e) => setCodeInput(e.target.value)}
+              placeholder="B1-xxxxxxxx"
+              className="w-full min-h-[42px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3 text-sm font-mono tracking-wide outline-none"
+            />
+            {codeImportError && (
+              <p className="mt-2 text-xs text-[var(--accent-seal)] font-sans-ui" data-testid="save-code-import-error">
+                {codeImportError}
+              </p>
+            )}
+            <button
+              type="button"
+              data-testid="save-code-import-submit"
+              onClick={() => void handleImportByCode()}
+              disabled={codeImporting}
+              className="mt-3 w-full min-h-[42px] rounded-xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] text-sm font-bold disabled:opacity-60"
+            >
+              {codeImporting ? '正在导入…' : '导入存档'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {codeResult && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/55 p-3"
+          role="dialog"
+          aria-modal="true"
+          aria-label="存档码"
+          data-testid="save-code-result-dialog"
+          onClick={() => setCodeResult(null)}
+        >
+          <div
+            className="w-full max-w-[358px] rounded-2xl border border-[var(--accent-gold-border)] bg-[var(--bg-surface)] p-3 text-[var(--text-primary)] shadow-lg"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <h3 className="text-base font-bold">存档码</h3>
+              <button
+                type="button"
+                aria-label="关闭"
+                onClick={() => setCodeResult(null)}
+                className="min-w-[36px] min-h-[36px] rounded-xl border border-[var(--border-subtle)] flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div
+              data-testid="save-code-value"
+              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3 py-3 text-center font-mono text-2xl tracking-wider break-all"
+            >
+              {codeResult.code}
+            </div>
+            <button
+              type="button"
+              data-testid="copy-save-code"
+              onClick={() => {
+                void copyShortCode(codeResult.code).then((ok) => {
+                  if (ok) {
+                    setCodeCopied(true);
+                    setCodeCopyMsg('已复制存档码');
+                    return;
+                  }
+                  setCodeCopied(false);
+                  setCodeCopyMsg('复制失败，请长按上方存档码手动复制');
+                });
+              }}
+              className="mt-3 w-full min-h-[42px] rounded-xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] text-sm font-bold"
+            >
+              {codeCopied ? '已复制' : '一键复制存档码'}
+            </button>
+            {codeCopyMsg && (
+              <p className="mt-2 text-xs text-center text-[var(--text-secondary)] font-sans-ui" data-testid="save-code-copy-msg">
+                {codeCopyMsg}
+              </p>
+            )}
+            <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)] font-sans-ui">
+              不含 API Key 与立绘，适合跨设备转移或发给他人排查（云端临时保存，重要存档建议定期留底）
+            </p>
+          </div>
+        </div>
+      )}
 
       <AchievementsModal
         open={achievementsOpen}
