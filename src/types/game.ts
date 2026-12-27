@@ -301,6 +301,8 @@ export interface SkillEntry {
   name: string;
   category: '功法' | '秘术' | '百艺' | '随身物';
   rank?: string;
+  /** 品阶，如 凡阶、黄阶下品、玄阶下品、三阶下品、中品法器、古宝残片；rank 专用于熟练度 */
+  grade?: string;
   isPastLifeMemory?: boolean;
   note?: string;
   /** 是否设为「当前主修」，最多置顶 3 门 */

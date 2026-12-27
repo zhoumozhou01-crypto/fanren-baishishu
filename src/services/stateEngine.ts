@@ -207,6 +207,7 @@ export function normalizeSkill(item: SkillEntry | string): SkillEntry {
     name,
     category: cat,
     rank: item.rank ? String(item.rank) : undefined,
+    ...(typeof item.grade === 'string' && item.grade.trim() ? { grade: item.grade.trim() } : {}),
     isPastLifeMemory: Boolean(item.isPastLifeMemory),
     note: item.note ? String(item.note) : undefined,
     ...(item.isPrimary === true ? { isPrimary: true } : {}),
@@ -309,6 +310,105 @@ function parseGradeNumber(raw: string): number {
   return CN_NUM[raw] ?? 0;
 }
 
+
+export type SkillGradeTier = 1 | 2 | 3 | 4 | 5 | 6;
+
+export interface ResolvedSkillGrade {
+  label: string;
+  tier: SkillGradeTier;
+  /** 是否真的识别到了品阶；未标阶时为 false，徽章显示「未标阶」 */
+  marked: boolean;
+}
+
+const GRADE_QUALITY = '(?:下品|中品|上品|极品)?';
+const NUM_TOKEN = '([一二三四五六七八九十百\\d]+)';
+
+function gradeNumberToTier(n: number): SkillGradeTier {
+  if (n >= 8) return 6;
+  if (n >= 6) return 5;
+  if (n >= 4) return 4;
+  if (n === 3) return 3;
+  if (n === 2) return 2;
+  return 1;
+}
+
+/** 从一段文字里识别品阶。识别不到返回 null。 */
+export function detectGradeInText(text: string): { label: string; tier: SkillGradeTier } | null {
+  const t = String(text || '');
+  if (!t.trim()) return null;
+
+  const named: Array<[RegExp, SkillGradeTier]> = [
+    [new RegExp(`神器`), 6],
+    [new RegExp(`灵宝(?:残片|残件)?`), 6],
+    [new RegExp(`仙阶${GRADE_QUALITY}`), 6],
+    [new RegExp(`古宝(?:残片|残件)?`), 5],
+    [new RegExp(`天阶${GRADE_QUALITY}`), 5],
+    [/极品法器/, 5],
+    [new RegExp(`地阶${GRADE_QUALITY}`), 4],
+    [/上品法器/, 4],
+    [new RegExp(`玄阶${GRADE_QUALITY}`), 3],
+    [/中品法器/, 3],
+    [new RegExp(`黄阶${GRADE_QUALITY}`), 2],
+    [/下品法器/, 2],
+    [new RegExp(`凡阶${GRADE_QUALITY}`), 1],
+    [/凡品/, 1],
+  ];
+  for (const [re, tier] of named) {
+    const m = t.match(re);
+    if (m) return { label: m[0], tier };
+  }
+
+  const numeric = t.match(new RegExp(`${NUM_TOKEN}[阶品]${GRADE_QUALITY}`));
+  if (numeric) {
+    const n = parseGradeNumber(numeric[1]);
+    if (n > 0) return { label: numeric[0], tier: gradeNumberToTier(n) };
+  }
+
+  // 只写了「上品」「中品」这类品质词时，按法器品质的档位归类
+  const bare = t.match(/(极品|上品|中品|下品)/);
+  if (bare) {
+    const tier: SkillGradeTier = bare[1] === '极品' ? 5 : bare[1] === '上品' ? 4 : bare[1] === '中品' ? 3 : 2;
+    return { label: bare[1], tier };
+  }
+  return null;
+}
+
+/**
+ * 纯本地推断一条功法/物品的品阶与稀有度档位。
+ * 优先用 grade 字段；老存档没有 grade 时，依次从名称、rank、备注里找品阶词。
+ */
+export function resolveSkillGrade(sk: SkillEntry): ResolvedSkillGrade {
+  const explicit = typeof sk.grade === 'string' ? sk.grade.trim() : '';
+  if (explicit) {
+    const hit = detectGradeInText(explicit);
+    return { label: explicit, tier: hit ? hit.tier : 1, marked: true };
+  }
+  for (const source of [sk.name, sk.rank ?? '', sk.note ?? '']) {
+    const hit = detectGradeInText(source || '');
+    if (hit) return { label: hit.label, tier: hit.tier, marked: true };
+  }
+  return { label: '未标阶', tier: 1, marked: false };
+}
+
+const GRADE_PAREN_RE = /[（(]([^（）()]+)[）)]/g;
+
+/** 品阶已用徽章展示时，去掉名称里重复的品阶括号，保留数量等其它括号。 */
+export function stripGradeFromSkillName(name: string, gradeLabel: string): string {
+  const raw = String(name || '');
+  if (!gradeLabel || gradeLabel === '未标阶') return raw;
+  const next = raw.replace(GRADE_PAREN_RE, (full, inner: string) => {
+    const text = String(inner).trim();
+    const hit = detectGradeInText(text);
+    if (!hit) return full;
+    // 括号里若还带着熟练度，就保留原样，避免误删
+    if (/粗通|入门|初窥|初成|小成|大成|精通|熟练|圆满|巅峰|大圆满/.test(text)) return full;
+    const compact = text.replace(/\s+/g, '');
+    if (compact === gradeLabel || compact.includes(hit.label) || hit.label.includes(compact)) return '';
+    return full;
+  });
+  return next.replace(/\s{2,}/g, ' ').trim() || raw;
+}
+
 /** 从名称、品阶与备注里估计熟练度/品阶高低，用于同名合并时保留更高的一条。 */
 export function skillGradeScore(sk: SkillEntry): number {
   const text = [sk.name, sk.rank ?? '', sk.note ?? ''].join(' ');
@@ -391,6 +491,7 @@ export function mergeDuplicateSkills(existing: SkillEntry, incoming: SkillEntry)
     ...primary,
     category,
     rank: primary.rank || inheritedRank,
+    ...((primary.grade || secondary.grade) ? { grade: primary.grade || secondary.grade } : {}),
     note: primary.note || secondary.note,
     isPastLifeMemory: primary.isPastLifeMemory && secondary.isPastLifeMemory,
     ...(primary.isPrimary === true || secondary.isPrimary === true ? { isPrimary: true } : {}),
@@ -631,6 +732,7 @@ export function applyGameStatePayload(
         ...prevSk,
         ...sk,
         rank: sk.rank ?? prevSk.rank,
+        ...((sk.grade || prevSk.grade) ? { grade: sk.grade || prevSk.grade } : {}),
         note: sk.note ?? prevSk.note,
         isPastLifeMemory: false,
       };

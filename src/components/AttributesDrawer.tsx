@@ -34,6 +34,7 @@ import {
 import type { AchievementStore } from '../services/achievements';
 import { getCodexLandmarkIds, type CodexStore } from '../services/codex';
 import { formatWorldYear } from '../services/chronicle';
+import { detectGradeInText, resolveSkillGrade, stripGradeFromSkillName } from '../services/stateEngine';
 import type { CharacterState, DynamicMapLandmark, MapRegionOverride, NpcProfile, PastLifeRecord, WorldEvent } from '../types/game';
 import { AchievementsPanel } from './AchievementsPanel';
 import { JiuzhouMapPanel } from './JiuzhouMapPanel';
@@ -677,6 +678,59 @@ export const AttributesDrawer: React.FC<Props> = ({
             type SkillItem = (typeof s.skills)[number];
             const isFragmentSkill = (sk: SkillItem) =>
               /残卷|残方|残篇|残本|残缺|不全/.test(`${sk.name || ''} ${sk.note || ''}`);
+
+            const gradeOf = (sk: SkillItem) => resolveSkillGrade(sk);
+            const gradeBadge = (sk: SkillItem) => {
+              const g = gradeOf(sk);
+              return (
+                <span
+                  className={`skill-grade-badge skill-grade-${g.tier}`}
+                  title={g.marked ? `品阶：${g.label}` : '未标明品阶'}
+                >
+                  {g.label}
+                </span>
+              );
+            };
+            const displaySkillName = (sk: SkillItem) => {
+              const g = gradeOf(sk);
+              return g.marked ? stripGradeFromSkillName(sk.name, g.label) : sk.name;
+            };
+            const rankIsGradeOnly = (sk: SkillItem) => {
+              const rank = (sk.rank || '').trim();
+              if (!rank) return false;
+              if (/粗通|入门|初窥|初成|小成|大成|精通|熟练|圆满|巅峰|大圆满|通大半|初步参悟|火候通明/.test(rank)) return false;
+              return Boolean(detectGradeInText(rank));
+            };
+            const gradeEditor = (sk: SkillItem, idx: number) =>
+              editing ? (
+                <label className="mt-1 flex items-center gap-1.5 min-w-0 text-[10px] text-[var(--text-muted)]">
+                  <span className="shrink-0">品阶</span>
+                  <input
+                    type="text"
+                    value={sk.grade ?? ''}
+                    placeholder={gradeOf(sk).marked ? gradeOf(sk).label : '如 玄阶下品'}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      setDraft({
+                        ...draft,
+                        skills: draft.skills.map((item, i) => {
+                          if (i !== idx) return item;
+                          const next = { ...item };
+                          if (value.trim()) next.grade = value;
+                          else delete next.grade;
+                          return next;
+                        }),
+                      });
+                    }}
+                    className="min-w-0 flex-1 px-2 py-1 rounded-md bg-[var(--bg-page)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)]"
+                    aria-label={'编辑' + sk.name + '的品阶'}
+                  />
+                </label>
+              ) : null;
+            const byGradeDesc = (a: { sk: SkillItem; idx: number }, b: { sk: SkillItem; idx: number }) =>
+              gradeOf(b.sk).tier - gradeOf(a.sk).tier || a.idx - b.idx;
+
             const bareSkillName = (name: string) => name.replace(/[《》「」]/g, '').trim() || name;
             const canAct = Boolean(onSkillAction) && !skillActionDisabled && !editing;
 
@@ -690,8 +744,9 @@ export const AttributesDrawer: React.FC<Props> = ({
                     <span className="px-1.5 py-0.5 rounded text-[10px] bg-[var(--bg-page)] text-[var(--text-muted)]">
                       {sk.category}
                     </span>
-                    <span className="font-medium text-[var(--text-primary)] break-words">{sk.name}</span>
-                    {sk.rank && <span className="text-[10px] text-[var(--accent-gold)]">{sk.rank}</span>}
+                    <span className="font-medium text-[var(--text-primary)] break-words">{displaySkillName(sk)}</span>
+                    {gradeBadge(sk)}
+                    {sk.rank && !rankIsGradeOnly(sk) && <span className="text-[10px] text-[var(--accent-gold)]">{sk.rank}</span>}
                     {isPastLifeSkill(sk) && (
                       <span className="px-1.5 py-0.5 rounded text-[10px] bg-[var(--accent-seal-soft)] text-[var(--accent-seal)]">
                         前世记忆·待重修
@@ -701,6 +756,7 @@ export const AttributesDrawer: React.FC<Props> = ({
                   {sk.note && !isPastLifeSkill(sk) && (
                     <div className="text-[11px] text-[var(--text-muted)] mt-0.5 break-words">{sk.note}</div>
                   )}
+                  {gradeEditor(sk, idx)}
                 </div>
                 {editing && (
                   <button
@@ -806,8 +862,9 @@ export const AttributesDrawer: React.FC<Props> = ({
                         <span className="px-1.5 py-0.5 rounded text-[10px] bg-[var(--bg-page)] text-[var(--text-muted)]">
                           {sk.category}
                         </span>
-                        <span className="font-medium text-[var(--text-primary)] break-words">{sk.name}</span>
-                        {sk.rank && <span className="text-[10px] text-[var(--accent-gold)]">{sk.rank}</span>}
+                        <span className="font-medium text-[var(--text-primary)] break-words">{displaySkillName(sk)}</span>
+                        {gradeBadge(sk)}
+                        {sk.rank && !rankIsGradeOnly(sk) && <span className="text-[10px] text-[var(--accent-gold)]">{sk.rank}</span>}
                         {primary && (
                           <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]">
                             ⭐ 主修
@@ -827,6 +884,7 @@ export const AttributesDrawer: React.FC<Props> = ({
                       {sk.note && !isPastLifeSkill(sk) && (
                         <div className="text-[11px] text-[var(--text-muted)] mt-0.5 break-words">{sk.note}</div>
                       )}
+                      {gradeEditor(sk, idx)}
                     </div>
                     {editing && (
                       <button
@@ -910,15 +968,20 @@ export const AttributesDrawer: React.FC<Props> = ({
               if (skillFilter === 'fragment') return isFragmentSkill(sk);
               return true;
             };
-            const primaryFirst = (a: { sk: SkillItem }, b: { sk: SkillItem }) =>
-              Number(b.sk.isPrimary === true) - Number(a.sk.isPrimary === true);
+            const primaryFirst = (
+              a: { sk: SkillItem; idx: number },
+              b: { sk: SkillItem; idx: number }
+            ) =>
+              Number(b.sk.isPrimary === true) - Number(a.sk.isPrimary === true) || byGradeDesc(a, b);
             const liveSkills = skillEntries.filter(({ sk }) => sk.archived !== true);
             const archivedSkills = skillEntries.filter(({ sk }) => sk.archived === true);
             const shownCurrent = liveSkills
               .filter(({ sk }) => !isPastLifeSkill(sk) && matchesFilter(sk))
               .sort(primaryFirst);
-            const shownPast = liveSkills.filter(({ sk }) => isPastLifeSkill(sk) && matchesFilter(sk));
-            const shownArchived = archivedSkills.filter(({ sk }) => matchesFilter(sk));
+            const shownPast = liveSkills
+              .filter(({ sk }) => isPastLifeSkill(sk) && matchesFilter(sk))
+              .sort(byGradeDesc);
+            const shownArchived = archivedSkills.filter(({ sk }) => matchesFilter(sk)).sort(byGradeDesc);
             const fusionReady =
               fusionPicks.length === 2 &&
               fusionPicks.every((i) => {
@@ -1111,7 +1174,7 @@ export const AttributesDrawer: React.FC<Props> = ({
                 ) : bagEntries.length === 0 ? (
                   <div className="text-[var(--text-muted)]">行囊空空</div>
                 ) : (
-                  <div className="space-y-1.5">{bagEntries.map(renderEntry)}</div>
+                  <div className="space-y-1.5">{[...bagEntries].sort(byGradeDesc).map(renderEntry)}</div>
                 )}
 
                 {editing && (

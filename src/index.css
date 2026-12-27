@@ -857,3 +857,32 @@ button:not(:disabled):active {
     opacity: 1 !important;
   }
 }
+
+
+/* 功法 / 物品品阶徽章：宣纸与玄墨两套主题都保持可读 */
+.skill-grade-badge {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-size: 10px;
+  line-height: 16px;
+  font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.skill-grade-1 { color: #b7a898; background: rgba(183, 168, 152, 0.14); }
+.skill-grade-2 { color: #7dba8a; background: rgba(90, 155, 124, 0.16); }
+.skill-grade-3 { color: #93a8ee; background: rgba(110, 132, 214, 0.18); }
+.skill-grade-4 { color: #c9a6ee; background: rgba(164, 120, 214, 0.18); }
+.skill-grade-5 { color: #e4bc62; background: rgba(207, 168, 95, 0.18); }
+.skill-grade-6 { color: #f08a62; background: rgba(214, 84, 58, 0.18); }
+[data-theme="paper"] .skill-grade-1 { color: #6d6156; background: rgba(109, 97, 86, 0.1); }
+[data-theme="paper"] .skill-grade-2 { color: #246b48; background: rgba(47, 117, 86, 0.12); }
+[data-theme="paper"] .skill-grade-3 { color: #31448f; background: rgba(49, 68, 143, 0.1); }
+[data-theme="paper"] .skill-grade-4 { color: #64368f; background: rgba(100, 54, 143, 0.1); }
+[data-theme="paper"] .skill-grade-5 { color: #7a5608; background: rgba(132, 89, 18, 0.12); }
+[data-theme="paper"] .skill-grade-6 { color: #a32d22; background: rgba(168, 43, 35, 0.1); }
