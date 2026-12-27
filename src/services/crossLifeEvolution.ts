@@ -10,6 +10,7 @@ import { isCrossLifeEvolutionEnabled, requestAuxJsonCompletion } from './llmClie
 import { effectiveVisibility } from './memoryDb';
 import { generateEraChronicleText, resolveWorldYear } from './chronicle';
 import { archivePastLifeAffinityForNewLife } from './npcBook';
+import { parseMapChanges, type CrossLifeMapChange } from './dynamicMap';
 
 export interface CrossLifeNpcFate {
   name: string;
@@ -33,6 +34,8 @@ export interface CrossLifeEvolutionResult {
   worldSeeds: CrossLifeWorldSeed[];
   source: 'ai' | 'local_fallback';
   yearJump: number;
+  /** 跨世版图变迁，最多 2 条；来自同一次推演 JSON，不额外请求 */
+  mapChanges?: CrossLifeMapChange[];
   /** 回退原因（仅本地保底时，便于诊断） */
   fallbackReason?: string;
 }
@@ -236,7 +239,8 @@ export function buildLocalCrossLifeEvolution(params: {
 
 const EVOLUTION_SYSTEM_PROMPT =
   '你是文字修仙游戏《凡人百世书》的跨世演化推演者。主角前世已死，转世时世间已过去数十年。请根据给定的前世终局、重要记忆、故人与未了事件，推演这几十年间江湖的沧海桑田。只输出一个合法 JSON 对象，不要解释，不要 Markdown 代码块。格式：' +
-  '{"eraSummary":"120~220字古风总叙","npcFates":[{"name":"NPC名","status":"alive|dead|unknown","newTitleOrRealm":"可选新称号或境界","fateNote":"一句话命运变迁"}],"worldSeeds":[{"title":"简短标题","content":"40~90字世界变局或伏笔","category":"character|location|karma|technique|event|vow","entities":["相关实体"]}]}。' +
+  '{"eraSummary":"120~220字古风总叙","npcFates":[{"name":"NPC名","status":"alive|dead|unknown","newTitleOrRealm":"可选新称号或境界","fateNote":"一句话命运变迁"}],"worldSeeds":[{"title":"简短标题","content":"40~90字世界变局或伏笔","category":"character|location|karma|technique|event|vow","entities":["相关实体"]}],"mapChanges":[{"regionId":"qingzhou|beijiang|zhongzhou|yinmai|haiwai","landmarkName":"地名","changeType":"ruined|boom|new_ruin|risk_up|risk_down","note":"一句变迁说明"}]}。' +
+  'mapChanges 可选，最多 2 条，顺带推演版图沧桑：ruined 旧地成废墟，boom 旧地繁华兴盛，new_ruin 新现上古秘境或遗迹，risk_up / risk_down 调整该大州风险。没有明显变迁时省略。' +
   'worldSeeds 写 2~4 条，只能写江湖公开流传的变化，不得泄露只有主角本人才知道的秘密。';
 
 export function buildCrossLifeEvolutionUserPrompt(params: {
@@ -368,7 +372,15 @@ export function parseCrossLifeEvolutionJson(
     if (!worldSeeds.some((x) => x.title === ls.title)) worldSeeds.push(ls);
   }
 
-  return { eraSummary, npcFates: npcFates.slice(0, 8), worldSeeds, source: 'ai', yearJump: local.yearJump };
+  const mapChanges = parseMapChanges(obj.mapChanges);
+  return {
+    eraSummary,
+    npcFates: npcFates.slice(0, 8),
+    worldSeeds,
+    source: 'ai',
+    yearJump: local.yearJump,
+    ...(mapChanges.length > 0 ? { mapChanges } : {}),
+  };
 }
 
 /**

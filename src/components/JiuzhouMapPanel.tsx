@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Compass, Footprints, MapPin, ShieldAlert, Navigation, X } from 'lucide-react';
 import {
   extractFootprintsFromSave,
+  resolveLocationMatch,
   JIUZHOU_LANDMARKS,
   JIUZHOU_REGIONS,
   REGION_BY_ID,
@@ -9,13 +10,42 @@ import {
   type JiuzhouRegion,
   type JiuzhouRiskLevel,
 } from '../data/jiuzhouMap';
-import type { CharacterState, PastLifeRecord } from '../types/game';
+import { effectiveRegionRisk } from '../services/dynamicMap';
+import type {
+  CharacterState,
+  DynamicMapLandmark,
+  MapRegionOverride,
+  NpcProfile,
+  PastLifeRecord,
+  WorldEvent,
+} from '../types/game';
 
 interface Props {
   state: CharacterState;
   pastLives: PastLifeRecord[];
   codexLandmarkIds?: string[];
+  dynamicLandmarks?: DynamicMapLandmark[];
+  mapRegionOverrides?: MapRegionOverride[];
+  worldEvents?: WorldEvent[];
+  npcs?: NpcProfile[];
   onTravelTo?: (destinationName: string) => void;
+}
+
+
+function pinAnchor(
+  location: string,
+  dynamic: DynamicMapLandmark[]
+): { x: number; y: number } | null {
+  const text = String(location || '').trim();
+  if (!text) return null;
+  const dyn = dynamic.find((lm) => text.includes(lm.name) || lm.name.includes(text));
+  if (dyn) return { x: dyn.x, y: dyn.y };
+  const fixed = JIUZHOU_LANDMARKS.find((lm) => lm.name && (text.includes(lm.name) || lm.matchKeywords.some((kw) => kw.length >= 2 && text.includes(kw))));
+  if (fixed) return { x: fixed.x, y: fixed.y };
+  const hit = resolveLocationMatch(text);
+  if (hit.landmark) return { x: hit.landmark.x, y: hit.landmark.y };
+  if (hit.region) return { x: hit.region.labelX, y: hit.region.labelY };
+  return null;
 }
 
 const RISK_BADGE_CLASS: Record<JiuzhouRiskLevel, string> = {
@@ -38,6 +68,10 @@ export const JiuzhouMapPanel: React.FC<Props> = ({
   state,
   pastLives,
   codexLandmarkIds = [],
+  dynamicLandmarks = [],
+  mapRegionOverrides = [],
+  worldEvents = [],
+  npcs = [],
   onTravelTo,
 }) => {
   const footprints = useMemo(
@@ -47,6 +81,7 @@ export const JiuzhouMapPanel: React.FC<Props> = ({
 
   const [selected, setSelected] = useState<
     | { type: 'landmark'; item: JiuzhouLandmark }
+    | { type: 'dynamic'; item: DynamicMapLandmark }
     | { type: 'region'; item: JiuzhouRegion }
     | null
   >(() => {
@@ -67,6 +102,185 @@ export const JiuzhouMapPanel: React.FC<Props> = ({
   const regionMatchedName = footprints.currentRegionId
     ? REGION_BY_ID[footprints.currentRegionId]?.name
     : null;
+
+
+  const dynamicList = Array.isArray(dynamicLandmarks) ? dynamicLandmarks : [];
+  const overlayByFixedName = useMemo(() => {
+    const map = new Map<string, DynamicMapLandmark>();
+    for (const lm of dynamicList) {
+      const fixed = JIUZHOU_LANDMARKS.find((f) => f.name === lm.name || lm.id === `dyn-fixed-${f.id}`);
+      if (fixed) map.set(fixed.id, lm);
+    }
+    return map;
+  }, [dynamicList]);
+  const drawnDynamic = dynamicList.filter(
+    (lm) => !JIUZHOU_LANDMARKS.some((f) => f.name === lm.name || lm.id === `dyn-fixed-${f.id}`)
+  );
+
+  const [view, setView] = useState({ scale: 1, tx: 0, ty: 0 });
+  const [focusedRegionId, setFocusedRegionId] = useState<string | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const gestureRef = useRef<{ moved: boolean; pinchDist: number; lastX: number; lastY: number }>({
+    moved: false,
+    pinchDist: 0,
+    lastX: 0,
+    lastY: 0,
+  });
+
+  const clientToSvg = (clientX: number, clientY: number) => {
+    const svg = svgRef.current;
+    if (!svg) return { x: 0, y: 0 };
+    const rect = svg.getBoundingClientRect();
+    return {
+      x: ((clientX - rect.left) / Math.max(1, rect.width)) * 600,
+      y: ((clientY - rect.top) / Math.max(1, rect.height)) * 470,
+    };
+  };
+
+  const clampView = (scale: number, tx: number, ty: number) => {
+    const nextScale = Math.min(4.2, Math.max(1, scale));
+    const minTx = 600 - 600 * nextScale - 40;
+    const minTy = 470 - 470 * nextScale - 40;
+    return {
+      scale: nextScale,
+      tx: Math.min(40, Math.max(minTx, tx)),
+      ty: Math.min(40, Math.max(minTy, ty)),
+    };
+  };
+
+  const zoomAt = (factor: number, cx = 300, cy = 235) => {
+    setView((prev) => {
+      const nextScale = Math.min(4.2, Math.max(1, prev.scale * factor));
+      const k = nextScale / prev.scale;
+      return clampView(nextScale, cx - (cx - prev.tx) * k, cy - (cy - prev.ty) * k);
+    });
+  };
+
+  const resetView = () => {
+    setFocusedRegionId(null);
+    setView({ scale: 1, tx: 0, ty: 0 });
+  };
+
+  const focusRegion = (regionId: JiuzhouRegion['id']) => {
+    const boxes: Record<string, { x: number; y: number; w: number; h: number }> = {
+      beijiang: { x: 150, y: 16, w: 280, h: 140 },
+      zhongzhou: { x: 180, y: 128, w: 240, h: 210 },
+      qingzhou: { x: 328, y: 138, w: 200, h: 246 },
+      yinmai: { x: 86, y: 142, w: 136, h: 236 },
+      haiwai: { x: 8, y: 28, w: 584, h: 430 },
+    };
+    const box = boxes[regionId];
+    const scale = Math.min(4.2, Math.max(1.15, Math.min(600 / box.w, 470 / box.h) * 0.9));
+    const tx = (600 - box.w * scale) / 2 - box.x * scale;
+    const ty = (470 - box.h * scale) / 2 - box.y * scale;
+    setFocusedRegionId(regionId);
+    setView(clampView(scale, tx, ty));
+  };
+
+  const onMapPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointersRef.current.size === 1) {
+      gestureRef.current.moved = false;
+      gestureRef.current.lastX = e.clientX;
+      gestureRef.current.lastY = e.clientY;
+    }
+    if (pointersRef.current.size === 2) {
+      const pts = [...pointersRef.current.values()];
+      gestureRef.current.pinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      gestureRef.current.moved = true;
+    }
+  };
+
+  const onMapPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!pointersRef.current.has(e.pointerId)) return;
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointersRef.current.size >= 2) {
+      const pts = [...pointersRef.current.values()];
+      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      const prev = gestureRef.current.pinchDist || dist;
+      if (prev > 0 && Math.abs(dist - prev) > 0.5) {
+        const mid = clientToSvg((pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2);
+        zoomAt(dist / prev, mid.x, mid.y);
+      }
+      gestureRef.current.pinchDist = dist;
+      gestureRef.current.moved = true;
+      return;
+    }
+    const dx = e.clientX - gestureRef.current.lastX;
+    const dy = e.clientY - gestureRef.current.lastY;
+    if (Math.hypot(dx, dy) > 4) gestureRef.current.moved = true;
+    if (!gestureRef.current.moved) return;
+    const svg = svgRef.current;
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
+    const sx = (dx / Math.max(1, rect.width)) * 600;
+    const sy = (dy / Math.max(1, rect.height)) * 470;
+    gestureRef.current.lastX = e.clientX;
+    gestureRef.current.lastY = e.clientY;
+    setView((prev) => clampView(prev.scale, prev.tx + sx, prev.ty + sy));
+  };
+
+  const onMapPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    pointersRef.current.delete(e.pointerId);
+    if (pointersRef.current.size < 2) gestureRef.current.pinchDist = 0;
+  };
+
+  const guardClick = (fn: () => void) => {
+    if (gestureRef.current.moved) return;
+    fn();
+  };
+
+
+  const detailRisk: JiuzhouRiskLevel = (() => {
+    if (!selected) return '中险';
+    if (selected.type === 'region') return effectiveRegionRisk(selected.item.id, mapRegionOverrides);
+    if (selected.type === 'dynamic') {
+      return selected.item.risk ?? effectiveRegionRisk(selected.item.regionId, mapRegionOverrides);
+    }
+    const overlay = overlayByFixedName.get(selected.item.id);
+    return overlay?.risk ?? selected.item.risk;
+  })();
+
+  const selectedPlaceName = selected?.item.name ?? '';
+  const selectedRegionId =
+    selected?.type === 'region'
+      ? selected.item.id
+      : selected?.type === 'dynamic'
+        ? selected.item.regionId
+        : selected?.type === 'landmark'
+          ? selected.item.regionId
+          : null;
+
+  const placeMatches = (location: string | undefined, placeName: string, regionId: string | null) => {
+    const loc = String(location || '').trim();
+    if (!loc) return false;
+    if (placeName && (loc.includes(placeName) || placeName.includes(loc))) return true;
+    if (selected?.type === 'region' && regionId) {
+      const hit = resolveLocationMatch(loc);
+      return hit.region?.id === regionId || hit.landmark?.regionId === regionId;
+    }
+    return false;
+  };
+
+  const hereEvents = (worldEvents ?? []).filter(
+    (ev) => ev.status === 'active' && placeMatches(ev.location, selectedPlaceName, selectedRegionId)
+  );
+  const hereNpcs = (npcs ?? []).filter(
+    (n) => n.status === 'alive' && placeMatches(n.location, selectedPlaceName, selectedRegionId)
+  );
+  const changeNotes: string[] = [];
+  if (selected?.type === 'dynamic' && selected.item.summary) changeNotes.push(selected.item.summary);
+  if (selected?.type === 'landmark') {
+    const overlay = overlayByFixedName.get(selected.item.id);
+    if (overlay?.summary) changeNotes.push(overlay.summary);
+    if (overlay?.status === 'ruined') changeNotes.push('已成废墟');
+    if (overlay?.status === 'boom') changeNotes.push('繁华兴盛');
+  }
+  if (selectedRegionId) {
+    const ov = (mapRegionOverrides ?? []).find((o) => o.regionId === selectedRegionId);
+    if (ov?.statusNote) changeNotes.push(ov.statusNote);
+  }
 
   const selectedDeathLives =
     selected?.type === 'landmark'
@@ -119,10 +333,16 @@ export const JiuzhouMapPanel: React.FC<Props> = ({
       {/* Ink-Wash SVG Map */}
       <div className="relative rounded-2xl border border-[var(--accent-gold-border)] bg-[var(--bg-surface)] overflow-hidden shadow-inner">
         <svg
+          ref={svgRef}
           viewBox="0 0 600 470"
           className="w-full h-auto block select-none"
+          style={{ touchAction: 'none' }}
           role="img"
           aria-label="九州大地图与百世足迹"
+          onPointerDown={onMapPointerDown}
+          onPointerMove={onMapPointerMove}
+          onPointerUp={onMapPointerUp}
+          onPointerCancel={onMapPointerUp}
         >
           <defs>
             <radialGradient id="jz-paper-vignette" cx="50%" cy="48%" r="65%">
@@ -143,6 +363,13 @@ export const JiuzhouMapPanel: React.FC<Props> = ({
               <stop offset="100%" stopColor="var(--story-artifact)" stopOpacity="0" />
             </radialGradient>
           </defs>
+          <g
+            style={{
+              transform: `translate(${view.tx}px, ${view.ty}px) scale(${view.scale})`,
+              transition: 'transform 420ms ease',
+              transformOrigin: '0 0',
+            }}
+          >
 
           {/* Background wash */}
           <rect x="0" y="0" width="600" height="470" fill="var(--bg-surface)" />
@@ -193,7 +420,7 @@ export const JiuzhouMapPanel: React.FC<Props> = ({
             return (
               <g
                 key={region.id}
-                onClick={() => setSelected({ type: 'region', item: region })}
+                onClick={() => guardClick(() => { setSelected({ type: 'region', item: region }); focusRegion(region.id); })}
                 style={{ cursor: 'pointer' }}
               >
                 <path
@@ -216,7 +443,7 @@ export const JiuzhouMapPanel: React.FC<Props> = ({
 
           {/* Extra contours for South Volcano, West Desert, East Sea */}
           <g
-            onClick={() => setSelected({ type: 'region', item: REGION_BY_ID.haiwai })}
+            onClick={() => guardClick(() => { setSelected({ type: 'region', item: REGION_BY_ID.haiwai }); focusRegion('haiwai'); })}
             style={{ cursor: 'pointer' }}
           >
             {/* West Desert / 太虚古墟 */}
@@ -378,7 +605,7 @@ export const JiuzhouMapPanel: React.FC<Props> = ({
               fontWeight="700"
               letterSpacing="2"
               style={{ fontFamily: 'serif', cursor: 'pointer' }}
-              onClick={() => setSelected({ type: 'region', item: region })}
+              onClick={() => guardClick(() => { setSelected({ type: 'region', item: region }); focusRegion(region.id); })}
             >
               {region.name === '海外仙岛与极西荒漠' ? '海外·极西荒漠' : region.shortName}
             </text>
@@ -390,6 +617,7 @@ export const JiuzhouMapPanel: React.FC<Props> = ({
             const isVisited = footprints.visitedLandmarkIds.has(lm.id);
             const deathLives = footprints.deathLivesByLandmark.get(lm.id) ?? [];
             const isSelected = selected?.type === 'landmark' && selected.item.id === lm.id;
+            const overlay = overlayByFixedName.get(lm.id);
             const lx = lm.x + (lm.labelDx ?? 0);
             const ly = lm.y + (lm.labelDy ?? 18);
 
@@ -399,7 +627,7 @@ export const JiuzhouMapPanel: React.FC<Props> = ({
                 data-testid={`map-landmark-${lm.id}`}
                 onClick={(e) => {
                   e.stopPropagation();
-                  setSelected({ type: 'landmark', item: lm });
+                  guardClick(() => setSelected({ type: 'landmark', item: lm }));
                 }}
                 style={{ cursor: 'pointer' }}
               >
@@ -491,6 +719,24 @@ export const JiuzhouMapPanel: React.FC<Props> = ({
                   />
                 )}
 
+                {overlay?.status === 'ruined' && (
+                  <rect
+                    x={lm.x - 7}
+                    y={lm.y - 7}
+                    width="14"
+                    height="14"
+                    rx="1.5"
+                    fill="none"
+                    stroke="var(--text-muted)"
+                    strokeWidth="1.3"
+                    strokeDasharray="2 1.6"
+                    transform={`rotate(45 ${lm.x} ${lm.y})`}
+                  />
+                )}
+                {overlay?.status === 'boom' && (
+                  <circle cx={lm.x} cy={lm.y} r="9" fill="none" stroke="var(--accent-gold)" strokeWidth="1.4" />
+                )}
+
                 {/* Label with subtle backing stroke for legibility */}
                 <text
                   x={lx}
@@ -510,7 +756,130 @@ export const JiuzhouMapPanel: React.FC<Props> = ({
               </g>
             );
           })}
+        
+          {/* Story-grown dynamic landmarks */}
+          {drawnDynamic.map((lm) => {
+            const isSelected = selected?.type === 'dynamic' && selected.item.id === lm.id;
+            const ruined = lm.status === 'ruined';
+            const relic = lm.kind === 'past_relic' || lm.isPastLifeTrace;
+            const boom = lm.status === 'boom';
+            const fill = ruined
+              ? 'var(--text-muted)'
+              : relic
+                ? 'var(--accent-seal-soft)'
+                : boom
+                  ? 'var(--accent-gold)'
+                  : 'var(--accent-jade)';
+            const stroke = ruined
+              ? 'var(--text-secondary)'
+              : relic
+                ? 'var(--accent-seal)'
+                : 'var(--accent-jade)';
+            return (
+              <g
+                key={lm.id}
+                data-testid={`map-dynamic-${lm.id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  guardClick(() => setSelected({ type: 'dynamic', item: lm }));
+                }}
+                style={{ cursor: 'pointer' }}
+              >
+                <circle cx={lm.x} cy={lm.y} r="16" fill="transparent" />
+                {isSelected && (
+                  <circle cx={lm.x} cy={lm.y} r="11" fill="none" stroke="var(--text-primary)" strokeWidth="1.1" strokeDasharray="3 2" />
+                )}
+                {relic ? (
+                  <g transform={`translate(${lm.x - 6}, ${lm.y - 7})`}>
+                    <rect x="0" y="0" width="12" height="14" rx="2" fill="var(--accent-seal-soft)" stroke="var(--accent-seal)" strokeWidth="1.1" />
+                    <text x="6" y="10.5" textAnchor="middle" fill="var(--accent-seal)" fontSize="8" fontWeight="700" style={{ fontFamily: 'serif' }}>迹</text>
+                  </g>
+                ) : ruined ? (
+                  <rect
+                    x={lm.x - 4.5}
+                    y={lm.y - 4.5}
+                    width="9"
+                    height="9"
+                    rx="1"
+                    fill={fill}
+                    stroke={stroke}
+                    strokeWidth="1.1"
+                    strokeDasharray="2 1.5"
+                    transform={`rotate(45 ${lm.x} ${lm.y})`}
+                  />
+                ) : (
+                  <polygon
+                    points={`${lm.x},${lm.y - 5.5} ${lm.x + 5},${lm.y} ${lm.x},${lm.y + 5.5} ${lm.x - 5},${lm.y}`}
+                    fill={fill}
+                    stroke={boom ? 'var(--accent-gold)' : stroke}
+                    strokeWidth="1.1"
+                  />
+                )}
+                <text
+                  x={lm.x}
+                  y={lm.y + 16}
+                  textAnchor="middle"
+                  fill={isSelected ? 'var(--text-primary)' : 'var(--text-secondary)'}
+                  fontSize={focusedRegionId && focusedRegionId !== lm.regionId ? '8' : '9.5'}
+                  fontWeight={isSelected ? '700' : '500'}
+                  stroke="var(--bg-surface)"
+                  strokeWidth="3"
+                  paintOrder="stroke"
+                  opacity={focusedRegionId && focusedRegionId !== lm.regionId ? 0.35 : 1}
+                  style={{ fontFamily: 'serif' }}
+                >
+                  {lm.name.length > 8 ? `${lm.name.slice(0, 8)}…` : lm.name}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Live event and NPC pins */}
+          {(worldEvents ?? [])
+            .filter((ev) => ev && ev.status === 'active')
+            .map((ev) => {
+              const anchor = pinAnchor(ev.location, drawnDynamic);
+              if (!anchor) return null;
+              const gold = ev.category === 'opportunity' || ev.category === 'commission';
+              return (
+                <g key={`ev-${ev.id}`} pointerEvents="none">
+                  <circle
+                    cx={anchor.x + 8}
+                    cy={anchor.y - 8}
+                    r="4.2"
+                    fill={gold ? 'var(--accent-gold)' : 'var(--accent-seal)'}
+                    className="map-current-pulse"
+                    opacity="0.9"
+                  />
+                </g>
+              );
+            })}
+          {(npcs ?? [])
+            .filter((n) => n && n.status === 'alive' && typeof n.location === 'string' && n.location.trim())
+            .slice(0, 12)
+            .map((n) => {
+              const anchor = pinAnchor(n.location || '', drawnDynamic);
+              if (!anchor) return null;
+              return (
+                <circle
+                  key={`npc-${n.id}`}
+                  cx={anchor.x - 8}
+                  cy={anchor.y - 7}
+                  r="3.2"
+                  fill="#e0b84a"
+                  stroke="var(--bg-surface)"
+                  strokeWidth="0.8"
+                  pointerEvents="none"
+                />
+              );
+            })}
+          </g>
         </svg>
+        <div className="absolute right-2 bottom-2 flex flex-col gap-1">
+          <button type="button" aria-label="放大地图" onClick={() => zoomAt(1.25)} className="w-7 h-7 rounded-lg border border-[var(--accent-gold-border)] bg-[var(--bg-surface)]/90 text-[var(--text-primary)] text-sm font-bold leading-none">+</button>
+          <button type="button" aria-label="缩小地图" onClick={() => zoomAt(0.8)} className="w-7 h-7 rounded-lg border border-[var(--accent-gold-border)] bg-[var(--bg-surface)]/90 text-[var(--text-primary)] text-sm font-bold leading-none">−</button>
+          <button type="button" aria-label="复原地图" onClick={resetView} className="px-1.5 h-7 rounded-lg border border-[var(--accent-gold-border)] bg-[var(--bg-surface)]/90 text-[var(--text-secondary)] text-[10px] font-bold">复原</button>
+        </div>
       </div>
 
       {/* Selected Landmark / Region Floating Info Card */}
@@ -526,9 +895,9 @@ export const JiuzhouMapPanel: React.FC<Props> = ({
                   {selected.item.name}
                 </h3>
                 <span
-                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${RISK_BADGE_CLASS[selected.item.risk]}`}
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${RISK_BADGE_CLASS[detailRisk]}`}
                 >
-                  {selected.item.risk}
+                  {detailRisk}
                 </span>
                 {selected.type === 'landmark' && (
                   <span className="px-1.5 py-0.5 rounded text-[10px] bg-[var(--bg-surface-2)] text-[var(--text-muted)]">
@@ -580,7 +949,7 @@ export const JiuzhouMapPanel: React.FC<Props> = ({
           <div className="space-y-1.5">
             <div className="flex items-center gap-1.5 flex-wrap">
               <span className="text-[10px] text-[var(--text-muted)]">典型势力：</span>
-              {selected.item.factions.map((fac) => (
+              {(selected.type === 'dynamic' ? [] : selected.item.factions).map((fac) => (
                 <span
                   key={fac}
                   className="px-1.5 py-0.5 rounded bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[10px] text-[var(--text-secondary)]"
@@ -591,10 +960,43 @@ export const JiuzhouMapPanel: React.FC<Props> = ({
             </div>
             <div className="flex items-start gap-1.5 px-2.5 py-1.5 rounded-xl bg-[var(--accent-seal-soft)]/60 border border-[var(--accent-seal)]/20 text-[10.5px] text-[var(--text-secondary)] leading-snug">
               <ShieldAlert className="w-3.5 h-3.5 text-[var(--accent-seal)] shrink-0 mt-0.5" />
-              <span>{selected.item.riskNote}</span>
+              <span>{selected.type === 'dynamic' ? (selected.item.summary || '剧情中新出现的地点。') : selected.item.riskNote}</span>
             </div>
           </div>
 
+
+          <div className="space-y-1.5 text-[10.5px] leading-snug">
+            <div>
+              <div className="font-semibold text-[var(--text-primary)]">当前在此的活跃事件</div>
+              {hereEvents.length === 0 ? (
+                <div className="text-[var(--text-muted)]">暂无</div>
+              ) : (
+                hereEvents.map((ev) => (
+                  <div key={ev.id} className="text-[var(--text-secondary)]">· {ev.title}</div>
+                ))
+              )}
+            </div>
+            <div>
+              <div className="font-semibold text-[var(--text-primary)]">已知在此的故人</div>
+              {hereNpcs.length === 0 ? (
+                <div className="text-[var(--text-muted)]">暂无</div>
+              ) : (
+                hereNpcs.map((n) => (
+                  <div key={n.id} className="text-[var(--text-secondary)]">· {n.name}{n.location ? `（${n.location}）` : ''}</div>
+                ))
+              )}
+            </div>
+            <div>
+              <div className="font-semibold text-[var(--text-primary)]">跨世变迁备注</div>
+              {changeNotes.length === 0 ? (
+                <div className="text-[var(--text-muted)]">暂无</div>
+              ) : (
+                Array.from(new Set(changeNotes)).map((note) => (
+                  <div key={note} className="text-[var(--text-secondary)]">· {note}</div>
+                ))
+              )}
+            </div>
+          </div>
           {onTravelTo && (
             <button
               type="button"
@@ -611,6 +1013,17 @@ export const JiuzhouMapPanel: React.FC<Props> = ({
 
       {/* Compact Region Quick Filter Pills */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+        <button
+          type="button"
+          onClick={resetView}
+          className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-full text-[11px] border transition ${
+            !focusedRegionId
+              ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] font-bold'
+              : 'border-[var(--glass-border)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
+          }`}
+        >
+          九州总览
+        </button>
         {JIUZHOU_REGIONS.map((r) => {
           const active =
             (selected?.type === 'region' && selected.item.id === r.id) ||
@@ -619,7 +1032,10 @@ export const JiuzhouMapPanel: React.FC<Props> = ({
             <button
               key={r.id}
               type="button"
-              onClick={() => setSelected({ type: 'region', item: r })}
+              onClick={() => {
+                setSelected({ type: 'region', item: r });
+                focusRegion(r.id);
+              }}
               className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-full text-[11px] border transition ${
                 active
                   ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] font-bold'

@@ -1,4 +1,5 @@
 import type { CrossLifeEvolutionResult } from './crossLifeEvolution';
+import { applyMapChanges, leavePastLifeRelic } from './dynamicMap';
 import { summarizeNpcFates } from './crossLifeEvolution';
 import { archivePastLifeAffinityForNewLife } from './npcBook';
 import { BLOODLINE_TIERS, getRealmBaseMaxAge,
@@ -929,10 +930,20 @@ export function executeReincarnation(
     })(),
   };
 
+  const relicLandmarks = leavePastLifeRelic(save.dynamicLandmarks, prev.identity.region, prev.lifeNumber);
+  const mapped = applyMapChanges(
+    relicLandmarks,
+    save.mapRegionOverrides,
+    evolution?.mapChanges,
+    nextLifeNumber
+  );
+
   return {
     ...save,
     state: nextState,
     messages: [],
+    dynamicLandmarks: mapped.dynamicLandmarks,
+    mapRegionOverrides: mapped.mapRegionOverrides,
     pastLives: [...save.pastLives, pastRecord],
     compressedMemory: '',
     // 转生开启新一世：清空当世暗线与 AI 前情脉络

@@ -43,6 +43,7 @@ import {
   buildLocalCrossLifeEvolution,
 } from '../services/crossLifeEvolution';
 import { fateSealLabel, evaluateTurnFateDice } from '../services/fateDice';
+import { discoverLandmarksFromTurn, rollbackDynamicLandmarksByTurnId } from '../services/dynamicMap';
 import { requestStateRepairDetailed, streamCompletion, isAiFateJudgeEnabled, type StreamCompletionStats } from '../services/llmClient';
 import { streamMockCompletion } from '../services/mockEngine';
 import {
@@ -1321,8 +1322,17 @@ export const GamePlay: React.FC<Props> = ({
         }
       }
 
+      const grownLandmarks = discoverLandmarksFromTurn(workingSave, {
+        turnId: aiMessageId,
+        regionText: applied.nextState.identity.region,
+        locationMemories: persistedMemories.filter((m) => m.category === 'location'),
+        newEvents: eventResult.added,
+        lifeNumber: applied.nextState.lifeNumber,
+      });
+
       const updatedSaveBase: SaveSlot = {
         ...workingSave,
+        dynamicLandmarks: grownLandmarks,
         state: applied.nextState,
         worldYear: nextWorldYear,
         messages: [...workingSave.messages, aiMessage],
@@ -1983,6 +1993,7 @@ export const GamePlay: React.FC<Props> = ({
       messages: msgs,
       worldEvents: rollbackWorldEventsByTurnId(save.worldEvents, undoneTurnId),
       npcs: rollbackNpcsByTurnId(save.npcs, undoneTurnId),
+      dynamicLandmarks: rollbackDynamicLandmarksByTurnId(save.dynamicLandmarks, undoneTurnId),
       ...rollbackBackgroundFields(save, msgs, undoneTurnId),
       pendingSettlement: null,
       isEnded: false,
@@ -2035,6 +2046,7 @@ export const GamePlay: React.FC<Props> = ({
       messages: msgs,
       worldEvents: rollbackWorldEventsByTurnId(save.worldEvents, replacedTurnId),
       npcs: rollbackNpcsByTurnId(save.npcs, replacedTurnId),
+      dynamicLandmarks: rollbackDynamicLandmarksByTurnId(save.dynamicLandmarks, replacedTurnId),
       ...rollbackBackgroundFields(save, msgs, replacedTurnId),
       pendingSettlement: null,
       isEnded: false,
@@ -2931,6 +2943,10 @@ export const GamePlay: React.FC<Props> = ({
         protagonistPortraitUrl={portraits[protagonistPortraitKey(save.id, save.state.lifeNumber)]?.dataUrl ?? null}
         protagonistPortraitLightboxUrl={portraitLightboxSrc(portraits[protagonistPortraitKey(save.id, save.state.lifeNumber)])}
         npcCount={npcCount}
+        dynamicLandmarks={save.dynamicLandmarks}
+        mapRegionOverrides={save.mapRegionOverrides}
+        worldEvents={save.worldEvents}
+        npcs={save.npcs}
         onClose={() => setDrawerOpen(false)}
         onUpdateState={handleManualStateUpdate}
         onPlayPageTurn={() => audioEngine.playPageTurn(sfxEnabled)}

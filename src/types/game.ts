@@ -724,6 +724,10 @@ export interface SaveSlot {
   longTermRecap?: string;
   /** 长期前情大纲覆盖到的本世回合序号（可选，用于撤回时判断是否需要清空） */
   longTermRecapToTurn?: number;
+  /** 剧情中新长出的九州地标（可选，老存档没有） */
+  dynamicLandmarks?: DynamicMapLandmark[];
+  /** 跨世后大州风险与版图备注（可选，老存档没有） */
+  mapRegionOverrides?: MapRegionOverride[];
 }
 
 /** 中期分段前情摘要：把刚滚出短期原文窗口的若干旧回合压成一条 */
@@ -736,4 +740,28 @@ export interface MidTermRecapEntry {
   createdAt: number;
   /** 该摘要覆盖的回合消息 ID（可选，撤回时精确判断） */
   turnIds?: string[];
+}
+
+/** 剧情或跨世变迁长出的九州地标 */
+export interface DynamicMapLandmark {
+  id: string;
+  name: string;
+  regionId: import('../data/jiuzhouMap').JiuzhouRegionId;
+  x: number;
+  y: number;
+  kind: 'town' | 'market' | 'sect' | 'ruin' | 'wild' | 'past_relic';
+  risk?: import('../data/jiuzhouMap').JiuzhouRiskLevel;
+  status?: 'normal' | 'ruined' | 'boom' | 'secret_open';
+  summary?: string;
+  discoveredLife: number;
+  discoveredTurnId?: string;
+  isPastLifeTrace?: boolean;
+}
+
+/** 跨世后某个大州的风险与版图备注 */
+export interface MapRegionOverride {
+  regionId: import('../data/jiuzhouMap').JiuzhouRegionId;
+  risk?: import('../data/jiuzhouMap').JiuzhouRiskLevel;
+  statusNote?: string;
+  updatedLife: number;
 }
