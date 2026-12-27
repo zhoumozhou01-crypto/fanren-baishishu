@@ -461,7 +461,7 @@ export function formatNpcChangePill(c: NpcChangePill): string {
 export function buildNpcsContext(npcs: NpcProfile[] | undefined, lifeNumber: number): string {
   const list = Array.isArray(npcs) ? npcs : [];
   const rules =
-    '\n人物志规则：重要 NPC 初次登场、好感变化、境界或生死变化时，请在 <game_state> 的 npc_updates 数组中更新（字段：name、title、gender、realm、appearance、personality、affinityDelta、status、summary、currentGoal、location、condition、age；龙套路人勿入列）。重要 NPC 初次登场时尽量给出 age（整数岁数，如 24）。' +
+    '\n人物志规则：重要 NPC 初次登场、好感变化、境界或生死变化时，请在 <game_state> 的 npc_updates 数组中更新（字段：name、title、gender、realm、appearance、personality、affinityDelta、status、summary、currentGoal、location、condition、age；龙套路人勿入列）。无姓无名的路人毛贼、临时劫匪、一次性龙套（如「疤脸瘦汉」「灰布短褂汉子」）严禁写入 npc_updates，只收录有明确姓名或后续长期戏份的重要人物。重要 NPC 初次登场时尽量给出 age（整数岁数，如 24）。' +
     '【活人自主铁律】每个 NPC 都有自己的立场、私心与正在办的事（currentGoal），绝不围着主角转。好感只影响态度亲疏，不代表随叫随到：哪怕高好感故人，若自己正闭关、重伤、赶路，或与主角利益冲突，也会拒绝、爽约、顾不上主角，甚至因自身利益隐瞒情报。负好感（敌视戒备/不死不休）仍会记仇使绊子、暗中告密或追杀；已故故人不可凭空复活。' +
     '好感不等于利益一致：即便高好感熟人，遇唯一核心机缘、生死危机或立场冲突时也可能隐瞒、竞争甚至翻脸；仇敌在共同强敌或现实利益面前也能临时交易。' +
     'NPC 藏有秘密：重要人物可隐藏真实身份、隐疾、私仇或暗线图谋，未获调查或套话前不主动向主角摊牌。' +
