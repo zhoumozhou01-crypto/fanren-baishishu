@@ -1335,10 +1335,29 @@ export const AttributesDrawer: React.FC<Props> = ({
               <div className="space-y-1.5">
                 {activeKarma.map((k) => (
                   <div key={k.id} className="px-2.5 py-2 rounded-xl bg-[var(--bg-surface-2)]">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-[var(--text-primary)]">{k.title}</span>
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-medium text-[var(--text-primary)] min-w-0 break-words">{k.title}</span>
                       <div className="flex items-center gap-1.5 shrink-0">
-                        <span className="text-[10px] text-[var(--text-muted)]">第{k.lifeCreated}世</span>
+                        <span className="text-[10px] text-[var(--text-muted)] whitespace-nowrap">第{k.lifeCreated}世</span>
+                        {!editing && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateState({
+                                ...state,
+                                karma: state.karma.map((item) =>
+                                  item.id === k.id ? { ...item, resolved: true } : item
+                                ),
+                              })
+                            }
+                            className="px-1.5 py-0.5 rounded bg-[var(--accent-jade-soft)] text-[var(--accent-jade)] text-[10px] leading-4 whitespace-nowrap shrink-0 flex items-center gap-0.5"
+                            title="了结这条因果（记录保留，可在已了结列表中恢复）"
+                            aria-label={`了结因果 ${k.title}`}
+                          >
+                            <Check className="w-3 h-3" />
+                            了结
+                          </button>
+                        )}
                         {editing && (
                           <>
                             <button
