@@ -15,11 +15,12 @@ import {
   buildProtagonistPortraitPrompt,
   buildProtagonistTagSourceText,
   clampAffinity,
+  extractNpcAppearanceFromMessages,
   getAffinityTier,
 } from '../services/npcBook';
 import { resolveImageGenConfig } from '../services/imageGenClient';
 import { npcPortraitKey, portraitLightboxSrc, protagonistPortraitKey, type PortraitRecord } from '../services/portraitDb';
-import type { ApiConfig, CharacterState, NpcProfile, NpcStatus } from '../types/game';
+import type { ApiConfig, CharacterState, NpcProfile, NpcStatus, StoryMessage } from '../types/game';
 import { AncientCorners } from './AncientDecor';
 import { AncientSilhouette, PortraitLightbox, PortraitPromptModal } from './PortraitPromptModal';
 import { registerBackHandler } from '../services/nativeBridge';
@@ -32,6 +33,8 @@ interface Props {
   saveId: string;
   state: CharacterState;
   npcs: NpcProfile[];
+  /** 当前存档的历史正文，用来本地捞取 NPC 的相貌原句（可选，老调用不传也不影响） */
+  messages?: StoryMessage[];
   portraits: Record<string, PortraitRecord>;
   apiConfig: ApiConfig;
   busy?: boolean;
@@ -48,6 +51,7 @@ export const NpcBookDrawer: React.FC<Props> = ({
   saveId,
   state,
   npcs,
+  messages,
   portraits,
   apiConfig,
   busy = false,
@@ -124,10 +128,18 @@ export const NpcBookDrawer: React.FC<Props> = ({
 
   const openNpcPrompt = (npc: NpcProfile) => {
     const key = npc.imageKey || npcPortraitKey(saveId, npc.id);
+    // 人物志可能漏填相貌：把剧情正文里写过的长相原句一并交给「AI 转英文 Tag」，避免瞎猜
+    const storyLook = extractNpcAppearanceFromMessages(messages, npc.name);
+    const baseSource = buildNpcTagSourceText(npc);
+    const tagSourceText = storyLook
+      ? [baseSource, `剧情正文中关于「${npc.name}」的原句（以此为准还原长相、衣着、伤残与随身兵器）：${storyLook}`]
+          .filter(Boolean)
+          .join('\n')
+      : baseSource;
     setPromptTarget({
       title: `绘制「${npc.name}」角色立绘`,
       initialPrompt: buildNpcPortraitPrompt(npc, resolvedImg.stylePrompt, { model: resolvedImg.model }),
-      tagSourceText: buildNpcTagSourceText(npc),
+      tagSourceText,
       imageKey: key,
       npcId: npc.id,
     });

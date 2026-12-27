@@ -1012,3 +1012,85 @@ export function reconcileNpcLifespanForYearJump(
     return n;
   });
 }
+
+/** 外貌 / 衣着 / 神态 / 伤残 / 武器描写的关键词，用来优先挑出剧情里的长相原句 */
+const APPEARANCE_HINT_RE =
+  /外貌|相貌|容貌|模样|长相|脸|面容|面庞|面色|眉|眼|眸|鼻|唇|嘴|须|胡|鬓|发|疤|麻子|麻脸|痘|皱纹|皮肤|肤色|瘦|胖|魁梧|壮|高大|矮|驼|臂|胳膊|断|独臂|残|缺|瞎|盲|瘸|跛|腿|伤|衣|袍|衫|裙|甲|蓑|斗笠|帽|靴|披|穿|身着|一身|打扮|神情|神态|眼神|目光|笑|狞|阴沉|凶|冷峻|刀|剑|枪|棍|尺|鞭|弓|斧|锤|戟|兵刃|兵器|武器|背着|提着|握着|拄/;
+
+function splitStoryParagraphs(text: string): string[] {
+  return text
+    .split(/\n+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function splitStorySentences(paragraph: string): string[] {
+  const parts = paragraph.match(/[^。！？!?；;]+[。！？!?；;”’」』]?/g);
+  return (parts ?? [paragraph]).map((s) => s.trim()).filter(Boolean);
+}
+
+/**
+ * 纯本地：从当前存档的历史正文里捞出提到该 NPC 的段落，
+ * 优先挑包含外貌 / 衣着 / 神态 / 伤残 / 武器描写的句子，按剧情先后拼到最多 maxChars 字。
+ * 供立绘「AI 转英文 Tag」参考，不发起任何模型请求。
+ */
+export function extractNpcAppearanceFromMessages(
+  messages: ReadonlyArray<{ role?: string; content?: string }> | undefined | null,
+  npcName: string,
+  maxChars = 420
+): string {
+  const name = (npcName || '').trim();
+  if (!name || !messages || messages.length === 0 || maxChars <= 0) return '';
+
+  type Cand = { text: string; order: number; look: boolean };
+  const preferred: Cand[] = [];
+  const fallback: Cand[] = [];
+  const seen = new Set<string>();
+  let order = 0;
+
+  for (const msg of messages) {
+    if (!msg || msg.role === 'user' || msg.role === 'system') continue;
+    const content = typeof msg.content === 'string' ? msg.content : '';
+    if (!content.includes(name)) continue;
+    for (const para of splitStoryParagraphs(content)) {
+      if (!para.includes(name)) continue;
+      const sentences = splitStorySentences(para);
+      const named = sentences.map((s) => s.includes(name));
+      for (let i = 0; i < sentences.length; i++) {
+        const sentence = sentences[i];
+        const mentions = named[i];
+        const look = APPEARANCE_HINT_RE.test(sentence);
+        // 没点名的句子：本身是外貌描写，且在本段点名之后（接着用「他」描写），或紧挨在点名句之前，才算这个人的
+        const afterName = named.slice(0, i).some(Boolean);
+        const beforeName = i + 1 < sentences.length && named[i + 1];
+        if (!mentions && !(look && (afterName || beforeName))) continue;
+        const key = sentence.replace(/\s+/g, '');
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const cand = { text: sentence, order: order++, look };
+        if (look) preferred.push(cand);
+        else if (mentions) fallback.push(cand);
+      }
+    }
+  }
+
+  // 外貌句优先；外貌句不够时再用点名的普通句补足
+  const chosen: Cand[] = [];
+  let used = 0;
+  for (const list of [preferred, fallback]) {
+    for (const c of list) {
+      if (used >= maxChars) break;
+      if (used + c.text.length > maxChars) {
+        if (chosen.length === 0) {
+          chosen.push({ ...c, text: c.text.slice(0, maxChars) });
+          used = maxChars;
+        }
+        continue;
+      }
+      chosen.push(c);
+      used += c.text.length;
+    }
+  }
+  chosen.sort((a, b) => a.order - b.order);
+  return chosen.map((c) => c.text).join('');
+}

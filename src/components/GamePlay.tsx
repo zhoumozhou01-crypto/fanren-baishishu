@@ -2906,6 +2906,7 @@ export const GamePlay: React.FC<Props> = ({
         saveId={save.id}
         state={save.state}
         npcs={save.npcs ?? []}
+        messages={save.messages}
         portraits={portraits}
         apiConfig={apiConfig}
         busy={streaming || Boolean(save.pendingSettlement) || Boolean(save.isEnded)}

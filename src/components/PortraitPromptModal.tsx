@@ -23,6 +23,9 @@ const TAG_TRANSLATE_SYSTEM_PROMPT =
   'The very first tags MUST be these pure Japanese anime style tags, in this exact order, before gender, solo, clothing, or anything else: anime style, official art, 2d, anime coloring, cel shading, clean lineart. ' +
   'Be 100% faithful to the character as written: real age, body type, facial features (for example pockmarked face, scar, high cheekbones, short beard / goatee / stubble, wrinkles, weathered face), clothing details and how worn they are (for example open chest, worn grey-brown robe), held objects (for example iron ruler), personality and expression (for example arrogant sneer, suspicious wary eyes, gloomy expression), and a background that fits the character identity and scene (for example a dock, an old alley, or a medicine shop). ' +
   'Do not beautify the character. Do not turn a rough, older, scarred, bearded, or shabby person into a pretty young anime boy. Do not default every portrait to a blue sky, white clouds, and a pure handsome youth. ' +
+  'NovelAI tends to ignore unusual identifying traits, so emphasize the most important ones with NovelAI double curly braces, using at most 2 to 3 weighted groups in total, for example: a missing arm with an empty sleeve {{missing arm, empty sleeve}}, a pockmarked face {{pockmarked face, rough skin}}, a scar {{facial scar}}, a beard {{short beard, stubble}}, a rugged weathered man {{rugged mature man, weathered face}}, a gaunt face with high cheekbones {{gaunt face, high cheekbones}}, a fierce or gloomy expression {{fierce scowl}}. Keep the braces exactly as written. Only weight traits that the character information actually supports. ' +
+  'Never output young man, cute, handsome youth, pretty boy, bishounen, or similar pretty-boy words for a middle-aged, rugged, sinister, or weathered man. ' +
+
   'Never output ink wash, ink painting, traditional Chinese painting, traditional ancient chinese, xianxia, hanfu, cultivator, spiritual qi, immortal aura, or any other ink-wash or classical painting style words.';
 
 /** 从辅助模型返回里取出 Tag 文本 */
@@ -41,10 +44,31 @@ function pickTags(raw: unknown): string {
   return '';
 }
 
+/** 按逗号切分 Tag，但 {{...}} / {...} 加权组内部的逗号不切开，保证权重花括号成对保留 */
+function splitTagsOutsideBraces(text: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of text) {
+    if (ch === '{') depth += 1;
+    else if (ch === '}' && depth > 0) depth -= 1;
+    if ((ch === ',' || ch === '，' || ch === '\n' || ch === '\r') && depth === 0) {
+      parts.push(cur);
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  parts.push(cur);
+  return parts;
+}
+
 function cleanEnglishTags(text: string): string {
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const raw of text.replace(/[\n\r]+/g, ',').split(/[,，]/)) {
+  // 全角花括号先换成半角，否则会被当成中文标点而整段丢掉；{ } 权重花括号本身不清洗
+  const normalized = text.replace(/｛/g, '{').replace(/｝/g, '}');
+  for (const raw of splitTagsOutsideBraces(normalized)) {
     const t = raw.trim().replace(/^[\"'\s]+|[\"'\s.]+$/g, '');
     if (!t || containsChinese(t)) continue;
     const key = t.toLowerCase();
@@ -148,6 +172,23 @@ export const PortraitPromptModal: React.FC<PromptModalProps> = ({
   const autoAbortRef = useRef<AbortController | null>(null);
   const latestRef = useRef({ apiConfig, tagSourceText, initialPrompt });
   latestRef.current = { apiConfig, tagSourceText, initialPrompt };
+
+  // 弹窗一打开就同步判断是否会自动转英文 Tag，避免首帧按钮可点、发出旧描述词
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) {
+      const resolvedNow = resolveImageGenConfig(apiConfig);
+      const willAuto =
+        resolvedNow.hasKey &&
+        isTagStyleImageModel(resolvedNow.model) &&
+        Boolean(resolveAuxModelConfig(apiConfig));
+      userEditedRef.current = false;
+      setTranslating(willAuto);
+    } else {
+      setTranslating(false);
+    }
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -267,7 +308,8 @@ export const PortraitPromptModal: React.FC<PromptModalProps> = ({
   };
 
   const handleGenerate = async () => {
-    if (!prompt.trim() || generating) return;
+    // 自动提取相貌尚未结束时不绘制，避免发出翻译前的旧描述词
+    if (!prompt.trim() || generating || translating) return;
     generatingRef.current = true;
     setGenerating(true);
     setError(null);
@@ -417,7 +459,7 @@ export const PortraitPromptModal: React.FC<PromptModalProps> = ({
               <button
                 type="button"
                 data-testid="start-generate-portrait-btn"
-                disabled={generating || !prompt.trim()}
+                disabled={generating || translating || !prompt.trim()}
                 onClick={handleGenerate}
                 className="flex-1 py-2.5 px-3 rounded-xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
@@ -425,6 +467,11 @@ export const PortraitPromptModal: React.FC<PromptModalProps> = ({
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     丹青绘制中…
+                  </>
+                ) : translating ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    正在提取相貌…
                   </>
                 ) : (
                   <>
