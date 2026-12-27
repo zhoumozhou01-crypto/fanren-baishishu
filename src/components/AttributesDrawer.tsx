@@ -35,7 +35,7 @@ import type { AchievementStore } from '../services/achievements';
 import { getCodexLandmarkIds, type CodexStore } from '../services/codex';
 import { formatWorldYear } from '../services/chronicle';
 import { detectGradeInText, resolveSkillGrade, stripGradeFromSkillName } from '../services/stateEngine';
-import type { CharacterState, DynamicMapLandmark, MapRegionOverride, NpcProfile, PastLifeRecord, WorldEvent } from '../types/game';
+import type { CharacterState, DynamicMapLandmark, MapRegionOverride, NpcProfile, PastLifeRecord, WorldCalamity, WorldEvent } from '../types/game';
 import { AchievementsPanel } from './AchievementsPanel';
 import { JiuzhouMapPanel } from './JiuzhouMapPanel';
 import { AncientSilhouette, PortraitLightbox } from './PortraitPromptModal';
@@ -64,6 +64,7 @@ interface Props {
   onOpenPastLifePoster?: (record: PastLifeRecord) => void;
   dynamicLandmarks?: DynamicMapLandmark[];
   mapRegionOverrides?: MapRegionOverride[];
+  activeCalamity?: WorldCalamity | null;
   worldEvents?: WorldEvent[];
   npcs?: NpcProfile[];
   claimedAchievementIds?: string[];
@@ -93,6 +94,7 @@ export const AttributesDrawer: React.FC<Props> = ({
   onOpenPastLifePoster,
   dynamicLandmarks,
   mapRegionOverrides,
+  activeCalamity,
   worldEvents,
   npcs,
 }) => {
@@ -288,6 +290,7 @@ export const AttributesDrawer: React.FC<Props> = ({
               codexLandmarkIds={codexLandmarkIds}
               dynamicLandmarks={dynamicLandmarks}
               mapRegionOverrides={mapRegionOverrides}
+              activeCalamity={activeCalamity}
               worldEvents={worldEvents}
               npcs={npcs}
               onTravelTo={

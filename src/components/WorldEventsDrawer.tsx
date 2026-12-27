@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Compass, MapPin, X } from 'lucide-react';
-import type { WorldEvent } from '../types/game';
+import type { WorldCalamity, WorldEvent } from '../types/game';
+import { calamityRegionName, calamityStageLabel, sanitizeWorldCalamity } from '../services/worldCalamity';
 import { WORLD_EVENT_CATEGORY_META, WORLD_EVENT_RISK_CLS, isDangerWorldEvent } from '../services/worldEvents';
 
 interface Props {
@@ -12,6 +13,8 @@ interface Props {
   onGoHandle: (event: WorldEvent) => void;
   onDismiss: (event: WorldEvent) => void;
   onResolve: (event: WorldEvent) => void;
+  activeCalamity?: WorldCalamity | null;
+  onHandleCalamity?: (calamity: WorldCalamity) => void;
 }
 
 export const WorldEventsDrawer: React.FC<Props> = ({
@@ -23,6 +26,8 @@ export const WorldEventsDrawer: React.FC<Props> = ({
   onGoHandle,
   onDismiss,
   onResolve,
+  activeCalamity,
+  onHandleCalamity,
 }) => {
   const [tab, setTab] = useState<'active' | 'done'>('active');
   const [confirmResolveId, setConfirmResolveId] = useState<string | null>(null);
@@ -94,6 +99,48 @@ export const WorldEventsDrawer: React.FC<Props> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-2.5">
+          {(() => {
+            const cal = activeCalamity ? sanitizeWorldCalamity(activeCalamity) : null;
+            if (!cal) return null;
+            const stageCls =
+              cal.stage === 'outbreak'
+                ? 'border-[var(--accent-seal)]/50 bg-[var(--accent-seal-soft)] text-[var(--accent-seal)]'
+                : cal.stage === 'aftermath'
+                  ? 'border-[var(--accent-jade)]/40 bg-[var(--accent-jade-soft)] text-[var(--accent-jade)]'
+                  : 'border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]';
+            return (
+              <section
+                data-testid="calamity-card"
+                className="rounded-[18px] border border-[var(--accent-seal)]/45 bg-[var(--accent-seal-soft)]/35 px-3.5 py-3 space-y-2 shadow-sm"
+              >
+                <div className="flex items-center gap-1.5 flex-wrap font-sans-ui text-[10px]">
+                  <span className="px-1.5 py-0.5 rounded-md border border-[var(--accent-seal)]/50 bg-[var(--accent-seal)] text-white font-bold tracking-wider">纪元大劫</span>
+                  <span data-testid="calamity-stage" className={'px-1.5 py-0.5 rounded-md border font-bold ' + stageCls}>{calamityStageLabel(cal.stage)}</span>
+                </div>
+                <h3 className="text-sm font-bold text-[var(--text-primary)] font-serif break-words">{cal.title}</h3>
+                <div className="text-[11px] text-[var(--text-secondary)] font-sans-ui break-words">
+                  波及：{calamityRegionName(cal.regionId)} · 始于玄历{cal.startedYear}年
+                </div>
+                {cal.summary && (
+                  <p className="text-xs leading-relaxed text-[var(--text-secondary)] break-words">现状：{cal.summary}</p>
+                )}
+                {cal.impactNote && (
+                  <p className="text-xs leading-relaxed text-[var(--text-secondary)] break-words">世局影响：{cal.impactNote}</p>
+                )}
+                {onHandleCalamity && (
+                  <button
+                    type="button"
+                    data-testid="calamity-handle-button"
+                    disabled={busy}
+                    onClick={() => onHandleCalamity(cal)}
+                    className="w-full py-2 rounded-xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] text-xs font-bold disabled:opacity-40 active:scale-[0.98] transition"
+                  >
+                    打探 / 应对大劫
+                  </button>
+                )}
+              </section>
+            );
+          })()}
           {tab === 'active' && (
             <p className="text-[11px] text-[var(--text-muted)] font-sans-ui leading-relaxed">
               没处理的事件会一直留在这里，不会自己消失。点「前往处理」会直接把剧情带进这件事。

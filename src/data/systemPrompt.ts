@@ -17,6 +17,7 @@ import { effectiveVisibility, normalizeKnownBy } from '../services/memoryDb';
 import { formatFateDicePromptBlock } from '../services/fateDice';
 import { buildActiveEventsContext } from '../services/worldEvents';
 import { buildNpcsContext } from '../services/npcBook';
+import { buildCalamityContext } from '../services/worldCalamity';
 import { buildWorldYearContext, resolveWorldYear } from '../services/chronicle';
 import { compressOldMessages } from '../services/stateEngine';
 import { buildHiddenThreadsContext } from '../services/hiddenDirector';
@@ -310,7 +311,7 @@ export function buildDynamicContextBlock(
 
 # 十、当前局势动态上下文（每次推演实时刷新）
 
-${worldYearLine}${evolutionBlock}${timeSkipReminder}${slopReminder}
+${worldYearLine}${buildCalamityContext(save)}${evolutionBlock}${timeSkipReminder}${slopReminder}
 
 【当前角色八大核心属性实时快照】
 1. 当前世数：第 ${s.lifeNumber} 世 / 100 世（${formatYearInline(worldYear)}）

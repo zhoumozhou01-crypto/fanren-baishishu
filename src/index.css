@@ -886,3 +886,17 @@ button:not(:disabled):active {
 [data-theme="paper"] .skill-grade-4 { color: #64368f; background: rgba(100, 54, 143, 0.1); }
 [data-theme="paper"] .skill-grade-5 { color: #7a5608; background: rgba(132, 89, 18, 0.12); }
 [data-theme="paper"] .skill-grade-6 { color: #a32d22; background: rgba(168, 43, 35, 0.1); }
+
+.map-calamity-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mapCalamityPulse 1.8s ease-out infinite;
+}
+@keyframes mapCalamityPulse {
+  0% { opacity: 0.55; transform: scale(0.7); }
+  70% { opacity: 0.05; transform: scale(1.7); }
+  100% { opacity: 0; transform: scale(1.8); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .map-calamity-pulse { animation: none !important; }
+}

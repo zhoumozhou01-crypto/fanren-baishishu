@@ -1,5 +1,6 @@
 import type { CrossLifeEvolutionResult } from './crossLifeEvolution';
 import { applyMapChanges, leavePastLifeRelic } from './dynamicMap';
+import { applyCrossLifeCalamity } from './worldCalamity';
 import { summarizeNpcFates } from './crossLifeEvolution';
 import { archivePastLifeAffinityForNewLife } from './npcBook';
 import { BLOODLINE_TIERS, getRealmBaseMaxAge, getRealmBaseMaxHp,
@@ -1215,7 +1216,7 @@ export function executeReincarnation(
     nextLifeNumber
   );
 
-  return {
+  const nextSave: SaveSlot = {
     ...save,
     state: nextState,
     messages: [],
@@ -1239,4 +1240,6 @@ export function executeReincarnation(
     npcs: archivePastLifeAffinityForNewLife(save.npcs, nextLifeNumber, { aliveOnly: true }),
     updatedAt: Date.now(),
   };
+  // 纪元大劫跨世衔接：短跨度延续并自然推进，长跨度则旧大劫归档
+  return applyCrossLifeCalamity(nextSave, yearJump, prev.lifeNumber);
 }

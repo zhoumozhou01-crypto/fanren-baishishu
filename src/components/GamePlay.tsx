@@ -44,6 +44,15 @@ import {
 } from '../services/crossLifeEvolution';
 import { fateSealLabel, evaluateTurnFateDice } from '../services/fateDice';
 import { discoverLandmarksFromTurn, rollbackDynamicLandmarksByTurnId } from '../services/dynamicMap';
+import {
+  advanceCalamityAfterTurn,
+  attachGeneratedCalamity,
+  captureCalamitySnapshot,
+  generateCalamityInBackground,
+  isWorldCalamityEnabled,
+  rollbackCalamityForUndo,
+  shouldBrewCalamity,
+} from '../services/worldCalamity';
 import { requestStateRepairDetailed, streamCompletion, isAiFateJudgeEnabled, type StreamCompletionStats } from '../services/llmClient';
 import { streamMockCompletion } from '../services/mockEngine';
 import {
@@ -1265,6 +1274,7 @@ export const GamePlay: React.FC<Props> = ({
         stateSnapshotBefore: snapshotBefore,
         claimedAchievementIdsBefore: [...(workingSave.claimedAchievementIds ?? [])],
         worldYearBefore: prevWorldYear,
+        calamitySnapshotBefore: captureCalamitySnapshot(workingSave),
         deltas: applied.deltas,
         highlightEvent: parsed.payload?.highlightEvent ?? null,
         choices:
@@ -1360,6 +1370,17 @@ export const GamePlay: React.FC<Props> = ({
         endReason: applied.ascended ? 'ascended' : workingSave.endReason,
         updatedAt: Date.now(),
       };
+      // 纪元大劫：回合结算后本地推进阶段（不调用模型）；致死回合不推进
+      if (!applied.triggeredReincarnation && !updatedSaveBase.pendingSettlement) {
+        const advanced = advanceCalamityAfterTurn(updatedSaveBase, apiConfig, aiMessageId);
+        if (advanced !== updatedSaveBase) {
+          updatedSaveBase.activeCalamity = advanced.activeCalamity;
+          updatedSaveBase.lastCalamityEndYear = advanced.lastCalamityEndYear;
+          updatedSaveBase.calamityHistory = advanced.calamityHistory;
+          updatedSaveBase.dynamicLandmarks = advanced.dynamicLandmarks;
+          updatedSaveBase.mapRegionOverrides = advanced.mapRegionOverrides;
+        }
+      }
       updatedSaveBase.compressedMemory = compressOldMessages(updatedSaveBase, 14);
       const hasBreakthrough = applied.deltas.some((d) => d.label.startsWith('破境：'));
       const hpDeltaActual = applied.nextState.hp - workingSave.state.hp;
@@ -1567,6 +1588,7 @@ export const GamePlay: React.FC<Props> = ({
     if (args.died) {
       void ensureLifeEpitaph(life);
     }
+    scheduleCalamityBrew(settled, turnId);
     if (!enhanceOn) return;
 
     if (
@@ -1635,6 +1657,38 @@ export const GamePlay: React.FC<Props> = ({
     } else if (shouldArchiveMidTerm(settled)) {
       void runLongTermArchive(settled);
     }
+  };
+
+  const calamityInFlightRef = useRef<Set<string>>(new Set());
+
+  /**
+   * 回合结算后在后台酝酿纪元大劫：满足岁月条件时才调用一次辅助模型，不阻塞正文。
+   * 写回前检查同一存档、同一世、触发回合仍在，且仍没有进行中的大劫。
+   */
+  const scheduleCalamityBrew = (settled: SaveSlot, turnId: string) => {
+    if (!shouldBrewCalamity(settled, apiConfig)) return;
+    const saveId = settled.id;
+    const life = settled.state.lifeNumber;
+    const key = saveId + ':' + life;
+    if (calamityInFlightRef.current.has(key)) return;
+    calamityInFlightRef.current.add(key);
+    void generateCalamityInBackground({ save: settled, apiConfig, turnId })
+      .then((cal) => {
+        if (!backgroundTurnStillValid(saveId, life, turnId)) return;
+        const latest = saveLatestRef.current;
+        if (!latest || latest.id !== saveId || latest.pendingSettlement || latest.isEnded) return;
+        if (!isWorldCalamityEnabled(apiConfig)) return;
+        if (latest.activeCalamity) return;
+        if (!shouldBrewCalamity(latest, apiConfig)) return;
+        const next = attachGeneratedCalamity(latest, cal, turnId);
+        if (next) commitBackgroundSave(next);
+      })
+      .catch(() => {
+        // 静默：下次满足条件时再酝酿
+      })
+      .finally(() => {
+        calamityInFlightRef.current.delete(key);
+      });
   };
 
   const midTermInFlightRef = useRef<Set<string>>(new Set());
@@ -1994,6 +2048,7 @@ export const GamePlay: React.FC<Props> = ({
       worldEvents: rollbackWorldEventsByTurnId(save.worldEvents, undoneTurnId),
       npcs: rollbackNpcsByTurnId(save.npcs, undoneTurnId),
       dynamicLandmarks: rollbackDynamicLandmarksByTurnId(save.dynamicLandmarks, undoneTurnId),
+      ...rollbackCalamityForUndo(save, msgs, undoneTurnId),
       ...rollbackBackgroundFields(save, msgs, undoneTurnId),
       pendingSettlement: null,
       isEnded: false,
@@ -2047,6 +2102,7 @@ export const GamePlay: React.FC<Props> = ({
       worldEvents: rollbackWorldEventsByTurnId(save.worldEvents, replacedTurnId),
       npcs: rollbackNpcsByTurnId(save.npcs, replacedTurnId),
       dynamicLandmarks: rollbackDynamicLandmarksByTurnId(save.dynamicLandmarks, replacedTurnId),
+      ...rollbackCalamityForUndo(save, msgs, replacedTurnId),
       ...rollbackBackgroundFields(save, msgs, replacedTurnId),
       pendingSettlement: null,
       isEnded: false,
@@ -2886,6 +2942,12 @@ export const GamePlay: React.FC<Props> = ({
             updatedAt: Date.now(),
           });
         }}
+        activeCalamity={save.activeCalamity}
+        onHandleCalamity={(cal) => {
+          if (streaming || save.pendingSettlement || save.isEnded) return;
+          setEventsDrawerOpen(false);
+          handleSend('我决定打探并应对当前的纪元大劫：【' + cal.title + '】——' + (cal.summary || ''));
+        }}
       />
       <MemoryVaultDrawer
         open={memoryDrawerOpen}
@@ -2953,6 +3015,7 @@ export const GamePlay: React.FC<Props> = ({
         npcCount={npcCount}
         dynamicLandmarks={save.dynamicLandmarks}
         mapRegionOverrides={save.mapRegionOverrides}
+        activeCalamity={save.activeCalamity}
         worldEvents={save.worldEvents}
         npcs={save.npcs}
         onClose={() => setDrawerOpen(false)}

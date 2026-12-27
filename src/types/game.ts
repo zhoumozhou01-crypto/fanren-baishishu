@@ -128,6 +128,8 @@ export interface ApiConfig {
   showTurnStats?: boolean;
   /** 启用后台江湖暗线与记忆/前情精炼（默认 true；关闭则跳过回合后的后台自动调用，记忆阁手动整理仍可用） */
   enableHiddenDirector?: boolean;
+  /** 启用九州纪元大劫（默认 true；关闭后不再酝酿或推进大劫） */
+  enableWorldCalamity?: boolean;
   embedding: EmbeddingConfig;
   imageGen?: ImageGenConfig;
   audio?: AudioConfig;
@@ -648,6 +650,8 @@ export interface StoryMessage {
   perfStats?: TurnPerformanceStats;
   /** 大跨度时间流逝后，后台推演出的江湖风声（1~2 条；撤回/重新生成时随消息一起丢弃） */
   evolutionRumors?: string[];
+  /** 本回合开始前的纪元大劫状态快照（用于撤回/重生成同步回滚，可选） */
+  calamitySnapshotBefore?: CalamitySnapshot;
 }
 
 /** 幕后暗线：后台导演从幕后势力视角推演出的隐患（主角暂不知情） */
@@ -733,6 +737,48 @@ export interface SaveSlot {
   /** 剧情中新长出的九州地标（可选，老存档没有） */
   dynamicLandmarks?: DynamicMapLandmark[];
   /** 跨世后大州风险与版图备注（可选，老存档没有） */
+  mapRegionOverrides?: MapRegionOverride[];
+  /** 当前进行中的九州纪元大劫（可选，老存档没有） */
+  activeCalamity?: WorldCalamity | null;
+  /** 上次纪元大劫结束的玄历年份（可选） */
+  lastCalamityEndYear?: number;
+  /** 历代纪元大劫档案（可选） */
+  calamityHistory?: CalamityArchiveEntry[];
+}
+
+/** 纪元大劫阶段：山雨欲来 / 大劫降临 / 劫尽余波 */
+export type WorldCalamityStage = 'omen' | 'outbreak' | 'aftermath';
+
+export interface WorldCalamity {
+  id: string;
+  title: string;
+  regionId: import('../data/jiuzhouMap').JiuzhouRegionId | 'all';
+  stage: WorldCalamityStage;
+  summary: string;
+  impactNote: string;
+  startedYear: number;
+  stageChangedYear: number;
+  stageTurns: number;
+  startedTurnId?: string;
+  /** 最近一次阶段变化所在回合（可选） */
+  stageTurnId?: string;
+  /** 大劫降临阶段被抬高风险的大州（可选） */
+  raisedRegions?: import('../data/jiuzhouMap').JiuzhouRegionId[];
+}
+
+export interface CalamityArchiveEntry {
+  title: string;
+  regionId: import('../data/jiuzhouMap').JiuzhouRegionId | 'all';
+  startYear: number;
+  endYear: number;
+  outcome: string;
+}
+
+/** 回合开始前的大劫相关状态 */
+export interface CalamitySnapshot {
+  activeCalamity: WorldCalamity | null;
+  lastCalamityEndYear?: number;
+  calamityHistory: CalamityArchiveEntry[];
   mapRegionOverrides?: MapRegionOverride[];
 }
 

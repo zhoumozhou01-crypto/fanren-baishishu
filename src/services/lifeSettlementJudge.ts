@@ -9,6 +9,7 @@ import type {
 import { ALL_REALMS } from '../data/worldRules';
 import { compressOldMessages } from './stateEngine';
 import { requestAuxJsonCompletionDetailed, resolveAuxModelConfig } from './llmClient';
+import { buildCalamityJudgeReference } from './worldCalamity';
 
 export const SETTLEMENT_JUDGE_TEMPERATURE = 0.35;
 export const SETTLEMENT_JUDGE_MAX_TOKENS = 700;
@@ -251,6 +252,7 @@ export async function judgeLifeSettlementWithAI(params: JudgeLifeSettlementParam
       `【本世前情】${recap || clip(baseSettlement.summary, 300) || '（无）'}`,
       `【本世重要记忆】\n${topMem.length ? topMem.join('\n') : '（无）'}`,
       `【最近 3 轮临终剧情】\n${recentTurns(save)}`,
+      buildCalamityJudgeReference(save),
       '请只输出 JSON。',
     ].join('\n\n');
 

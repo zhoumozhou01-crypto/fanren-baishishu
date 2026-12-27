@@ -11,12 +11,14 @@ import {
   type JiuzhouRiskLevel,
 } from '../data/jiuzhouMap';
 import { effectiveRegionRisk } from '../services/dynamicMap';
+import { calamityRegionName, calamityStageLabel, sanitizeWorldCalamity } from '../services/worldCalamity';
 import type {
   CharacterState,
   DynamicMapLandmark,
   MapRegionOverride,
   NpcProfile,
   PastLifeRecord,
+  WorldCalamity,
   WorldEvent,
 } from '../types/game';
 
@@ -26,6 +28,7 @@ interface Props {
   codexLandmarkIds?: string[];
   dynamicLandmarks?: DynamicMapLandmark[];
   mapRegionOverrides?: MapRegionOverride[];
+  activeCalamity?: WorldCalamity | null;
   worldEvents?: WorldEvent[];
   npcs?: NpcProfile[];
   onTravelTo?: (destinationName: string) => void;
@@ -70,6 +73,7 @@ export const JiuzhouMapPanel: React.FC<Props> = ({
   codexLandmarkIds = [],
   dynamicLandmarks = [],
   mapRegionOverrides = [],
+  activeCalamity = null,
   worldEvents = [],
   npcs = [],
   onTravelTo,
@@ -611,6 +615,25 @@ export const JiuzhouMapPanel: React.FC<Props> = ({
             </text>
           ))}
 
+          {/* 纪元大劫：受波及大州的脉冲「劫」字标记 */}
+          {(() => {
+            const cal = activeCalamity ? sanitizeWorldCalamity(activeCalamity) : null;
+            if (!cal) return null;
+            return JIUZHOU_REGIONS.filter((region) => cal.regionId === 'all' || cal.regionId === region.id).map((region) => (
+              <g
+                key={'cal-' + region.id}
+                data-testid={'map-calamity-' + region.id}
+                transform={'translate(' + (region.labelX + 30) + ', ' + (region.labelY - 14) + ')'}
+                style={{ cursor: 'pointer' }}
+                onClick={() => guardClick(() => { setSelected({ type: 'region', item: region }); focusRegion(region.id); })}
+              >
+                <circle className="map-calamity-pulse" r="11" fill="var(--accent-seal)" opacity="0.35" />
+                <rect x="-8" y="-8" width="16" height="16" rx="3" fill="var(--accent-seal)" stroke="var(--accent-gold-border)" strokeWidth="0.8" />
+                <text y="4" textAnchor="middle" fill="#fff" fontSize="10" fontWeight="700" style={{ fontFamily: 'serif' }}>劫</text>
+              </g>
+            ));
+          })()}
+
           {/* Landmark Markers */}
           {JIUZHOU_LANDMARKS.map((lm) => {
             const isCurrent = footprints.currentLandmarkId === lm.id;
@@ -945,6 +968,24 @@ export const JiuzhouMapPanel: React.FC<Props> = ({
           <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
             {selected.item.summary}
           </p>
+
+          {(() => {
+            const cal = activeCalamity ? sanitizeWorldCalamity(activeCalamity) : null;
+            if (!cal || !selectedRegionId) return null;
+            if (cal.regionId !== 'all' && cal.regionId !== selectedRegionId) return null;
+            return (
+              <div data-testid="map-calamity-detail" className="rounded-xl border border-[var(--accent-seal)]/40 bg-[var(--accent-seal-soft)]/40 px-2.5 py-2 space-y-1">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="px-1.5 py-0.5 rounded bg-[var(--accent-seal)] text-white text-[10px] font-bold">纪元大劫</span>
+                  <span className="px-1.5 py-0.5 rounded border border-[var(--accent-seal)]/40 text-[var(--accent-seal)] text-[10px] font-bold">{calamityStageLabel(cal.stage)}</span>
+                  <span className="text-[11px] font-bold text-[var(--text-primary)] break-words">{cal.title}</span>
+                </div>
+                <div className="text-[10.5px] text-[var(--text-secondary)]">波及：{calamityRegionName(cal.regionId)} · 始于玄历{cal.startedYear}年</div>
+                {cal.summary && <div className="text-[10.5px] leading-snug text-[var(--text-secondary)] break-words">现状：{cal.summary}</div>}
+                {cal.impactNote && <div className="text-[10.5px] leading-snug text-[var(--text-secondary)] break-words">世局影响：{cal.impactNote}</div>}
+              </div>
+            );
+          })()}
 
           <div className="space-y-1.5">
             <div className="flex items-center gap-1.5 flex-wrap">
