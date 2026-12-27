@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   BookOpenCheck,
@@ -33,7 +33,7 @@ interface Props {
   open: boolean;
   state: CharacterState;
   settlement: SettlementData;
-  onConfirmNextLife: (plan: ReincarnationPurchasePlan) => void;
+  onConfirmNextLife: (plan: ReincarnationPurchasePlan) => void | Promise<void>;
   /** 正在推演跨世演化（按钮显示轻柔提示并禁止重复点击） */
   evolving?: boolean;
   /** 天道结算官正在后台核定本世功过 */
@@ -73,6 +73,7 @@ export const ReincarnationModal: React.FC<Props> = ({
   const [singleNotes, setSingleNotes] = useState('');
   const [imprintPick, setImprintPick] = useState<string | null>(null);
   const [backupDone, setBackupDone] = useState(false);
+  const confirmLockRef = useRef(false);
 
   // 前世终局境界：决定「前世修为继承」能否购买，以及各档起步境界预览
   const prevRealm = state.realm;
@@ -745,8 +746,10 @@ export const ReincarnationModal: React.FC<Props> = ({
               aria-busy={evolving}
               data-testid="reincarnation-confirm"
               onClick={() => {
-                if (evolving || remaining < 0) return;
-                onConfirmNextLife({
+                if (confirmLockRef.current || evolving || remaining < 0) return;
+                confirmLockRef.current = true;
+                void Promise.resolve(
+                  onConfirmNextLife({
                   aptitudeIndex: aptIdx,
                   comprehensionIndex: compIdx,
                   bloodlineIndex: bloodIdx,
@@ -757,6 +760,9 @@ export const ReincarnationModal: React.FC<Props> = ({
                     ? { imprintedSkillName: chosenImprintSkill }
                     : {}),
                   remainingPoints: remaining,
+                  })
+                ).finally(() => {
+                  confirmLockRef.current = false;
                 });
               }}
               className="w-full sm:w-auto py-2.5 px-4 rounded-2xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold text-[13px] whitespace-nowrap flex items-center justify-center gap-1.5 shadow-md active:scale-[0.98] transition"

@@ -810,11 +810,21 @@ export function executeReincarnation(
     plan.imprintedSkillName.trim().length > 0;
   const imprintedName = imprintChosen ? (plan.imprintedSkillName as string).trim() : '';
   const imprintTag = '【百世书深度刻印·重修倍速】';
+  const stripCarriedSkillNoteTags = (note: string | undefined): string => {
+    if (!note) return '';
+    return note
+      .replace(/【百世书深度刻印·重修倍速】/g, '')
+      .replace(/[（(]前世记忆·待重修[）)]/g, '')
+      .replace(/前世记忆·待重修/g, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  };
   let imprintMatched = false;
   const carriedSkills: SkillEntry[] = prev.skills
     .filter((sk) => sk.category !== '随身物')
     .map((sk) => {
-      const baseNote = sk.note ? `${sk.note}（前世记忆·待重修）` : '前世记忆·待重修';
+      const cleanedNote = stripCarriedSkillNoteTags(sk.note);
+      const baseNote = cleanedNote ? `${cleanedNote}（前世记忆·待重修）` : '前世记忆·待重修';
       const isImprinted =
         imprintChosen &&
         !imprintMatched &&
@@ -823,7 +833,7 @@ export function executeReincarnation(
       return {
         ...sk,
         isPastLifeMemory: true,
-        note: isImprinted && !baseNote.includes(imprintTag) ? `${baseNote}${imprintTag}` : baseNote,
+        note: isImprinted ? `${baseNote}${imprintTag}` : baseNote,
       };
     });
   if (imprintChosen && !imprintMatched) {
@@ -832,7 +842,11 @@ export function executeReincarnation(
       carriedSkills.push({
         ...src,
         isPastLifeMemory: true,
-        note: `前世记忆·待重修${imprintTag}`,
+        note: (() => {
+          const cleanedNote = stripCarriedSkillNoteTags(src.note);
+          const baseNote = cleanedNote ? `${cleanedNote}（前世记忆·待重修）` : '前世记忆·待重修';
+          return `${baseNote}${imprintTag}`;
+        })(),
       });
       imprintMatched = true;
     }

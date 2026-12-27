@@ -740,6 +740,10 @@ export const GamePlay: React.FC<Props> = ({
 
   const abortRef = useRef<AbortController | null>(null);
   const reincarnatingRef = useRef(false);
+  /** 已经成功转生过的那一世，防止确认完成后、界面刷新前再次点到同一世 */
+  const reincarnatedLifeKeyRef = useRef<string | null>(null);
+  /** 回合同步锁：在任何 await 之前置位，挡住手机连点造成的并发双请求 */
+  const turnRunningRef = useRef(false);
   const [reincarnating, setReincarnating] = useState(false);
   /** 静默补抽进行中：正文已生成但状态标签缺失，正在轻量补抽 */
   const [stateSyncing, setStateSyncing] = useState(false);
@@ -886,7 +890,9 @@ export const GamePlay: React.FC<Props> = ({
     actionText: string,
     isOpening: boolean
   ) => {
-    if (streaming) return;
+    if (turnRunningRef.current || streaming) return;
+    turnRunningRef.current = true;
+    try {
     setErrorMsg(null);
     setStreaming(true);
     setStreamDisplay('');
@@ -1464,6 +1470,9 @@ export const GamePlay: React.FC<Props> = ({
       setStreaming(false);
       setStreamDisplay('');
       abortRef.current = null;
+    }
+    } finally {
+      turnRunningRef.current = false;
     }
   };
 
@@ -2110,6 +2119,16 @@ export const GamePlay: React.FC<Props> = ({
 
   const handleConfirmNextLife = async (plan: ReincarnationPurchasePlan) => {
     if (reincarnatingRef.current) return;
+    const lifeKey = `${save.id}-${save.state.lifeNumber}`;
+    if (reincarnatedLifeKeyRef.current === lifeKey) return;
+    const latestPending = saveLatestRef.current;
+    if (
+      latestPending &&
+      latestPending.id === save.id &&
+      (!latestPending.pendingSettlement || latestPending.state.lifeNumber !== save.state.lifeNumber)
+    ) {
+      return;
+    }
     reincarnatingRef.current = true;
     setReincarnating(true);
     try {
@@ -2240,6 +2259,8 @@ export const GamePlay: React.FC<Props> = ({
       }, 2200);
     }
     onUpdateSave(nextSave);
+    reincarnatedLifeKeyRef.current = `${sourceSave.id}-${prevLife}`;
+    saveLatestRef.current = nextSave;
   };
 
   const agePct = Math.min(100, Math.max(0, (s.age / Math.max(1, s.maxAge)) * 100));
