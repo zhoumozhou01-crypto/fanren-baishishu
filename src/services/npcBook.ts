@@ -656,18 +656,18 @@ const FEATURE_TAG_MAP: Array<[string, string]> = [
   ['马尾', 'ponytail'], ['辫', 'braid'], ['双髻', 'double bun'], ['刘海', 'bangs'],
   ['光头', 'bald'],
   // 胡须
-  ['白须', 'white beard'], ['长须', 'long beard'], ['胡须', 'facial hair'], ['络腮', 'beard'],
+  ['白须', 'white beard'], ['长须', 'long beard'], ['短须', 'short beard'], ['胡须', 'beard'], ['胡茬', 'stubble'], ['络腮', 'beard'],
   ['山羊胡', 'goatee'],
   // 眼睛
   ['丹凤眼', 'tareme'], ['凤眼', 'tareme'], ['细眼', 'narrow eyes'], ['独眼', 'eyepatch'],
   ['眼罩', 'eyepatch'], ['红瞳', 'red eyes'], ['金瞳', 'yellow eyes'], ['蓝瞳', 'blue eyes'],
   ['碧眼', 'green eyes'], ['异色瞳', 'heterochromia'],
   // 面部与身体特征
-  ['伤疤', 'scar'], ['刀疤', 'scar on face'], ['疤痕', 'scar'], ['疤', 'scar'],
+  ['麻脸', 'pockmarked face'], ['颧骨', 'high cheekbones'], ['伤疤', 'scar'], ['刀疤', 'scar on face'], ['疤痕', 'scar'], ['疤', 'scar'],
   ['胎记', 'mole'], ['痣', 'mole'], ['雀斑', 'freckles'], ['皱纹', 'wrinkles'],
   ['面纱', 'veil'], ['面具', 'mask'], ['蒙面', 'mask'], ['苍白', 'pale skin'],
   ['黝黑', 'dark skin'], ['小麦色', 'dark skin'], ['白皙', 'pale skin'],
-  ['魁梧', 'muscular male'], ['壮硕', 'muscular male'], ['高大', 'tall'], ['瘦削', 'skinny'],
+  ['彪悍', 'muscular, burly'], ['魁梧', 'muscular, burly'], ['壮硕', 'muscular male'], ['高大', 'tall'], ['偏瘦', 'thin, gaunt'], ['精瘦', 'thin, gaunt'], ['瘦削', 'skinny'],
   ['消瘦', 'skinny'], ['清瘦', 'skinny'], ['肥胖', 'fat'], ['矮小', 'short stature'],
   ['俊美', 'handsome'], ['英俊', 'handsome'], ['俊朗', 'handsome'], ['清秀', 'delicate features'],
   ['美貌', 'beautiful'], ['绝美', 'beautiful'], ['妩媚', 'seductive smile'],
@@ -679,7 +679,7 @@ const FEATURE_TAG_MAP: Array<[string, string]> = [
   ['冷峻', 'serious, cold expression'], ['冷漠', 'expressionless'], ['冷酷', 'cold expression'],
   ['冰冷', 'cold expression'], ['温和', 'gentle smile'], ['温柔', 'gentle smile'],
   ['和蔼', 'smile'], ['慈祥', 'smile'], ['微笑', 'smile'], ['笑容', 'smile'],
-  ['严肃', 'serious'], ['威严', 'serious'], ['阴沉', 'frown'], ['阴鸷', 'glaring'],
+  ['严肃', 'serious'], ['威严', 'serious'], ['蛮横', 'arrogant expression'], ['阴沉', 'gloomy expression'], ['阴鸷', 'glaring'],
   ['凶狠', 'angry'], ['愤怒', 'angry'], ['悲伤', 'sad'], ['哀伤', 'sad'],
   ['忧郁', 'sad'], ['狡黠', 'smirk'], ['邪笑', 'smirk'], ['傲慢', 'smug'], ['慵懒', 'sleepy'],
   ['羞涩', 'blush'], ['惊恐', 'scared'], ['沉稳', 'calm expression'],
@@ -687,7 +687,7 @@ const FEATURE_TAG_MAP: Array<[string, string]> = [
   // 衣着
   ['白衣', 'white clothes'], ['白袍', 'white robe'], ['黑衣', 'black clothes'], ['黑袍', 'black robe'],
   ['青衣', 'blue clothes'], ['青衫', 'blue robe'], ['红衣', 'red clothes'], ['红裙', 'red dress'],
-  ['紫衣', 'purple clothes'], ['灰衣', 'grey clothes'], ['锦袍', 'embroidered robe'],
+  ['紫衣', 'purple clothes'], ['灰衣', 'grey clothes'], ['灰褐', 'grey-brown'], ['破旧', 'worn, tattered'], ['敞怀', 'open chest'], ['锦袍', 'embroidered robe'],
   ['锦衣', 'embroidered clothes'], ['粗布', 'simple clothes'], ['布衣', 'simple clothes'],
   ['蓑衣', 'raincoat'], ['斗笠', 'rice hat'], ['披风', 'cloak'], ['斗篷', 'cloak, hood'],
   ['铠甲', 'armor'], ['盔甲', 'armor'], ['甲胄', 'armor'], ['软甲', 'armor'],
@@ -722,7 +722,7 @@ const FEATURE_TAG_MAP: Array<[string, string]> = [
   ['暗器', 'hidden weapon'], ['葫芦', 'gourd'], ['酒葫芦', 'gourd'],
   ['书卷', 'holding scroll'], ['毛笔', 'holding brush'], ['灯笼', 'lantern'],
   ['伞', 'umbrella'], ['药篓', 'basket'], ['背篓', 'basket'],
-  ['符箓', 'ofuda'], ['令牌', 'token'],
+  ['符箓', 'ofuda'], ['令牌', 'token'], ['铁尺', 'holding iron ruler'],
 ];
 
 const FEATURE_TAG_SORTED = [...FEATURE_TAG_MAP].sort((a, b) => b[0].length - a[0].length);

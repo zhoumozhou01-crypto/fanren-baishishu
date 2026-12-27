@@ -547,12 +547,13 @@ export function buildSystemPrompt(
   dynamicOptions?: DynamicContextOptions
 ): string {
   const prefix = buildWorldbookPrefixForTurn(save, memoryContext, worldbookOptions).text;
+  // 固定的人称与文风规则紧跟世界书，放在每回合都变的动态上下文之前，便于接口缓存前缀。
   return `${prefix}
-${buildDynamicContextBlock(save, memoryContext, dynamicOptions)}
 
 ${buildPersonRule(narrativePerson, save.state.identity.gender)}
 
-${buildStyleRule(writingStyle, storyLength)}`;
+${buildStyleRule(writingStyle, storyLength)}
+${buildDynamicContextBlock(save, memoryContext, dynamicOptions)}`;
 }
 
 export function buildChatMessages(save: SaveSlot, maxTurns = 6): ChatMessage[] {

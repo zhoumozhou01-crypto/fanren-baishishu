@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Image as ImageIcon, Loader2, Palette, Settings, Sparkles, X } from 'lucide-react';
 import {
   generatePortraitImage,
@@ -8,8 +8,66 @@ import {
   type GeneratedPortraitResult,
 } from '../services/imageGenClient';
 import { containsChinese } from '../services/npcBook';
-import { requestAuxJsonCompletion } from '../services/llmClient';
+import { requestAuxJsonCompletion, resolveAuxModelConfig } from '../services/llmClient';
 import type { ApiConfig } from '../types/game';
+
+
+const AUTO_TAG_HINT = '正在按剧情相貌生成精准英文 Tag…';
+const ANIME_STYLE_HEAD = ['anime style', 'official art', '2d', 'anime coloring', 'cel shading', 'clean lineart'];
+
+/** 「AI转英文Tag」转换提示词：画风词必须在最前，并忠实还原年龄、体型、脸部、衣着、器物、神态与身份背景 */
+const TAG_TRANSLATE_SYSTEM_PROMPT =
+  'You translate Chinese character descriptions into NovelAI / Danbooru style English tags for an image model. ' +
+  'Output JSON only: {"tags":"tag1, tag2, tag3"}. Use only lowercase English tags separated by commas. ' +
+  'Never output any Chinese characters, names in Chinese, or explanations. Keep it a single character portrait. ' +
+  'The very first tags MUST be these pure Japanese anime style tags, in this exact order, before gender, solo, clothing, or anything else: anime style, official art, 2d, anime coloring, cel shading, clean lineart. ' +
+  'Be 100% faithful to the character as written: real age, body type, facial features (for example pockmarked face, scar, high cheekbones, short beard / goatee / stubble, wrinkles, weathered face), clothing details and how worn they are (for example open chest, worn grey-brown robe), held objects (for example iron ruler), personality and expression (for example arrogant sneer, suspicious wary eyes, gloomy expression), and a background that fits the character identity and scene (for example a dock, an old alley, or a medicine shop). ' +
+  'Do not beautify the character. Do not turn a rough, older, scarred, bearded, or shabby person into a pretty young anime boy. Do not default every portrait to a blue sky, white clouds, and a pure handsome youth. ' +
+  'Never output ink wash, ink painting, traditional Chinese painting, traditional ancient chinese, xianxia, hanfu, cultivator, spiritual qi, immortal aura, or any other ink-wash or classical painting style words.';
+
+/** 从辅助模型返回里取出 Tag 文本 */
+function pickTags(raw: unknown): string {
+  if (!raw) return '';
+  if (typeof raw === 'string') return raw;
+  if (Array.isArray(raw)) return raw.filter((t) => typeof t === 'string').join(', ');
+  if (typeof raw === 'object') {
+    const o = raw as Record<string, unknown>;
+    for (const k of ['tags', 'prompt', 'english_tags', 'result']) {
+      const v = o[k];
+      if (typeof v === 'string' && v.trim()) return v;
+      if (Array.isArray(v)) return v.filter((t) => typeof t === 'string').join(', ');
+    }
+  }
+  return '';
+}
+
+function cleanEnglishTags(text: string): string {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of text.replace(/[\n\r]+/g, ',').split(/[,，]/)) {
+    const t = raw.trim().replace(/^[\"'\s]+|[\"'\s.]+$/g, '');
+    if (!t || containsChinese(t)) continue;
+    const key = t.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(t);
+  }
+  return out.join(', ');
+}
+
+/** 把纯日系动漫画风词固定放到最开头，模型没写或写在后面时也补齐 */
+function putAnimeStyleFirst(tags: string): string {
+  const head = new Set(ANIME_STYLE_HEAD.map((t) => t.toLowerCase()));
+  const rest = tags
+    .split(',')
+    .map((t) => t.trim())
+    .filter((t) => t && !head.has(t.toLowerCase()));
+  return [...ANIME_STYLE_HEAD, ...rest].join(', ');
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 /** 未生成立绘时的雅致古风剪影占位 */
 export const AncientSilhouette: React.FC<{ gender?: string; className?: string }> = ({
@@ -84,14 +142,85 @@ export const PortraitPromptModal: React.FC<PromptModalProps> = ({
   const [translating, setTranslating] = useState(false);
   const [tagHint, setTagHint] = useState<string | null>(null);
 
+  const userEditedRef = useRef(false);
+  const generatingRef = useRef(false);
+  const autoSeqRef = useRef(0);
+  const autoAbortRef = useRef<AbortController | null>(null);
+  const latestRef = useRef({ apiConfig, tagSourceText, initialPrompt });
+  latestRef.current = { apiConfig, tagSourceText, initialPrompt };
+
   useEffect(() => {
-    if (open) {
-      setPrompt(initialPrompt);
-      setError(null);
-      setGenerating(false);
+    if (!open) return;
+    userEditedRef.current = false;
+    generatingRef.current = false;
+    setPrompt(initialPrompt);
+    setError(null);
+    setGenerating(false);
+    setTranslating(false);
+    setTagHint(null);
+
+    const latest = latestRef.current;
+    const resolvedNow = resolveImageGenConfig(latest.apiConfig);
+    const canAuto =
+      resolvedNow.hasKey &&
+      isTagStyleImageModel(resolvedNow.model) &&
+      Boolean(resolveAuxModelConfig(latest.apiConfig));
+    if (!canAuto) return;
+
+    const seq = ++autoSeqRef.current;
+    const ctrl = new AbortController();
+    autoAbortRef.current = ctrl;
+    const started = Date.now();
+    setTranslating(true);
+    setTagHint(AUTO_TAG_HINT);
+
+    void (async () => {
+      let tags = '';
+      try {
+        const raw = await requestAuxJsonCompletion<unknown>({
+          apiConfig: latest.apiConfig,
+          systemPrompt: TAG_TRANSLATE_SYSTEM_PROMPT,
+          userPrompt:
+            'Character information (Chinese):\n' +
+            (latest.tagSourceText || '').trim() +
+            '\n\nCurrent prompt box:\n' +
+            (latest.initialPrompt || '').trim() +
+            '\n\nReturn clean English Danbooru tags only. Put the anime style tags at the very beginning.',
+          maxTokens: 500,
+          temperature: 0.2,
+          timeoutMs: 12000,
+          signal: ctrl.signal,
+        });
+        tags = cleanEnglishTags(pickTags(raw));
+      } catch {
+        tags = '';
+      }
+      if (seq !== autoSeqRef.current || ctrl.signal.aborted) return;
+      const ok = Boolean(tags) && tags.split(',').length >= 3;
+      if (ok) {
+        const wait = 1000 - (Date.now() - started);
+        if (wait > 0) await sleep(wait);
+        if (seq !== autoSeqRef.current || ctrl.signal.aborted) return;
+      }
       setTranslating(false);
-      setTagHint(null);
-    }
+      if (userEditedRef.current || generatingRef.current) {
+        setTagHint((hint) => (hint === AUTO_TAG_HINT ? null : hint));
+        return;
+      }
+      if (ok) {
+        setPrompt(putAnimeStyleFirst(tags));
+        setTagHint('已按剧情相貌换成精准英文 Tag，可继续微调。');
+      } else {
+        // 超时或失败：静默保留本地英文 Tag，不打扰绘制
+        setTagHint(null);
+      }
+    })();
+
+    return () => {
+      ctrl.abort();
+      autoSeqRef.current += 1;
+      if (autoAbortRef.current === ctrl) autoAbortRef.current = null;
+    };
   }, [open, initialPrompt]);
 
   if (!open) return null;
@@ -100,64 +229,30 @@ export const PortraitPromptModal: React.FC<PromptModalProps> = ({
 
   const tagModel = isTagStyleImageModel(resolved.model);
 
-  /** 从辅助模型返回里取出 Tag 文本 */
-  const pickTags = (raw: unknown): string => {
-    if (!raw) return '';
-    if (typeof raw === 'string') return raw;
-    if (Array.isArray(raw)) return raw.filter((t) => typeof t === 'string').join(', ');
-    if (typeof raw === 'object') {
-      const o = raw as Record<string, unknown>;
-      for (const k of ['tags', 'prompt', 'english_tags', 'result']) {
-        const v = o[k];
-        if (typeof v === 'string' && v.trim()) return v;
-        if (Array.isArray(v)) return v.filter((t) => typeof t === 'string').join(', ');
-      }
-    }
-    return '';
-  };
-
-  const cleanEnglishTags = (text: string): string => {
-    const seen = new Set<string>();
-    const out: string[] = [];
-    for (const raw of text.replace(/[\n\r]+/g, ',').split(/[,，]/)) {
-      const t = raw.trim().replace(/^[\"'\s]+|[\"'\s.]+$/g, '');
-      if (!t || containsChinese(t)) continue;
-      const key = t.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push(t);
-    }
-    return out.join(', ');
-  };
-
   const handleTranslateTags = async () => {
     if (translating || generating) return;
+    autoAbortRef.current?.abort();
+    autoSeqRef.current += 1;
     setTranslating(true);
     setTagHint(null);
     const fallback = containsChinese(prompt) ? initialPrompt : prompt;
     try {
       const raw = await requestAuxJsonCompletion<unknown>({
         apiConfig,
-        systemPrompt:
-          'You translate Chinese character descriptions into NovelAI / Danbooru style English tags for an image model. ' +
-          'Output JSON only: {"tags":"tag1, tag2, tag3"}. Use only lowercase English tags separated by commas. ' +
-          'Never output any Chinese characters, names in Chinese, or explanations. Keep it a single character portrait. ' +
-          'Describe gender, age, hair, eyes, face, scars or injuries, clothing, held items, identity and expression precisely. ' +
-          'Always render in pure Japanese anime style. Put these style tags right after the gender and solo tags, before clothing and appearance: anime style, official art, 2d, anime coloring, cel shading, clean lineart. ' +
-          'Never output ink wash, ink painting, traditional Chinese painting, traditional ancient chinese, xianxia, hanfu, cultivator, spiritual qi, immortal aura, or any other ink-wash or classical painting style words.',
+        systemPrompt: TAG_TRANSLATE_SYSTEM_PROMPT,
         userPrompt:
           'Character information (Chinese):\n' +
           (tagSourceText || '').trim() +
           '\n\nCurrent prompt box:\n' +
           prompt.trim() +
-          '\n\nReturn clean English Danbooru tags only.',
-        maxTokens: 400,
+          '\n\nReturn clean English Danbooru tags only. Put the anime style tags at the very beginning.',
+        maxTokens: 500,
         temperature: 0.2,
         timeoutMs: 12000,
       });
       const tags = cleanEnglishTags(pickTags(raw));
       if (tags && tags.split(',').length >= 3) {
-        setPrompt(tags);
+        setPrompt(putAnimeStyleFirst(tags));
         setTagHint('已转成英文 Tag，可继续微调。');
       } else {
         setPrompt(fallback);
@@ -173,6 +268,7 @@ export const PortraitPromptModal: React.FC<PromptModalProps> = ({
 
   const handleGenerate = async () => {
     if (!prompt.trim() || generating) return;
+    generatingRef.current = true;
     setGenerating(true);
     setError(null);
     try {
@@ -182,6 +278,7 @@ export const PortraitPromptModal: React.FC<PromptModalProps> = ({
     } catch (err) {
       setError((err as Error)?.message || '立绘生成失败，请检查生图配置。');
     } finally {
+      generatingRef.current = false;
       setGenerating(false);
     }
   };
@@ -277,17 +374,26 @@ export const PortraitPromptModal: React.FC<PromptModalProps> = ({
                   </button>
                 )}
               </div>
+              {tagHint === AUTO_TAG_HINT && (
+                <div data-testid="portrait-ai-tag-auto-hint" className="mb-1 text-[11px] text-[var(--accent-gold)] leading-relaxed">
+                  {AUTO_TAG_HINT}
+                </div>
+              )}
               <textarea
                 data-testid="portrait-prompt-textarea"
                 rows={4}
                 value={prompt}
                 disabled={generating}
-                onChange={(e) => setPrompt(e.target.value)}
+                onChange={(e) => {
+                  userEditedRef.current = true;
+                  setPrompt(e.target.value);
+                  if (tagHint === AUTO_TAG_HINT) setTagHint(null);
+                }}
                 className="w-full rounded-xl px-3 py-2 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] leading-relaxed focus:outline-none focus:border-[var(--accent-gold)]"
               />
             </div>
 
-            {tagHint && (
+            {tagHint && tagHint !== AUTO_TAG_HINT && (
               <div data-testid="portrait-ai-tag-hint" className="text-[11px] text-[var(--text-muted)] leading-relaxed">
                 {tagHint}
               </div>
