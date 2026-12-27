@@ -206,7 +206,7 @@ export function buildFateJudgeUserPrompt(params: {
 }): string {
   const st = params.state;
   const skills = (Array.isArray(st?.skills) ? st.skills : [])
-    .filter((sk) => sk && sk.name && sk.category !== '随身物')
+    .filter((sk) => sk && sk.name && sk.category !== '随身物' && sk.archived !== true)
     .slice(0, 6)
     .map((sk) => sk.name + (sk.rank ? '（' + sk.rank + '）' : ''));
   const life = st?.lifeNumber ?? 1;
