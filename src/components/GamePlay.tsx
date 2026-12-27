@@ -2879,6 +2879,13 @@ export const GamePlay: React.FC<Props> = ({
             updatedAt: Date.now(),
           });
         }}
+        onResolve={(ev) => {
+          onUpdateSave({
+            ...save,
+            worldEvents: (save.worldEvents ?? []).map((e) => (e.id === ev.id ? { ...e, status: 'resolved' as const } : e)),
+            updatedAt: Date.now(),
+          });
+        }}
       />
       <MemoryVaultDrawer
         open={memoryDrawerOpen}

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Compass, MapPin, X } from 'lucide-react';
 import type { WorldEvent } from '../types/game';
 import { WORLD_EVENT_CATEGORY_META, WORLD_EVENT_RISK_CLS, isDangerWorldEvent } from '../services/worldEvents';
@@ -11,6 +11,7 @@ interface Props {
   onClose: () => void;
   onGoHandle: (event: WorldEvent) => void;
   onDismiss: (event: WorldEvent) => void;
+  onResolve: (event: WorldEvent) => void;
 }
 
 export const WorldEventsDrawer: React.FC<Props> = ({
@@ -21,8 +22,13 @@ export const WorldEventsDrawer: React.FC<Props> = ({
   onClose,
   onGoHandle,
   onDismiss,
+  onResolve,
 }) => {
   const [tab, setTab] = useState<'active' | 'done'>('active');
+  const [confirmResolveId, setConfirmResolveId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open) setConfirmResolveId(null);
+  }, [open]);
   if (!open) return null;
   const list = Array.isArray(events) ? events : [];
   const active = list.filter((e) => e.status === 'active' && e.lifeNumber === currentLifeNumber);
@@ -153,32 +159,79 @@ export const WorldEventsDrawer: React.FC<Props> = ({
                   );
                 })()}
                 {ev.status === 'active' && ev.lifeNumber === currentLifeNumber && (
-                  <div className={'flex gap-2 pt-1 font-sans-ui ' + (isDangerWorldEvent(ev) ? 'flex-col items-stretch' : 'items-center')}>
+                  <>
+                  <div className="flex flex-wrap gap-2 pt-1 font-sans-ui items-center">
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() => onGoHandle(ev)}
-                      className={(isDangerWorldEvent(ev) ? 'w-full' : 'flex-1') + ' py-2 rounded-xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] text-xs font-bold disabled:opacity-40 active:scale-[0.98] transition'}
+                      className={(isDangerWorldEvent(ev) ? 'w-full' : 'flex-1 min-w-[5.5rem]') + ' py-2 rounded-xl bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] text-xs font-bold disabled:opacity-40 active:scale-[0.98] transition'}
                     >
                       前往处理
                     </button>
-                    {isDangerWorldEvent(ev) ? (
-                      <span
-                        data-testid="danger-entangled-note"
-                        className="text-[10px] leading-snug font-sans-ui text-[var(--accent-seal)] text-center"
-                      >
-                        大患已缠身，须在剧情中正面解决
-                      </span>
-                    ) : (
+                    {!isDangerWorldEvent(ev) && (
                     <button
                       type="button"
                       onClick={() => onDismiss(ev)}
-                      className="px-3 py-2 rounded-xl border border-[var(--border-subtle)] text-[var(--text-secondary)] text-xs hover:text-[var(--text-primary)] transition"
+                      className="px-3 py-2 rounded-xl border border-[var(--border-subtle)] text-[var(--text-secondary)] text-xs hover:text-[var(--text-primary)] transition whitespace-nowrap"
                     >
                       暂不理会 / 放弃
                     </button>
                     )}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      data-testid="event-resolve-button"
+                      onClick={() => {
+                        if (isDangerWorldEvent(ev)) setConfirmResolveId(ev.id);
+                        else onResolve(ev);
+                      }}
+                      className={(isDangerWorldEvent(ev) ? 'w-full ' : '') + 'px-3 py-2 rounded-xl border border-[var(--accent-jade)]/40 text-[var(--accent-jade)] text-xs font-bold disabled:opacity-40 active:scale-[0.98] transition whitespace-nowrap'}
+                    >
+                      已解决·结案
+                    </button>
                   </div>
+                  {isDangerWorldEvent(ev) && (
+                    <span
+                      data-testid="danger-entangled-note"
+                      className="block text-[10px] leading-snug font-sans-ui text-[var(--accent-seal)] text-center"
+                    >
+                      大患已缠身，须在剧情中正面解决
+                    </span>
+                  )}
+                  {isDangerWorldEvent(ev) && confirmResolveId === ev.id && (
+                    <div
+                      data-testid="event-resolve-confirm"
+                      className="rounded-xl border border-[var(--accent-jade)]/40 bg-[var(--accent-jade-soft)] px-2.5 py-2 space-y-2 font-sans-ui"
+                    >
+                      <p className="text-[11px] leading-relaxed text-[var(--text-primary)] break-words">
+                        确认已在剧情中处理完此事件，移入「已了结」？
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          data-testid="event-resolve-confirm-yes"
+                          onClick={() => {
+                            setConfirmResolveId(null);
+                            onResolve(ev);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-[var(--accent-jade)] text-white text-[11px] font-bold disabled:opacity-40"
+                        >
+                          确认结案
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="event-resolve-confirm-no"
+                          onClick={() => setConfirmResolveId(null)}
+                          className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] text-[11px]"
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  </>
                 )}
               </article>
             );
