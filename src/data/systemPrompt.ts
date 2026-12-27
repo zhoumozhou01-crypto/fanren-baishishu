@@ -5,6 +5,7 @@ import {
   DESTINY_TRAITS,
   getSingleLifeOptionMeta,
   formatRealmForRace,
+  locateRealmOnLadder,
 } from './worldRules';
 import { buildRebirthCustomizationDirective } from '../services/stateEngine';
 import {
@@ -336,6 +337,32 @@ export function buildDynamicContextBlock(
   const slopReminder = buildSlopReminder(save.messages);
   const endingAvoidReminder = buildEndingAvoidReminder(save);
 
+  // 历世最高境界：只读前世记录，不改存档。无法识别的境界跳过；没有任何可识别的前世境界时为 null
+  const pastLifeRecords = Array.isArray(save.pastLives) ? save.pastLives : [];
+  let pastMaxRealm: string | null = null;
+  let pastMaxIdx = -1;
+  for (const p of pastLifeRecords) {
+    const realmText = typeof p?.finalRealm === 'string' ? p.finalRealm.trim() : '';
+    if (!realmText) continue;
+    const idx = locateRealmOnLadder(realmText);
+    if (idx < 0) continue;
+    if (idx > pastMaxIdx) {
+      pastMaxIdx = idx;
+      pastMaxRealm = realmText;
+    }
+  }
+  const recultivationLines: string[] = ['【重修破境与资源铁律】'];
+  if (pastMaxRealm) {
+    recultivationLines.push(
+      `【前世重修·破境不卡死关】主角历世最高曾达「${pastMaxRealm}」。凡重修不超过「${pastMaxRealm}」的境界（含灵台、金丹、金身等大关），主角神魂早已熟谙破境关窍，只要本世灵石、丹药或灵气积累充足，即可水到渠成直接突破；严禁再机械照搬首次破境门槛，硬卡「必须先买筑台灵液 / 结金丹 / 护法大阵」强行卡死玩家。`
+    );
+  }
+  if (s.identity?.race === 'yao') {
+    recultivationLines.push('妖族破境靠灵石、妖丹、血脉淬炼与天地灵物即可，严禁硬逼妖族必须去买人族的「结金丹」或「护法大阵」。');
+  }
+  recultivationLines.push('严禁「烧光玩家全部灵石/丹药却境界原地踏步」：玩家砸下大量灵石冲关时，若条件够就痛快破境；若真因首次冲击从未到过的超高大关而力有未逮，须及时收手并保留大部分灵石，绝不可把玩家灵石全烧成灰还让其一贫如洗。');
+  const recultivationBlock = recultivationLines.join('\n');
+
   return `
 ---
 
@@ -377,8 +404,7 @@ NPC 只能基于 public（未标注）记忆、或自己名字列在「仅知情
 
 【沙盒真实运转铁律】机缘不保底：探秘洞、遗迹或黑市未必有宝，或已被搜空、只剩旧线索；大机缘可被他人抢先，之后可交易、合作或争夺。传闻有真有假，也可能是陷阱；所知受地域、身份与人脉限制，偏远凡人不会凭空得知大宗高层密辛。重复低风险练功打杂，修为技艺收益递减直至瓶颈；破境须靠新资源、新环境、拜师或实战。
 
-【前世纪要与早年压缩记忆】
-${pastLivesText}${compressedForPrompt ? `\n\n${compressedLabel}\n${compressedForPrompt}` : ''}${hiddenThreadsBlock}
+${recultivationBlock}\n\n【前世纪要与早年压缩记忆】\n${pastLivesText}${compressedForPrompt ? `\n\n${compressedLabel}\n${compressedForPrompt}` : ''}${hiddenThreadsBlock}
 
 【记忆图谱可选字段】
 memory_updates 每条可附带可选字段：entities（相关实体名数组）、relations（如 [{"from":"你","rel":"死仇","to":"紫衣门"}]）、supersedes（被本条新进展替代的旧记忆标题）；没有可不写。
