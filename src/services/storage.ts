@@ -12,19 +12,13 @@ import { readSavesFromDb, writeSavesToDb } from './savesDb';
 import { putPortrait, type PortraitRecord } from './portraitDb';
 import { sanitizeMemoryEdge, sanitizeMemoryItem } from './memoryDb';
 import {
-  extractSkillBaseName,
-  extractSkillQuantityInfo,
-  isClearlyCarryItem,
-  isDepletedSkill,
-  normalizeSkill,
+  collapseDuplicateSkills,
 } from './stateEngine';
 import type { ApiConfig, EraChronicle, MemoryEdge, MemoryItem, SaveSlot, SkillEntry, ThemeMode } from '../types/game';
 
 const SAVES_KEY = 'fanren_baishishu_saves_v1';
 const API_KEY = 'fanren_baishishu_api_v1';
 const THEME_KEY = 'fanren_baishishu_theme_v1';
-
-const FRAGMENT_NAME_RE = /(?:残篇|残卷|残本|残页|残缺|不全)/;
 
 export const DEFAULT_API_CONFIG: ApiConfig = {
   presetId: 'grok',
@@ -85,62 +79,6 @@ function sanitizeEraChronicles(raw: unknown): EraChronicle[] {
   return out;
 }
 
-/** 比较同基础名的两条记录，选出更应当保留的那条（幂等、无损合并辅助信息） */
-function mergeDuplicateSkills(existing: SkillEntry, incoming: SkillEntry): SkillEntry {
-  const existingQty = extractSkillQuantityInfo(existing.name);
-  const incomingQty = extractSkillQuantityInfo(incoming.name);
-  const existingIsFragment = FRAGMENT_NAME_RE.test(existing.name);
-  const incomingIsFragment = FRAGMENT_NAME_RE.test(incoming.name);
-
-  let pickIncoming = true;
-  if (existingQty?.style === 'remain' && incomingQty?.style !== 'remain') {
-    // 带「剩X」的条目优先代表消耗后的最新数量
-    pickIncoming = false;
-  } else if (incomingQty?.style === 'remain' && existingQty?.style !== 'remain') {
-    pickIncoming = true;
-  } else if (!existingIsFragment && incomingIsFragment) {
-    // 完整版优先于残篇
-    pickIncoming = false;
-  } else if (existingIsFragment && !incomingIsFragment) {
-    pickIncoming = true;
-  } else if (existingQty && !incomingQty) {
-    // 带明确数量的随身物优先于无数量重复条目
-    pickIncoming = false;
-  } else if (!existingQty && incomingQty) {
-    pickIncoming = true;
-  } else {
-    // 同风格默认保留后者（通常为较新回合写入的剩余状态）
-    pickIncoming = true;
-  }
-
-  const primary = pickIncoming ? incoming : existing;
-  const secondary = pickIncoming ? existing : incoming;
-
-  let category = primary.category;
-  if (
-    (category === '功法' || category === '百艺') &&
-    (isClearlyCarryItem(primary.name) || secondary.category === '随身物')
-  ) {
-    category = '随身物';
-  }
-
-  const inheritedRank =
-    !FRAGMENT_NAME_RE.test(primary.name) &&
-    FRAGMENT_NAME_RE.test(secondary.name) &&
-    secondary.rank &&
-    /残/.test(secondary.rank)
-      ? undefined
-      : secondary.rank;
-
-  return {
-    ...primary,
-    category,
-    rank: primary.rank || inheritedRank,
-    note: primary.note || secondary.note,
-    isPastLifeMemory: primary.isPastLifeMemory && secondary.isPastLifeMemory,
-  };
-}
-
 /**
  * 老存档自动体检清理（幂等、无损）：
  * 1. 自动矫正错标为功法/百艺的丹药、符箓、令牌、法器为随身物；
@@ -149,22 +87,7 @@ function mergeDuplicateSkills(existing: SkillEntry, incoming: SkillEntry): Skill
  */
 export function sanitizeSaveSlot(save: SaveSlot): SaveSlot {
   const rawSkills = Array.isArray(save?.state?.skills) ? save.state.skills : [];
-  const mergedMap = new Map<string, number>();
-  const cleanSkills: SkillEntry[] = [];
-
-  for (const raw of rawSkills) {
-    if (!raw || (typeof raw !== 'string' && typeof raw !== 'object')) continue;
-    const sk = normalizeSkill(raw as SkillEntry | string);
-    if (!sk.name || isDepletedSkill(sk)) continue;
-    const baseKey = extractSkillBaseName(sk.name) || sk.name;
-    const existingIdx = mergedMap.get(baseKey);
-    if (existingIdx !== undefined) {
-      cleanSkills[existingIdx] = mergeDuplicateSkills(cleanSkills[existingIdx], sk);
-    } else {
-      mergedMap.set(baseKey, cleanSkills.length);
-      cleanSkills.push(sk);
-    }
-  }
+  const cleanSkills = collapseDuplicateSkills(rawSkills as SkillEntry[]);
 
   const nextState = save.state
     ? {

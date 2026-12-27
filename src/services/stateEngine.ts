@@ -41,7 +41,27 @@ const STATUS_PAREN_CONTENT_RE = new RegExp(
 );
 
 const STATUS_PAREN_KEYWORD_RE =
-  /(?:已耗尽|已用完|已消耗|已损毁|已交付|已上交|已遗失|已售出|已赠出|已服完|用尽|耗尽|残篇|残卷|残本|残页|残缺|不全|破损|受损|待重修|前世记忆)/;
+  /(?:已耗尽|已用完|已消耗|已损毁|已交付|已上交|已遗失|已售出|已赠出|已服完|用尽|耗尽|残篇|残卷|残本|残页|残缺|不全|破损|受损|待重修|前世记忆|粗通|入门|初窥|初成|小成|大成|精通|熟练|圆满|巅峰|大圆满|通大半|初步参悟|火候通明|下品|中品|上品|极品|[一二三四五六七八九十\d]+[阶品重层])/;
+
+const PURE_CURRENCY_BASES = new Set([
+  '下品灵石',
+  '中品灵石',
+  '上品灵石',
+  '极品灵石',
+  '灵石',
+  '白银',
+  '纹银',
+  '碎银',
+  '银两',
+  '铜钱',
+  '银子',
+]);
+
+/** 纯货币只应记在财物栏，不应作为随身物留在行囊里。 */
+export function isPureCurrencySkill(name: string): boolean {
+  const base = extractSkillBaseName(name) || String(name || '').trim();
+  return PURE_CURRENCY_BASES.has(base);
+}
 
 const TRAILING_PAREN_RE = /[（(]([^（）()]+)[）)]\s*$/;
 const TRAILING_MULTIPLY_RE = new RegExp(`\\s*[×xX＊*]\\s*\\d+\\s*${UNIT_PATTERN}?\\s*$`);
@@ -269,6 +289,132 @@ export interface ApplyStateResult {
   settlement: SettlementData | null;
 }
 
+const FRAGMENT_NAME_RE = /(?:残篇|残卷|残本|残页|残缺|不全)/;
+
+const CN_NUM: Record<string, number> = {
+  一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10,
+};
+
+function parseGradeNumber(raw: string): number {
+  if (/^\d+$/.test(raw)) return Number(raw);
+  if (raw === '十') return 10;
+  if (raw.startsWith('十')) return 10 + (CN_NUM[raw.slice(1)] ?? 0);
+  if (raw.endsWith('十')) return (CN_NUM[raw[0]] ?? 0) * 10;
+  if (raw.includes('十')) {
+    const [a, b] = raw.split('十');
+    return (CN_NUM[a] ?? 0) * 10 + (CN_NUM[b] ?? 0);
+  }
+  return CN_NUM[raw] ?? 0;
+}
+
+/** 从名称、品阶与备注里估计熟练度/品阶高低，用于同名合并时保留更高的一条。 */
+export function skillGradeScore(sk: SkillEntry): number {
+  const text = [sk.name, sk.rank ?? '', sk.note ?? ''].join(' ');
+  let score = 0;
+  const tier = text.match(/([一二三四五六七八九十\d]+)阶/);
+  if (tier) score += parseGradeNumber(tier[1]) * 20;
+  const layer = text.match(/([一二三四五六七八九十\d]+)[重层]/);
+  if (layer) score += parseGradeNumber(layer[1]) * 4;
+  if (/极品/.test(text)) score += 16;
+  else if (/上品/.test(text)) score += 12;
+  else if (/中品/.test(text)) score += 8;
+  else if (/下品/.test(text)) score += 4;
+  if (/大圆满/.test(text)) score += 18;
+  else if (/圆满|巅峰/.test(text)) score += 15;
+  else if (/大成/.test(text)) score += 12;
+  else if (/精通|熟练|火候通明/.test(text)) score += 9;
+  else if (/小成|通大半/.test(text)) score += 7;
+  else if (/初成/.test(text)) score += 5;
+  else if (/粗通|入门|初窥|初步参悟/.test(text)) score += 2;
+  return score;
+}
+
+/** 比较同基础名的两条记录，选出更应当保留的那条（幂等、无损合并辅助信息） */
+export function mergeDuplicateSkills(existing: SkillEntry, incoming: SkillEntry): SkillEntry {
+  const existingQty = extractSkillQuantityInfo(existing.name);
+  const incomingQty = extractSkillQuantityInfo(incoming.name);
+  const existingIsFragment = FRAGMENT_NAME_RE.test(existing.name);
+  const incomingIsFragment = FRAGMENT_NAME_RE.test(incoming.name);
+
+  let pickIncoming = true;
+  if (existingQty?.style === 'remain' && incomingQty?.style !== 'remain') {
+    // 带「剩X」的条目优先代表消耗后的最新数量
+    pickIncoming = false;
+  } else if (incomingQty?.style === 'remain' && existingQty?.style !== 'remain') {
+    pickIncoming = true;
+  } else if (!existingIsFragment && incomingIsFragment) {
+    // 完整版优先于残篇
+    pickIncoming = false;
+  } else if (existingIsFragment && !incomingIsFragment) {
+    pickIncoming = true;
+  } else if (existingQty && !incomingQty) {
+    // 带明确数量的随身物优先于无数量重复条目
+    pickIncoming = false;
+  } else if (!existingQty && incomingQty) {
+    pickIncoming = true;
+  } else if (!existingQty && !incomingQty) {
+    const existingScore = skillGradeScore(existing);
+    const incomingScore = skillGradeScore(incoming);
+    if (existingScore !== incomingScore && (existingScore > 0 || incomingScore > 0)) {
+      // 无数量的功法/百艺：熟练度或品阶不同时，保留更高的一条
+      pickIncoming = incomingScore > existingScore;
+    } else {
+      pickIncoming = true;
+    }
+  } else {
+    // 双方都带数量时，保留后者（通常为较新的剩余数量）
+    pickIncoming = true;
+  }
+
+  const primary = pickIncoming ? incoming : existing;
+  const secondary = pickIncoming ? existing : incoming;
+
+  let category = primary.category;
+  if (
+    (category === '功法' || category === '百艺') &&
+    (isClearlyCarryItem(primary.name) || secondary.category === '随身物')
+  ) {
+    category = '随身物';
+  }
+
+  const inheritedRank =
+    !FRAGMENT_NAME_RE.test(primary.name) &&
+    FRAGMENT_NAME_RE.test(secondary.name) &&
+    secondary.rank &&
+    /残/.test(secondary.rank)
+      ? undefined
+      : secondary.rank;
+
+  return {
+    ...primary,
+    category,
+    rank: primary.rank || inheritedRank,
+    note: primary.note || secondary.note,
+    isPastLifeMemory: primary.isPastLifeMemory && secondary.isPastLifeMemory,
+  };
+}
+
+/** 按基础名合并重复功法/物品，并去掉纯货币随身物。 */
+export function collapseDuplicateSkills(skills: SkillEntry[]): SkillEntry[] {
+  const mergedMap = new Map<string, number>();
+  const cleanSkills: SkillEntry[] = [];
+  for (const raw of skills) {
+    if (!raw || (typeof raw !== 'string' && typeof raw !== 'object')) continue;
+    const sk = normalizeSkill(raw as SkillEntry | string);
+    if (!sk.name || isDepletedSkill(sk)) continue;
+    if (isPureCurrencySkill(sk.name)) continue;
+    const baseKey = extractSkillBaseName(sk.name) || sk.name;
+    const existingIdx = mergedMap.get(baseKey);
+    if (existingIdx !== undefined) {
+      cleanSkills[existingIdx] = mergeDuplicateSkills(cleanSkills[existingIdx], sk);
+    } else {
+      mergedMap.set(baseKey, cleanSkills.length);
+      cleanSkills.push(sk);
+    }
+  }
+  return cleanSkills;
+}
+
 export function applyGameStatePayload(
   prev: CharacterState,
   payload: GameStatePayload | null
@@ -393,14 +539,16 @@ export function applyGameStatePayload(
 
   const nonDepletedAddBases = new Set<string>();
   const normalizedAdds = Array.isArray(payload.addSkills)
-    ? payload.addSkills.map((rawSkill) => {
-        const sk = normalizeSkill(rawSkill);
-        const matchKey = extractSkillBaseName(sk.name) || sk.name;
-        if (!isDepletedSkill(sk)) {
-          nonDepletedAddBases.add(matchKey);
-        }
-        return { sk, matchKey };
-      })
+    ? payload.addSkills
+        .map((rawSkill) => {
+          const sk = normalizeSkill(rawSkill);
+          const matchKey = extractSkillBaseName(sk.name) || sk.name;
+          if (!isDepletedSkill(sk)) {
+            nonDepletedAddBases.add(matchKey);
+          }
+          return { sk, matchKey };
+        })
+        .filter(({ sk }) => !isPureCurrencySkill(sk.name))
     : [];
 
   if (Array.isArray(payload.removeSkills)) {
@@ -482,6 +630,8 @@ export function applyGameStatePayload(
       deltas.push({ label: `获得：${sk.name}`, tone: 'gold' });
     }
   }
+
+  next.skills = collapseDuplicateSkills(next.skills);
 
   if (Array.isArray(payload.addKarma)) {
     for (const rawK of payload.addKarma) {

@@ -657,8 +657,9 @@ export const AttributesDrawer: React.FC<Props> = ({
             const indexed = s.skills.map((sk, idx) => ({ sk, idx }));
             const bagEntries = indexed.filter(({ sk }) => sk.category === '随身物');
             const skillEntries = indexed.filter(({ sk }) => sk.category !== '随身物');
-            const currentSkills = skillEntries.filter(({ sk }) => !sk.isPastLifeMemory);
-            const pastSkills = skillEntries.filter(({ sk }) => sk.isPastLifeMemory);
+            const isPastLifeSkill = (sk: (typeof s.skills)[number]) => Boolean(sk.isPastLifeMemory) || (typeof sk.note === 'string' && sk.note.includes('前世记忆'));
+            const currentSkills = skillEntries.filter(({ sk }) => !isPastLifeSkill(sk));
+            const pastSkills = skillEntries.filter(({ sk }) => isPastLifeSkill(sk));
             const pastOpen = pastSkillsOpen ?? pastSkills.length <= 3;
 
             const renderEntry = ({ sk, idx }: { sk: (typeof s.skills)[number]; idx: number }) => (
@@ -673,13 +674,13 @@ export const AttributesDrawer: React.FC<Props> = ({
                     </span>
                     <span className="font-medium text-[var(--text-primary)] break-words">{sk.name}</span>
                     {sk.rank && <span className="text-[10px] text-[var(--accent-gold)]">{sk.rank}</span>}
-                    {sk.isPastLifeMemory && (
+                    {isPastLifeSkill(sk) && (
                       <span className="px-1.5 py-0.5 rounded text-[10px] bg-[var(--accent-seal-soft)] text-[var(--accent-seal)]">
                         前世记忆·待重修
                       </span>
                     )}
                   </div>
-                  {sk.note && !sk.isPastLifeMemory && (
+                  {sk.note && !isPastLifeSkill(sk) && (
                     <div className="text-[11px] text-[var(--text-muted)] mt-0.5 break-words">{sk.note}</div>
                   )}
                 </div>
