@@ -12,7 +12,7 @@ import { requestAuxJsonCompletionDetailed, resolveAuxModelConfig } from './llmCl
 import { buildCalamityJudgeReference } from './worldCalamity';
 
 export const SETTLEMENT_JUDGE_TEMPERATURE = 0.35;
-export const SETTLEMENT_JUDGE_MAX_TOKENS = 700;
+export const SETTLEMENT_JUDGE_MAX_TOKENS = 1600;
 export const SETTLEMENT_JUDGE_TIMEOUT_MS = 25000;
 export const SETTLEMENT_MAX_POINTS = 2000;
 export const SHORT_LIFE_MAX_POINTS = 10;
@@ -179,7 +179,7 @@ function recentTurns(save: SaveSlot): string {
 
 const JUDGE_SYSTEM_PROMPT =
   '你是文字修仙游戏《凡人百世书》的「天道结算官」。一世落幕时，你根据本世完整生平与记忆，逐条核算轮回点数。' +
-  '只输出一个合法 JSON 对象，不要解释，不要 Markdown 代码块。格式：' +
+  '只输出一个合法 JSON 对象，不要解释，不要 Markdown 代码块。breakdown 精简控制在 4~8 条以内，输出紧凑单行合法 JSON，不要换行缩进和多余解释，确保在额度内完整闭合。格式：' +
   '{"rating":"凡庸|坚韧|惊鸿|逆命|传世|绝巅","summary":"百字左右盖棺定论","causeOfDeath":"死因简述","breakdown":[{"dimension":"维度名","deed":"具体事迹，30字内","points":整数}],"highlightEvents":["生平高光"]}。' +
   'breakdown 按以下六个维度逐条列出真实发生过的事迹，没有的维度不要硬凑，同一事迹不要重复计分：' +
   '1. 存活与历练：凡俗终老 10~20；历经风波逾古稀 20~30；通灵以上每百年 +15~25。' +
@@ -270,16 +270,23 @@ export async function judgeLifeSettlementWithAI(params: JudgeLifeSettlementParam
     if (!raw || typeof raw !== 'object') {
       return { settlement: null, failureReason: outcome.failureReason || '返回格式异常' };
     }
-    const rawList = Array.isArray(raw.breakdown) ? raw.breakdown : null;
+    const listCandidates = [raw.breakdown, raw.pointBreakdown, raw.items, raw.details];
+    const rawList = listCandidates.find((v) => Array.isArray(v)) as unknown[] | undefined;
     if (!rawList) return { settlement: null, failureReason: '返回格式异常' };
 
     let items: SettlementPointBreakdownItem[] = [];
     for (const entry of rawList.slice(0, 16)) {
       if (!entry || typeof entry !== 'object') continue;
       const e = entry as Record<string, unknown>;
-      const dimRaw = clip(e.dimension, 16);
-      const deed = clip(e.deed ?? e.detail ?? e.reason, 60);
-      const ptsNum = typeof e.points === 'number' ? e.points : typeof e.points === 'string' ? Number(e.points) : NaN;
+      const dimRaw = clip(e.dimension ?? e.category ?? e.name, 16);
+      const deed = clip(e.deed ?? e.detail ?? e.reason ?? e.desc, 60);
+      let ptsNum = NaN;
+      if (typeof e.points === 'number') {
+        ptsNum = e.points;
+      } else if (typeof e.points === 'string') {
+        const m = e.points.match(/-?\d+(?:\.\d+)?/);
+        ptsNum = m ? Number(m[0]) : NaN;
+      }
       if (!deed || !Number.isFinite(ptsNum)) continue;
       const dim = dimensionCap(dimRaw);
       let points = Math.max(0, Math.min(dim.cap, Math.round(ptsNum)));
