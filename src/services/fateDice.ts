@@ -47,23 +47,24 @@ export function rollD100(): number {
 
 export function clampDc(dc: unknown): number {
   const n = typeof dc === 'number' ? dc : typeof dc === 'string' ? Number(dc) : NaN;
-  if (!Number.isFinite(n)) return 55;
-  return Math.max(15, Math.min(92, Math.round(n)));
+  // 缺省难度落在常规风险区间 25~50 的中段；上限收到 80，60~80 只留给同阶死斗、越阶强攻、突破大瓶颈或潜入重地
+  if (!Number.isFinite(n)) return 40;
+  return Math.max(15, Math.min(80, Math.round(n)));
 }
 
 /**
  * 五档判定（条件有重叠，按列出的先后顺序判定，先匹配先生效）：
- * 1. rawRoll <= 8 或 rawRoll <= dc - 35 → 大失败
+ * 1. rawRoll <= 4 → 大失败（只看掷点本身，约 4% 的极端意外；不再因难度高而放大）
  * 2. rawRoll < dc → 失手
- * 3. rawRoll >= dc 且 rawRoll < dc + 15 → 险胜
- * 4. rawRoll >= 93 或 rawRoll >= dc + 35 → 大成功
+ * 3. rawRoll >= dc 且 rawRoll < dc + 12 → 险胜
+ * 4. rawRoll >= 96 或 rawRoll >= dc + 35 → 大成功
  * 5. 其余 rawRoll >= dc → 顺遂
  */
 export function outcomeForJudgeRoll(rawRoll: number, dc: number): FateOutcome {
-  if (rawRoll <= 8 || rawRoll <= dc - 35) return '大失败';
+  if (rawRoll <= 4) return '大失败';
   if (rawRoll < dc) return '失手';
-  if (rawRoll >= dc && rawRoll < dc + 15) return '险胜';
-  if (rawRoll >= 93 || rawRoll >= dc + 35) return '大成功';
+  if (rawRoll >= dc && rawRoll < dc + 12) return '险胜';
+  if (rawRoll >= 96 || rawRoll >= dc + 35) return '大成功';
   return '顺遂';
 }
 
@@ -87,7 +88,7 @@ export function normalizeJudgeVerdict(raw: unknown): FateJudgeVerdict | null {
   if (!raw || typeof raw !== 'object') return null;
   const o = raw as Record<string, unknown>;
   const need = parseBool(o.needRoll ?? o.need_roll);
-  if (need !== true) return { needRoll: false, dc: 55, reason: '', onSuccessHint: '', onFailHint: '' };
+  if (need !== true) return { needRoll: false, dc: 40, reason: '', onSuccessHint: '', onFailHint: '' };
   return {
     needRoll: true,
     dc: clampDc(o.dc ?? o.DC ?? o.difficulty),
@@ -100,7 +101,9 @@ export function normalizeJudgeVerdict(raw: unknown): FateJudgeVerdict | null {
 export const FATE_JUDGE_SYSTEM_PROMPT =
   '你是文字修仙游戏《凡人百世书》的天道裁判。请根据主角状态、当前局势、最近剧情与玩家本回合行动，判断这件事是否存在真实风险或不确定性，并给出难度。' +
   '若玩家只是日常闲聊、买菜、睡觉、休息、纯赶路、吃饭喝茶等没有风险的动作，必须返回 {"needRoll": false}。' +
-  '否则返回严格 JSON：{"needRoll": true, "dc": 15~92 的整数（越大越难，普通对抗约 50~65）, "reason": "两到三句局势分析，用古风叙事的口吻写清敌我实力、眼前处境与玩家谋划的利弊，约 80~160 字", "onSuccessHint": "若此事得手，局势会如何展开，写成一到两句像剧情旁白的话，约 40~100 字", "onFailHint": "若此事失手，会遭遇什么阻碍、付出什么代价，写成一到两句像剧情旁白的话，约 40~100 字"}。' +
+  '常规打工谋生、稳妥攒钱、买药交易、日常养伤闭关，以及主角境界高出对手 2 个或更多小境界的碾压局，一律返回 {"needRoll": false}，不触发暗骰，按实力与常理稳稳推进。' +
+  '仅在真正高风险博弈、同阶或越阶斗法、炼制越阶高品丹器、潜入偷盗、突破大瓶颈或主动涉险时，才返回 {"needRoll": true}。' +
+  '需要掷骰时返回严格 JSON：{"needRoll": true, "dc": 15~80 的整数（越大越难；常规风险集中在 25~50，只有同阶死斗、越阶强攻、突破大瓶颈或潜入重地才给 60~80）, "reason": "两到三句局势分析，用古风叙事的口吻写清敌我实力、眼前处境与玩家谋划的利弊，约 80~160 字", "onSuccessHint": "若此事得手，局势会如何展开，写成一到两句像剧情旁白的话，约 40~100 字", "onFailHint": "若此事失手，会遭遇什么阻碍、付出什么代价，写成一到两句像剧情旁白的话，约 40~100 字"}。' +
   'reason 与两个走向提示都不要出现数字点数、难度、骰子、判定之类的说法，只写局势与人物。' +
   '只输出 JSON，不要解释，不要 Markdown 代码块。';
 
@@ -205,11 +208,13 @@ export function formatFateDicePromptBlock(roll: FateRollResult): string {
       '【暗定天机 · 本回合走向】' + roll.outcome + '：' + guide,
       '局势分析：' + (analysis || '依当前敌我实力与局势而定') + (hint ? '；走向参考：' + clip(hint, 60) : ''),
       '强制要求：无论玩家如何描述，都必须严格按此成败走向演出，把过程与缘由自然写进正文；严禁在正文中出现「骰子」「点数」「难度」「DC」「判定」「掷」「大成功」「大失败」「天命」等出戏词汇，也不要解释原因。',
+      '战力底线：严禁为了圆「大失败」或「失手」而违背境界压制逻辑。例如通灵五重绝不能被通灵二重打伤、逼退，或莫名震伤自己。若高境界修士在低阶场合意外触发不利判定，代价应体现在外部变故上，例如动静过大惊动更高阶的执法者或对方后台，或目标趁乱毁掉线索、逃掉；绝不强行降智或削弱主角战力。',
     ].join('\n');
   }
   return [
     '【暗定天机 · 本回合走向】' + guide + '无论玩家如何描述，都必须让剧情符合这一走向，不得顺着玩家意愿强行圆场。',
     '严禁在正文中出现「骰子」「点数」「判定」「掷」「大成功」「大失败」「天命」等出戏词汇，也不要解释原因，只把结果自然写进剧情。',
+    '战力底线：严禁为了圆「大失败」或「失手」而违背境界压制逻辑。例如通灵五重绝不能被通灵二重打伤、逼退，或莫名震伤自己。若高境界修士在低阶场合意外触发不利判定，代价应体现在外部变故上，例如动静过大惊动更高阶的执法者或对方后台，或目标趁乱毁掉线索、逃掉；绝不强行降智或削弱主角战力。',
   ].join('\n');
 }
 
