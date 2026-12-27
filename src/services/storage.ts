@@ -366,32 +366,166 @@ function safeExportFilename(filename: string): string {
   return cleaned || 'fanren-baishishu-save.json';
 }
 
+const LARGE_EXPORT_BYTES = 120 * 1024;
+const SEGMENT_BYTES = 100 * 1024;
+const SLIM_RECENT_ROUNDS = 10;
+
+function utf8ByteLength(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
+function formatByteSize(bytes: number): string {
+  if (bytes < 1024) return bytes + ' B';
+  return (bytes / 1024).toFixed(1) + ' KB';
+}
+
+/** 按 UTF-8 体积切片。不拆开代理对，各段按顺序拼接后与原文完全一致。 */
+function splitByUtf8Bytes(text: string, maxBytes: number): string[] {
+  if (!text) return [''];
+  const encoder = new TextEncoder();
+  const parts: string[] = [];
+  let start = 0;
+  let index = 0;
+  let bytes = 0;
+  while (index < text.length) {
+    const codePoint = text.codePointAt(index) ?? 0;
+    const char = String.fromCodePoint(codePoint);
+    const size = encoder.encode(char).length;
+    if (bytes > 0 && bytes + size > maxBytes) {
+      parts.push(text.slice(start, index));
+      start = index;
+      bytes = 0;
+      continue;
+    }
+    bytes += size;
+    index += char.length;
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
+function keepRecentRounds(messages: unknown, rounds: number): unknown {
+  if (!Array.isArray(messages)) return messages;
+  let assistantSeen = 0;
+  let start = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const item = messages[i] as { role?: unknown } | null;
+    if (item && item.role === 'assistant') {
+      assistantSeen += 1;
+      if (assistantSeen === rounds) {
+        start = i;
+        break;
+      }
+    }
+  }
+  if (start < 0) return messages;
+  if (start > 0) {
+    const prev = messages[start - 1] as { role?: unknown } | null;
+    if (prev && prev.role === 'user') start -= 1;
+  }
+  return messages.slice(start);
+}
+
+function stripPortraitPayload(value: unknown): void {
+  if (!value || typeof value !== 'object') return;
+  const obj = value as Record<string, unknown>;
+  delete obj.portraits;
+}
+
+function slimSaveMessages(save: unknown): void {
+  if (!save || typeof save !== 'object') return;
+  const obj = save as Record<string, unknown>;
+  if (Array.isArray(obj.messages)) {
+    obj.messages = keepRecentRounds(obj.messages, SLIM_RECENT_ROUNDS);
+  }
+}
+
+/**
+ * 精简导出：保留 schema，去掉立绘，剧情正文只留最近 10 轮。
+ * 进度、属性、记忆、人物志仍在，导入仍按原 schema 识别。
+ */
+function buildSlimExportJson(json: string): string {
+  const parsed = JSON.parse(json) as Record<string, unknown>;
+  if (parsed && parsed.schema === 'fanren-baishishu-saves-bundle-v1' && Array.isArray(parsed.saves)) {
+    for (const entry of parsed.saves) {
+      if (!entry || typeof entry !== 'object') continue;
+      const item = entry as Record<string, unknown>;
+      stripPortraitPayload(item);
+      slimSaveMessages(item.save);
+    }
+  } else if (parsed && typeof parsed === 'object') {
+    stripPortraitPayload(parsed);
+    if (parsed.save) slimSaveMessages(parsed.save);
+    else slimSaveMessages(parsed);
+  }
+  return JSON.stringify(parsed, null, 2);
+}
+
+async function readClipboardText(): Promise<string | null> {
+  try {
+    if (!navigator.clipboard?.readText) return null;
+    return await navigator.clipboard.readText();
+  } catch {
+    return null;
+  }
+}
+
+/** true 一致，false 读到了但不一致，null 无法回读核对。 */
+async function clipboardMatches(expected: string): Promise<boolean | null> {
+  const got = await readClipboardText();
+  if (got === null) return null;
+  return got === expected;
+}
+
 async function copyText(text: string): Promise<boolean> {
+  let wroteWithClipboardApi = false;
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
+      wroteWithClipboardApi = true;
+      const matched = await clipboardMatches(text);
+      if (matched === false) return false;
+      if (matched === true) return true;
+      // 无法回读时，writeText 成功返回才算写入成功。
       return true;
     }
   } catch {
-    // fall through to execCommand
+    wroteWithClipboardApi = false;
   }
+
   try {
     const area = document.createElement('textarea');
     area.value = text;
     area.setAttribute('readonly', 'true');
     area.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
     document.body.appendChild(area);
+    area.focus();
     area.select();
     area.setSelectionRange(0, text.length);
     const ok = document.execCommand('copy');
     document.body.removeChild(area);
-    return ok;
+    if (!ok) return false;
+    const matched = await clipboardMatches(text);
+    if (matched === true) return true;
+    if (matched === false) return false;
+    // 安卓 WebView 里 execCommand('copy') 可能返回 true，但剪贴板并没有写入。
+    // 无法回读核对时，不把这次结果当成成功。
+    if (Capacitor.isNativePlatform()) return false;
+    return !wroteWithClipboardApi;
   } catch {
     return false;
   }
 }
 
+function copyFailureMessage(large: boolean): string {
+  if (large) {
+    return '复制失败：内容过长或系统拦截，请取消立绘或使用下方分段复制';
+  }
+  return '复制失败：内容过长或系统拦截，请长按下方文本全选后复制';
+}
+
 function showExportCopyDialog(json: string, filename: string): void {
+
   document.getElementById(EXPORT_DIALOG_ID)?.remove();
   const overlay = document.createElement('div');
   overlay.id = EXPORT_DIALOG_ID;
@@ -405,7 +539,7 @@ function showExportCopyDialog(json: string, filename: string): void {
     'display:flex',
     'align-items:center',
     'justify-content:center',
-    'padding:16px',
+    'padding:12px',
     'box-sizing:border-box',
     'background:rgba(0,0,0,.55)',
   ].join(';');
@@ -413,30 +547,38 @@ function showExportCopyDialog(json: string, filename: string): void {
   const panel = document.createElement('div');
   panel.style.cssText = [
     'width:min(100%, 358px)',
-    'max-height:min(78vh, 640px)',
+    'max-height:min(88vh, 760px)',
     'display:flex',
     'flex-direction:column',
-    'gap:10px',
+    'gap:8px',
     'box-sizing:border-box',
-    'padding:14px',
+    'padding:12px',
     'border-radius:16px',
     'border:1px solid var(--accent-gold-border, rgba(207,168,95,.34))',
     'background:var(--bg-surface, #161311)',
     'color:var(--text-primary, #ece2d0)',
     'box-shadow:var(--shadow-card, 0 8px 24px rgba(0,0,0,.4))',
+    'overflow:hidden',
   ].join(';');
 
   const title = document.createElement('div');
   title.textContent = '导出存档';
-  title.style.cssText = 'font-size:16px;font-weight:600;';
+  title.style.cssText = 'font-size:16px;font-weight:600;flex:0 0 auto;';
 
   const hint = document.createElement('div');
   hint.textContent = '系统分享不可用。可复制下面的存档内容，再粘贴到文件或发给自己。';
-  hint.style.cssText = 'font-size:13px;line-height:1.45;color:var(--text-secondary, #b5a792);';
+  hint.style.cssText = 'font-size:13px;line-height:1.45;color:var(--text-secondary, #b5a792);flex:0 0 auto;';
 
   const name = document.createElement('div');
   name.textContent = filename;
-  name.style.cssText = 'font-size:12px;line-height:1.4;word-break:break-all;color:var(--text-muted, #9c8f7d);';
+  name.style.cssText = 'font-size:12px;line-height:1.4;word-break:break-all;color:var(--text-muted, #9c8f7d);flex:0 0 auto;';
+
+  const byteLength = utf8ByteLength(json);
+  const large = byteLength > LARGE_EXPORT_BYTES;
+  const size = document.createElement('div');
+  size.textContent = '当前大小：' + formatByteSize(byteLength);
+  size.setAttribute('data-testid', 'export-size');
+  size.style.cssText = 'font-size:13px;line-height:1.4;flex:0 0 auto;';
 
   const area = document.createElement('textarea');
   area.value = json;
@@ -444,8 +586,8 @@ function showExportCopyDialog(json: string, filename: string): void {
   area.setAttribute('data-testid', 'export-copy-text');
   area.style.cssText = [
     'width:100%',
-    'min-height:180px',
-    'flex:1',
+    'min-height:96px',
+    'flex:1 1 auto',
     'box-sizing:border-box',
     'resize:none',
     'border-radius:10px',
@@ -458,7 +600,7 @@ function showExportCopyDialog(json: string, filename: string): void {
   ].join(';');
 
   const actions = document.createElement('div');
-  actions.style.cssText = 'display:flex;gap:8px;';
+  actions.style.cssText = 'display:flex;gap:8px;flex:0 0 auto;';
 
   const copyBtn = document.createElement('button');
   copyBtn.type = 'button';
@@ -501,12 +643,102 @@ function showExportCopyDialog(json: string, filename: string): void {
       }
       area.focus();
       area.select();
-      showExportToast('复制失败，请长按文本全选后复制');
+      showExportToast(copyFailureMessage(large));
     });
   });
 
   actions.append(copyBtn, closeBtn);
-  panel.append(title, hint, name, area, actions);
+  panel.append(title, hint, name, size, area, actions);
+
+  if (large) {
+    const extras = document.createElement('div');
+    extras.setAttribute('data-testid', 'export-large-fallbacks');
+    extras.style.cssText = [
+      'display:flex',
+      'flex-direction:column',
+      'gap:8px',
+      'flex:0 1 auto',
+      'min-height:0',
+      'overflow:auto',
+      'max-height:42%',
+    ].join(';');
+
+    const slimBtn = document.createElement('button');
+    slimBtn.type = 'button';
+    slimBtn.textContent = '复制精简版（仅保留当前进度/属性/记忆/人物志）';
+    slimBtn.setAttribute('data-testid', 'export-slim-copy');
+    slimBtn.style.cssText = [
+      'width:100%',
+      'min-height:40px',
+      'padding:8px 10px',
+      'border-radius:12px',
+      'border:1px solid var(--accent-gold-border, rgba(207,168,95,.34))',
+      'background:transparent',
+      'color:var(--text-primary, #ece2d0)',
+      'font-size:13px',
+      'line-height:1.35',
+      'text-align:center',
+    ].join(';');
+    slimBtn.addEventListener('click', () => {
+      let slim = '';
+      try {
+        slim = buildSlimExportJson(json);
+      } catch {
+        showExportToast('精简版生成失败，请改用下方分段复制');
+        return;
+      }
+      void copyText(slim).then((ok) => {
+        if (ok) {
+          slimBtn.textContent = '已复制';
+          showExportToast('已复制精简版存档，可粘贴保存或发给自己');
+          return;
+        }
+        showExportToast('复制失败：内容过长或系统拦截，请使用下方分段复制');
+      });
+    });
+    extras.appendChild(slimBtn);
+
+    const segmentTitle = document.createElement('div');
+    segmentTitle.textContent = '分段复制';
+    segmentTitle.setAttribute('data-testid', 'export-segment-title');
+    segmentTitle.style.cssText = 'font-size:13px;font-weight:600;';
+    extras.appendChild(segmentTitle);
+
+    const segments = splitByUtf8Bytes(json, SEGMENT_BYTES);
+    const segmentList = document.createElement('div');
+    segmentList.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;';
+    segments.forEach((segment, index) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const label = '复制第 ' + (index + 1) + '/' + segments.length + ' 段';
+      btn.textContent = label;
+      btn.setAttribute('data-testid', 'export-segment-' + (index + 1));
+      btn.style.cssText = [
+        'flex:1 1 46%',
+        'min-height:36px',
+        'padding:6px 8px',
+        'border-radius:10px',
+        'border:1px solid var(--border-subtle, rgba(236,226,208,.11))',
+        'background:transparent',
+        'color:var(--text-primary, #ece2d0)',
+        'font-size:13px',
+      ].join(';');
+      btn.addEventListener('click', () => {
+        void copyText(segment).then((ok) => {
+          if (ok) {
+            btn.textContent = '已复制';
+            showExportToast('已复制第 ' + (index + 1) + '/' + segments.length + ' 段');
+            return;
+          }
+          showExportToast('复制失败：内容过长或系统拦截，请再试一次这一段');
+        });
+      });
+      segmentList.appendChild(btn);
+    });
+    extras.appendChild(segmentList);
+    panel.appendChild(extras);
+  }
+
   overlay.appendChild(panel);
   document.body.appendChild(overlay);
 }
