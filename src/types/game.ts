@@ -303,6 +303,10 @@ export interface SkillEntry {
   rank?: string;
   isPastLifeMemory?: boolean;
   note?: string;
+  /** 是否设为「当前主修」，最多置顶 3 门 */
+  isPrimary?: boolean;
+  /** 是否已「封存/淘汰」，封存后不再发给 AI */
+  archived?: boolean;
 }
 
 export interface KarmaEntry {

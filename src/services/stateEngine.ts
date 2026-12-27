@@ -209,6 +209,8 @@ export function normalizeSkill(item: SkillEntry | string): SkillEntry {
     rank: item.rank ? String(item.rank) : undefined,
     isPastLifeMemory: Boolean(item.isPastLifeMemory),
     note: item.note ? String(item.note) : undefined,
+    ...(item.isPrimary === true ? { isPrimary: true } : {}),
+    ...(item.archived === true ? { archived: true } : {}),
   };
 }
 
@@ -391,6 +393,8 @@ export function mergeDuplicateSkills(existing: SkillEntry, incoming: SkillEntry)
     rank: primary.rank || inheritedRank,
     note: primary.note || secondary.note,
     isPastLifeMemory: primary.isPastLifeMemory && secondary.isPastLifeMemory,
+    ...(primary.isPrimary === true || secondary.isPrimary === true ? { isPrimary: true } : {}),
+    ...(primary.archived === true && secondary.archived === true ? { archived: true } : {}),
   };
 }
 

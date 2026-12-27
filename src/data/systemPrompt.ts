@@ -139,16 +139,36 @@ export function buildDynamicContextBlock(
       .map((id) => getSingleLifeOptionMeta(id)?.name ?? id)
       .join('、') || '无';
 
+  const incompleteSkillRe = /残卷|残方|残篇|残本|残缺|不全/;
+  const isIncompleteSkill = (sk: (typeof s.skills)[number]) =>
+    incompleteSkillRe.test(sk.name || '') || incompleteSkillRe.test(sk.note || '');
+  const visibleSkills = s.skills
+    .filter((sk) => sk.archived !== true)
+    .map((sk, idx) => ({ sk, idx }))
+    .sort((a, b) => {
+      const ap = a.sk.isPrimary === true && a.sk.category !== '随身物' ? 0 : 1;
+      const bp = b.sk.isPrimary === true && b.sk.category !== '随身物' ? 0 : 1;
+      return ap - bp || a.idx - b.idx;
+    })
+    .map(({ sk }) => sk);
+  const hasIncompleteSkill = visibleSkills.some(
+    (sk) => sk.category !== '随身物' && isIncompleteSkill(sk)
+  );
   const skillsText =
-    s.skills.length > 0
-      ? s.skills
+    visibleSkills.length > 0
+      ? visibleSkills
           .map(
             (sk) =>
-              `- [${sk.category}] ${sk.name}${sk.rank ? `（${sk.rank}）` : ''}${
+              `- [${sk.category}] ${sk.isPrimary === true && sk.category !== '随身物' ? '【当前主修】' : ''}${sk.name}${sk.rank ? `（${sk.rank}）` : ''}${
                 sk.isPastLifeMemory ? '【前世记忆·待重修】' : ''
+              }${
+                sk.category !== '随身物' && isIncompleteSkill(sk) ? '【残缺】' : ''
               }${sk.note ? `：${sk.note}` : ''}`
           )
-          .join('\n')
+          .join('\n') +
+        (hasIncompleteSkill
+          ? '\n（标有【残缺】的功法、秘术、百艺或丹方尚不完整。玩家可通过参悟推演，或寻获后续残页，将其补全升级为完整版本；补全后须用 removeSkills 移除旧残卷，并用 addSkills 写入完整版。）'
+          : '')
       : '无';
 
   const activeKarma = s.karma.filter((k) => !k.resolved);

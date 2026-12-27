@@ -2951,6 +2951,11 @@ export const GamePlay: React.FC<Props> = ({
         onClose={() => setDrawerOpen(false)}
         onUpdateState={handleManualStateUpdate}
         onPlayPageTurn={() => audioEngine.playPageTurn(sfxEnabled)}
+        onSkillAction={(actionText) => {
+          setDrawerOpen(false);
+          handleSend(actionText);
+        }}
+        skillActionDisabled={streaming || Boolean(save.pendingSettlement) || Boolean(save.isEnded)}
         onTravelTo={(destinationName) => {
           setInput(`动身启程前往「${destinationName}」，一路留心周边动静与机缘`);
           requestAnimationFrame(() => inputRef.current?.focus());

@@ -15,6 +15,7 @@ import {
   Plus,
   RotateCcw,
   ScrollText,
+  Star,
   Shield,
   Sparkles,
   Trash2,
@@ -55,6 +56,10 @@ interface Props {
   onOpenProtagonistPortrait?: () => void;
   onPlayPageTurn?: () => void;
   onTravelTo?: (destinationName: string) => void;
+  /** 从功法卡片发起一回合行动（修炼 / 参悟补全 / 融合推演），由正常回合交给主模型 */
+  onSkillAction?: (actionText: string) => void;
+  /** 正在推演或待结算时，禁止从面板发起新回合 */
+  skillActionDisabled?: boolean;
   onOpenPastLifePoster?: (record: PastLifeRecord) => void;
   dynamicLandmarks?: DynamicMapLandmark[];
   mapRegionOverrides?: MapRegionOverride[];
@@ -82,6 +87,8 @@ export const AttributesDrawer: React.FC<Props> = ({
   onOpenProtagonistPortrait,
   onPlayPageTurn,
   onTravelTo,
+  onSkillAction,
+  skillActionDisabled = false,
   onOpenPastLifePoster,
   dynamicLandmarks,
   mapRegionOverrides,
@@ -98,6 +105,12 @@ export const AttributesDrawer: React.FC<Props> = ({
   const [skillBagTab, setSkillBagTab] = useState<'skills' | 'bag'>('skills');
   /** null 表示跟随默认：前世待重修超过 3 条时折叠 */
   const [pastSkillsOpen, setPastSkillsOpen] = useState<boolean | null>(null);
+  const [skillFilter, setSkillFilter] = useState<'all' | 'arts' | 'craft' | 'fragment'>('all');
+  const [archivedSkillsOpen, setArchivedSkillsOpen] = useState(false);
+  const [fusionMode, setFusionMode] = useState(false);
+  /** 融合推演已勾选的功法下标（最多 2 门） */
+  const [fusionPicks, setFusionPicks] = useState<number[]>([]);
+  const [primaryHint, setPrimaryHint] = useState('');
 
   if (!open) return null;
 
@@ -661,8 +674,13 @@ export const AttributesDrawer: React.FC<Props> = ({
             const currentSkills = skillEntries.filter(({ sk }) => !isPastLifeSkill(sk));
             const pastSkills = skillEntries.filter(({ sk }) => isPastLifeSkill(sk));
             const pastOpen = pastSkillsOpen ?? pastSkills.length <= 3;
+            type SkillItem = (typeof s.skills)[number];
+            const isFragmentSkill = (sk: SkillItem) =>
+              /残卷|残方|残篇|残本|残缺|不全/.test(`${sk.name || ''} ${sk.note || ''}`);
+            const bareSkillName = (name: string) => name.replace(/[《》「」]/g, '').trim() || name;
+            const canAct = Boolean(onSkillAction) && !skillActionDisabled && !editing;
 
-            const renderEntry = ({ sk, idx }: { sk: (typeof s.skills)[number]; idx: number }) => (
+            const renderEntry = ({ sk, idx }: { sk: SkillItem; idx: number }) => (
               <div
                 key={sk.name + '-' + idx}
                 className="flex items-start justify-between gap-2 px-2.5 py-2 rounded-xl bg-[var(--bg-surface-2)] min-w-0"
@@ -702,11 +720,245 @@ export const AttributesDrawer: React.FC<Props> = ({
               </div>
             );
 
+            const patchSkill = (idx: number, patch: Partial<SkillItem>) => {
+              onUpdateState({
+                ...state,
+                skills: state.skills.map((item, i) => (i === idx ? { ...item, ...patch } : item)),
+              });
+            };
+
+            const togglePrimary = (idx: number) => {
+              const target = state.skills[idx];
+              if (!target) return;
+              if (target.isPrimary === true) {
+                patchSkill(idx, { isPrimary: false });
+                setPrimaryHint('');
+                return;
+              }
+              const pinned = state.skills.filter(
+                (item) => item.category !== '随身物' && item.archived !== true && item.isPrimary === true
+              ).length;
+              if (pinned >= 3) {
+                setPrimaryHint('最多置顶 3 门主修');
+                window.setTimeout(() => setPrimaryHint(''), 2200);
+                return;
+              }
+              patchSkill(idx, { isPrimary: true });
+              setPrimaryHint('');
+            };
+
+            const toggleFusionPick = (idx: number) => {
+              setFusionPicks((prev) => {
+                if (prev.includes(idx)) return prev.filter((i) => i !== idx);
+                if (prev.length >= 2) return prev;
+                return [...prev, idx];
+              });
+            };
+
+            const startSkillTurn = (actionText: string) => {
+              if (!canAct || !onSkillAction) return;
+              setFusionMode(false);
+              setFusionPicks([]);
+              onClose();
+              onSkillAction(actionText);
+            };
+
+            const actionBtn =
+              'h-6 px-1.5 rounded-md border text-[10px] leading-none whitespace-nowrap inline-flex items-center gap-0.5 shrink-0 disabled:opacity-40';
+
+            const renderSkillCard = (
+              { sk, idx }: { sk: SkillItem; idx: number },
+              opts: { archived?: boolean } = {}
+            ) => {
+              const archived = Boolean(opts.archived);
+              const fragment = isFragmentSkill(sk);
+              const picked = fusionMode && fusionPicks.includes(idx);
+              const primary = sk.isPrimary === true && !archived;
+              const selectable = fusionMode && !archived && !editing;
+              return (
+                <div
+                  key={sk.name + '-' + idx}
+                  onClick={selectable ? () => toggleFusionPick(idx) : undefined}
+                  className={
+                    'px-2.5 py-2 rounded-xl min-w-0 border transition ' +
+                    (picked
+                      ? 'bg-[var(--accent-gold-soft)] border-[var(--accent-gold)]'
+                      : 'bg-[var(--bg-surface-2)] border-transparent') +
+                    (selectable ? ' cursor-pointer' : '')
+                  }
+                >
+                  <div className="flex items-start justify-between gap-2 min-w-0">
+                    <div className="min-w-0 break-words">
+                      <div className="flex items-center flex-wrap gap-1.5">
+                        {selectable && (
+                          <span
+                            aria-hidden="true"
+                            className={
+                              'w-3.5 h-3.5 rounded border inline-flex items-center justify-center shrink-0 ' +
+                              (picked
+                                ? 'bg-[var(--accent-gold)] border-[var(--accent-gold)] text-[var(--accent-gold-ink)]'
+                                : 'border-[var(--border-subtle)]')
+                            }
+                          >
+                            {picked && <Check className="w-3 h-3" />}
+                          </span>
+                        )}
+                        <span className="px-1.5 py-0.5 rounded text-[10px] bg-[var(--bg-page)] text-[var(--text-muted)]">
+                          {sk.category}
+                        </span>
+                        <span className="font-medium text-[var(--text-primary)] break-words">{sk.name}</span>
+                        {sk.rank && <span className="text-[10px] text-[var(--accent-gold)]">{sk.rank}</span>}
+                        {primary && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]">
+                            ⭐ 主修
+                          </span>
+                        )}
+                        {fragment && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[var(--accent-seal-soft)] text-[var(--accent-seal)]">
+                            残卷
+                          </span>
+                        )}
+                        {isPastLifeSkill(sk) && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] bg-[var(--accent-seal-soft)] text-[var(--accent-seal)]">
+                            前世记忆·待重修
+                          </span>
+                        )}
+                      </div>
+                      {sk.note && !isPastLifeSkill(sk) && (
+                        <div className="text-[11px] text-[var(--text-muted)] mt-0.5 break-words">{sk.note}</div>
+                      )}
+                    </div>
+                    {editing && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            skills: draft.skills.filter((_, i) => i !== idx),
+                          })
+                        }
+                        className="p-1 text-[var(--accent-seal)] shrink-0"
+                        aria-label={'删除' + sk.name}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  {!editing && !fusionMode && (
+                    <div className="flex flex-wrap gap-1 mt-1.5 min-w-0">
+                      {archived ? (
+                        <button
+                          type="button"
+                          onClick={() => patchSkill(idx, { archived: false })}
+                          className={actionBtn + ' border-[var(--accent-gold-border)] text-[var(--accent-gold)]'}
+                        >
+                          解封
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => togglePrimary(idx)}
+                            aria-pressed={primary}
+                            className={
+                              actionBtn +
+                              (primary
+                                ? ' border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                                : ' border-[var(--border-subtle)] text-[var(--text-secondary)]')
+                            }
+                          >
+                            <Star className={'w-3 h-3 ' + (primary ? 'fill-current' : '')} />
+                            {primary ? '取消主修' : '主修'}
+                          </button>
+                          {onSkillAction && (
+                            <button
+                              type="button"
+                              disabled={!canAct}
+                              onClick={() =>
+                                startSkillTurn(
+                                  fragment
+                                    ? `结合自身悟性与积累，潜心参悟推演《${bareSkillName(sk.name)}》，尝试补全其中残缺法门`
+                                    : `闭关静心修炼打磨《${bareSkillName(sk.name)}》，体悟运功法门以求精进`
+                                )
+                              }
+                              className={actionBtn + ' border-[var(--accent-gold-border)] text-[var(--accent-gold)]'}
+                            >
+                              {fragment ? '参悟补全' : '修炼'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              patchSkill(idx, { archived: true, isPrimary: false });
+                              setFusionPicks((prev) => prev.filter((i) => i !== idx));
+                            }}
+                            className={actionBtn + ' border-[var(--border-subtle)] text-[var(--text-muted)]'}
+                          >
+                            封存
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            };
+
+            const matchesFilter = (sk: SkillItem) => {
+              if (skillFilter === 'arts') return sk.category === '功法' || sk.category === '秘术';
+              if (skillFilter === 'craft') return sk.category === '百艺';
+              if (skillFilter === 'fragment') return isFragmentSkill(sk);
+              return true;
+            };
+            const primaryFirst = (a: { sk: SkillItem }, b: { sk: SkillItem }) =>
+              Number(b.sk.isPrimary === true) - Number(a.sk.isPrimary === true);
+            const liveSkills = skillEntries.filter(({ sk }) => sk.archived !== true);
+            const archivedSkills = skillEntries.filter(({ sk }) => sk.archived === true);
+            const shownCurrent = liveSkills
+              .filter(({ sk }) => !isPastLifeSkill(sk) && matchesFilter(sk))
+              .sort(primaryFirst);
+            const shownPast = liveSkills.filter(({ sk }) => isPastLifeSkill(sk) && matchesFilter(sk));
+            const shownArchived = archivedSkills.filter(({ sk }) => matchesFilter(sk));
+            const fusionReady =
+              fusionPicks.length === 2 &&
+              fusionPicks.every((i) => {
+                const sk = s.skills[i];
+                return sk && sk.category !== '随身物' && sk.archived !== true;
+              });
+            const fusionNames = fusionPicks.map((i) => bareSkillName(s.skills[i]?.name ?? ''));
+            const filterChips: Array<{ id: typeof skillFilter; label: string }> = [
+              { id: 'all', label: '全部' },
+              { id: 'arts', label: '功法秘术' },
+              { id: 'craft', label: '百艺' },
+              { id: 'fragment', label: '残卷待补' },
+            ];
+
             const tabClass = (active: boolean) =>
               'min-w-0 flex-1 h-8 px-2 rounded-lg text-[11px] font-medium whitespace-nowrap truncate transition ' +
               (active
                 ? 'bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-bold'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]');
+
+            const foldButton = (
+              label: string,
+              openNow: boolean,
+              toggle: () => void,
+              tone: string
+            ) => (
+              <button
+                type="button"
+                onClick={toggle}
+                aria-expanded={openNow}
+                className={'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] text-[11px] ' + tone}
+              >
+                <span className="truncate">{label}</span>
+                {openNow ? (
+                  <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                )}
+              </button>
+            );
 
             return (
               <div className="scroll-card rounded-2xl p-3.5 space-y-2 min-w-0 overflow-hidden">
@@ -732,39 +984,126 @@ export const AttributesDrawer: React.FC<Props> = ({
                     type="button"
                     role="tab"
                     aria-selected={skillBagTab === 'bag'}
-                    onClick={() => setSkillBagTab('bag')}
+                    onClick={() => {
+                      setSkillBagTab('bag');
+                      setFusionMode(false);
+                      setFusionPicks([]);
+                    }}
                     className={tabClass(skillBagTab === 'bag')}
                   >
                     随身行囊 ({bagEntries.length})
                   </button>
                 </div>
 
+                {skillBagTab === 'skills' && (
+                  <div className="flex items-center gap-1 min-w-0">
+                    <div className="flex flex-wrap gap-1 min-w-0 flex-1" role="group" aria-label="功法筛选">
+                      {filterChips.map((chip) => (
+                        <button
+                          key={chip.id}
+                          type="button"
+                          aria-pressed={skillFilter === chip.id}
+                          onClick={() => setSkillFilter(chip.id)}
+                          className={
+                            'h-6 px-2 rounded-full border text-[10px] whitespace-nowrap ' +
+                            (skillFilter === chip.id
+                              ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] font-semibold'
+                              : 'border-[var(--border-subtle)] text-[var(--text-secondary)]')
+                          }
+                        >
+                          {chip.label}
+                        </button>
+                      ))}
+                    </div>
+                    {!editing && (
+                      <button
+                        type="button"
+                        aria-pressed={fusionMode}
+                        onClick={() => {
+                          setFusionMode((v) => !v);
+                          setFusionPicks([]);
+                        }}
+                        className={
+                          'h-6 px-2 rounded-full border text-[10px] whitespace-nowrap shrink-0 ' +
+                          (fusionMode
+                            ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] font-semibold'
+                            : 'border-[var(--accent-gold-border)] text-[var(--accent-gold)]')
+                        }
+                      >
+                        {fusionMode ? '取消融合' : '融合推演'}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {skillBagTab === 'skills' && fusionMode && (
+                  <div className="space-y-1 min-w-0">
+                    <div className="text-[10px] text-[var(--text-muted)]">
+                      勾选 2 门未封存的功法、秘术或百艺（已选 {fusionPicks.length}/2）
+                    </div>
+                    {fusionReady && (
+                      <button
+                        type="button"
+                        disabled={!canAct}
+                        onClick={() =>
+                          startSkillTurn(
+                            `结合自身悟性与修为底蕴，尝试将《${fusionNames[0]}》与《${fusionNames[1]}》融会贯通、去芜存菁，推演融合成一门更精炼的新功法或秘术；若融合成功则以新功法替代旧法，若悟性不足则记录心得或遭遇小挫`
+                          )
+                        }
+                        className="w-full min-w-0 px-2 py-1.5 rounded-lg bg-[var(--accent-gold)] text-[var(--accent-gold-ink)] text-[11px] font-bold break-words disabled:opacity-40"
+                      >
+                        开始融合《{fusionNames[0]}》+《{fusionNames[1]}》
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {skillBagTab === 'skills' && primaryHint && (
+                  <div role="status" className="text-[10px] text-[var(--accent-seal)]">
+                    {primaryHint}
+                  </div>
+                )}
+
                 {skillBagTab === 'skills' ? (
                   skillEntries.length === 0 ? (
                     <div className="text-[var(--text-muted)]">暂无功法百艺</div>
                   ) : (
                     <div className="space-y-1.5">
-                      {currentSkills.length === 0 ? (
-                        <div className="text-[var(--text-muted)]">当世尚未修习功法</div>
+                      {shownCurrent.length === 0 ? (
+                        <div className="text-[var(--text-muted)]">
+                          {liveSkills.some(({ sk }) => !isPastLifeSkill(sk)) ? '此筛选下暂无当世功法' : '当世尚未修习功法'}
+                        </div>
                       ) : (
-                        currentSkills.map(renderEntry)
+                        shownCurrent.map((item) => renderSkillCard(item))
                       )}
-                      {pastSkills.length > 0 && (
+                      {shownPast.length > 0 && (
                         <div className="pt-1">
-                          <button
-                            type="button"
-                            onClick={() => setPastSkillsOpen(!pastOpen)}
-                            aria-expanded={pastOpen}
-                            className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] text-[11px] text-[var(--accent-seal)]"
-                          >
-                            <span className="truncate">前世记忆·待重修 ({pastSkills.length})</span>
-                            {pastOpen ? (
-                              <ChevronUp className="w-3.5 h-3.5 shrink-0" />
-                            ) : (
-                              <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-                            )}
-                          </button>
-                          {pastOpen && <div className="space-y-1.5 mt-1.5">{pastSkills.map(renderEntry)}</div>}
+                          {foldButton(
+                            `前世记忆·待重修 (${shownPast.length})`,
+                            pastOpen,
+                            () => setPastSkillsOpen(!pastOpen),
+                            'text-[var(--accent-seal)]'
+                          )}
+                          {pastOpen && (
+                            <div className="space-y-1.5 mt-1.5">
+                              {shownPast.map((item) => renderSkillCard(item))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      {shownArchived.length > 0 && (
+                        <div className="pt-1">
+                          {foldButton(
+                            `已封存/淘汰功法 (${shownArchived.length})`,
+                            archivedSkillsOpen,
+                            () => setArchivedSkillsOpen(!archivedSkillsOpen),
+                            'text-[var(--text-muted)]'
+                          )}
+                          {archivedSkillsOpen && (
+                            <div className="space-y-1.5 mt-1.5">
+                              {shownArchived.map((item) => renderSkillCard(item, { archived: true }))}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
