@@ -205,10 +205,43 @@ export function buildFateJudgeUserPrompt(params: {
   npcs?: NpcProfile[] | null;
 }): string {
   const st = params.state;
-  const skills = (Array.isArray(st?.skills) ? st.skills : [])
+  const allSkills = Array.isArray(st?.skills) ? st.skills : [];
+  const gradeText = (sk: { grade?: string }) => (typeof sk.grade === 'string' ? sk.grade.trim() : '');
+  const describeSkill = (sk: { name: string; grade?: string; rank?: string }) => {
+    const grade = gradeText(sk);
+    return sk.name + (grade ? '【' + grade + '】' : '') + (sk.rank ? '（' + sk.rank + '）' : '');
+  };
+  const skills = allSkills
     .filter((sk) => sk && sk.name && sk.category !== '随身物' && sk.archived !== true)
+    .map((sk, idx) => ({ sk, idx }))
+    .sort((a, b) => {
+      const ap = a.sk.isPrimary === true ? 0 : 1;
+      const bp = b.sk.isPrimary === true ? 0 : 1;
+      return ap - bp || a.idx - b.idx;
+    })
     .slice(0, 6)
-    .map((sk) => sk.name + (sk.rank ? '（' + sk.rank + '）' : ''));
+    .map(({ sk }) => describeSkill(sk));
+  // 核心法宝：本命优先，其后按 仙器 / 古宝 / 灵宝 / 法宝 / 法器，神兵排在最后；同级保持原顺序
+  const treasurePriority = (sk: { name: string; grade?: string }) => {
+    const text = sk.name + ' ' + gradeText(sk);
+    const order = ['本命', '仙器', '古宝', '灵宝', '法宝', '法器', '神兵'];
+    const hit = order.findIndex((word) => text.includes(word));
+    return hit < 0 ? order.length : hit;
+  };
+  const treasures = allSkills
+    .filter(
+      (sk) =>
+        sk &&
+        sk.name &&
+        sk.category === '随身物' &&
+        sk.archived !== true &&
+        (/灵宝|古宝|仙器|神兵|法宝|法器/.test(gradeText(sk)) || sk.name.includes('本命'))
+    )
+    .map((sk, idx) => ({ sk, idx }))
+    .sort((a, b) => treasurePriority(a.sk) - treasurePriority(b.sk) || a.idx - b.idx)
+    .slice(0, 2)
+    .map(({ sk }) => describeSkill(sk));
+  const treasureText = treasures.length ? '；核心法宝：' + treasures.join('、') : '';
   const life = st?.lifeNumber ?? 1;
   const events = (Array.isArray(params.activeEvents) ? params.activeEvents : [])
     .filter((e) => e && e.status === 'active' && (e.lifeNumber ?? life) === life)
@@ -219,7 +252,7 @@ export function buildFateJudgeUserPrompt(params: {
   if (recent.length > 600) recent = recent.slice(recent.length - 600);
   const involved = matchMentionedLivingNpcs((params.actionText || '') + '\n' + (params.recentContext || ''), params.npcs);
   return [
-    '【主角】境界：' + clip(st?.realm, 20) + '；气血：' + (st?.hp ?? '?') + '/' + (st?.maxHp ?? '?') + '；寿元：' + (st?.age ?? '?') + '/' + (st?.maxAge ?? '?') + ' 岁；关键功法：' + (skills.length ? skills.join('、') : '无'),
+    '【主角】境界：' + clip(st?.realm, 20) + '；气血：' + (st?.hp ?? '?') + '/' + (st?.maxHp ?? '?') + '；寿元：' + (st?.age ?? '?') + '/' + (st?.maxAge ?? '?') + ' 岁；关键功法：' + (skills.length ? skills.join('、') : '无') + treasureText,
     '【涉及人物】' + describeInvolvedNpcs(involved),
     '【当前事件】\n' + (events.length ? events.join('\n') : '（无）'),
     '【最近剧情末尾】\n' + (recent || '（无）'),
