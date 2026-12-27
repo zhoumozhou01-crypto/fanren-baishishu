@@ -90,8 +90,8 @@ export interface AuxModelConfig {
   model?: string;
 }
 
-/** 世界书加载模式：modular 按需提速（默认）/ full 全量静态 */
-export type WorldbookMode = 'modular' | 'full';
+/** 世界书加载模式：compact 精简自由（默认）/ modular 按需提速 / full 全量静态 */
+export type WorldbookMode = 'compact' | 'modular' | 'full';
 
 export interface ApiConfig {
   presetId: string;
@@ -116,7 +116,7 @@ export interface ApiConfig {
   bodyFont?: BodyFontMode;
   /** 正文字号：sm 小 14px / md 标准 16px（默认）/ lg 大 18px / xl 特大 20px */
   storyFontSize?: StoryFontSize;
-  /** 世界书加载模式（全局偏好，不随渠道预设切换而改变）：modular 按需挂载（默认）/ full 全量静态 */
+  /** 世界书加载模式（全局偏好，不随渠道预设切换而改变）：compact 精简自由（默认）/ modular 按需挂载 / full 全量静态 */
   worldbookMode?: WorldbookMode;
   /** 转生时启用 AI 推演沧海桑田（全局偏好，默认 true；关闭则只用本地保底，零调用） */
   crossLifeAiEvolution?: boolean;

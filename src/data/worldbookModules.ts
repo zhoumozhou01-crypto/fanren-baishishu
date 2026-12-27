@@ -2,6 +2,7 @@ import {
   FULL_WORLDBOOK_STATIC_PREFIX,
   STATIC_OUTPUT_PROTOCOL_PREFIX,
 } from './worldbook';
+import { COMPACT_WORLDBOOK_STATIC_PREFIX } from './worldbookCompact';
 import { JIUZHOU_LANDMARKS, JIUZHOU_REGIONS, type JiuzhouRegionId } from './jiuzhouMap';
 import type { MemoryItem, SaveSlot, WorldbookMode } from '../types/game';
 
@@ -148,7 +149,9 @@ export const ECONOMY_BRIEF_ANCHOR = [
 export const DARK_RUMOR_BRIEF = excerpt('## 4. 隐脉、暗网与魔道阴影', '- **魔道残魂与古老器灵**').trimEnd();
 
 export function normalizeWorldbookMode(v: unknown): WorldbookMode {
-  return v === 'full' ? 'full' : 'modular';
+  if (v === 'full') return 'full';
+  if (v === 'modular') return 'modular';
+  return 'compact';
 }
 
 export interface WorldbookTurnInput {
@@ -406,6 +409,13 @@ export function buildWorldbookPrefix(
   input: WorldbookTurnInput
 ): { text: string; mode: WorldbookMode; modules: WorldbookModuleName[] } {
   const m = normalizeWorldbookMode(mode);
+  if (m === 'compact') {
+    return {
+      text: COMPACT_WORLDBOOK_STATIC_PREFIX,
+      mode: 'compact',
+      modules: [],
+    };
+  }
   if (m === 'full' || !WORLDBOOK_SPLIT_OK) {
     return {
       text: `${FULL_WORLDBOOK_STATIC_PREFIX}\n${STATIC_OUTPUT_PROTOCOL_PREFIX}`,

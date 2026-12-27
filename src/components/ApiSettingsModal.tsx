@@ -106,7 +106,8 @@ function hydrateConfig(config: ApiConfig): ApiConfig {
       config.storyFontSize === 'sm' || config.storyFontSize === 'lg' || config.storyFontSize === 'xl'
         ? config.storyFontSize
         : 'md',
-    worldbookMode: config.worldbookMode === 'full' ? 'full' : 'modular',
+    worldbookMode:
+      config.worldbookMode === 'full' || config.worldbookMode === 'modular' ? config.worldbookMode : 'compact',
     crossLifeAiEvolution: config.crossLifeAiEvolution !== false,
     fateDiceEnabled: config.fateDiceEnabled !== false,
     embedding: {
@@ -708,15 +709,16 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
               role="radiogroup"
               aria-label="世界书加载模式"
               data-testid="worldbook-mode-group"
-              className="grid grid-cols-2 gap-1.5"
+              className="grid grid-cols-3 gap-1.5"
             >
               {(
                 [
-                  { id: 'modular', title: '按需提速（推荐）', sub: '按地域/境界/行动挂载，省字数' },
-                  { id: 'full', title: '全量静态', sub: '发送完整世界书，适合前缀缓存' },
+                  { id: 'compact', title: '精简自由', sub: '推荐·省流' },
+                  { id: 'modular', title: '按需提速', sub: '原版分块' },
+                  { id: 'full', title: '全量静态', sub: '原版1.2万' },
                 ] as const
               ).map((opt) => {
-                const active = (draft.worldbookMode ?? 'modular') === opt.id;
+                const active = (draft.worldbookMode ?? 'compact') === opt.id;
                 return (
                   <button
                     key={opt.id}
@@ -725,7 +727,7 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
                     aria-checked={active}
                     data-testid={`worldbook-mode-${opt.id}`}
                     onClick={() => setDraft((prev) => ({ ...prev, worldbookMode: opt.id as WorldbookMode }))}
-                    className={`px-2.5 py-2 rounded-xl border text-left transition flex flex-col gap-0.5 ${
+                    className={`min-w-0 px-2 py-2 rounded-xl border text-left transition flex flex-col gap-0.5 ${
                       active
                         ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
                         : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)] hover:border-[var(--accent-gold-border)]'
@@ -738,9 +740,11 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
               })}
             </div>
             <p data-testid="worldbook-mode-hint" className="mt-1.5 text-[10px] text-[var(--text-muted)] leading-relaxed">
-              {(draft.worldbookMode ?? 'modular') === 'full'
-                ? '全量静态：发送完整一字不拆的世界书，适合支持自动前缀缓存的官方直连渠道。'
-                : '按需提速（推荐）：按当前地域、境界、行动精准挂载世界书模块，每回合减少无关字数，加快中转站首字响应并省 Token。'}
+              {(draft.worldbookMode ?? 'compact') === 'full'
+                ? '全量静态：发送完整一字不拆的原版世界书（约 1.2 万字），适合支持自动前缀缓存的官方直连渠道。'
+                : (draft.worldbookMode ?? 'compact') === 'modular'
+                  ? '按需提速：按当前地域、境界、行动从原版世界书分块挂载，每回合减少无关字数，加快中转站首字响应。'
+                  : '精简自由（推荐）：约 3 千字的纯静态精简世界书，中转站可省下大部分世界书额度，官方直连照样命中前缀缓存，并留出更多空白让 AI 自由发挥。'}
               此选项为全局偏好，切换渠道预设不会改变它。
             </p>
           </div>

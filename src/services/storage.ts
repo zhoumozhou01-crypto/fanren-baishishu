@@ -36,7 +36,7 @@ export const DEFAULT_API_CONFIG: ApiConfig = {
   storyLength: 'medium',
   bodyFont: 'serif',
   storyFontSize: 'md',
-  worldbookMode: 'modular',
+  worldbookMode: 'compact',
   crossLifeAiEvolution: true,
   fateDiceEnabled: true,
   embedding: { ...DEFAULT_EMBEDDING_CONFIG },
@@ -180,7 +180,10 @@ export function loadApiConfig(): ApiConfig {
         parsed?.storyFontSize === 'sm' || parsed?.storyFontSize === 'lg' || parsed?.storyFontSize === 'xl'
           ? parsed.storyFontSize
           : 'md',
-      worldbookMode: parsed?.worldbookMode === 'full' ? 'full' : 'modular',
+      worldbookMode:
+        parsed?.worldbookMode === 'full' || parsed?.worldbookMode === 'modular'
+          ? parsed.worldbookMode
+          : 'compact',
       crossLifeAiEvolution: parsed?.crossLifeAiEvolution !== false,
       fateDiceEnabled: parsed?.fateDiceEnabled !== false,
       embedding: {
