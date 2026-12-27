@@ -170,7 +170,7 @@ export function loadApiConfig(): ApiConfig {
           : 'second',
       writingStyle: parsed?.writingStyle === 'classical' ? 'classical' : 'plain',
       storyLength:
-        parsed?.storyLength === 'short' || parsed?.storyLength === 'long'
+        parsed?.storyLength === 'brief' || parsed?.storyLength === 'short' || parsed?.storyLength === 'long'
           ? parsed.storyLength
           : 'medium',
       bodyFont: parsed?.bodyFont === 'sans' ? 'sans' : 'serif',

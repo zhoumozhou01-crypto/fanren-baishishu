@@ -611,9 +611,10 @@ export function appendFormatReminder(
   storyLength?: StoryLength
 ): ChatMessage[] {
   const range = getStoryLengthRange(storyLength);
+  const briefNote = briefLengthNote(storyLength);
   const reminder =
     `（文末必须输出合法 JSON 的 <game_state>...</game_state>，不要用代码块包裹。3~4 个行动选项只写在 choices 里，严禁在剧情正文里写出选项列表。\n` +
-    `${shortPersonRule(narrativePerson, gender)}正文约 ${range} 字。` +
+    `${shortPersonRule(narrativePerson, gender)}正文约 ${range} 字。${briefNote}` +
     `${extraReminder ? '\n' + extraReminder : ''}）`;
   const out = messages.map((m) => ({ ...m }));
   const last = out[out.length - 1];
@@ -654,24 +655,36 @@ export const PLAIN_STYLE_TAIL_REMINDER =
   `正文用通俗直白的大白话网文风，把事情和关键信息直接讲透、不打哑谜，约 600~1000 字，每段 2~3 句；玩家刚选的行动必须写成这一回合的主场景，按顺序写清当场有谁、做了什么、说了什么，不要用一句概括带过，支线或偷听来的消息只能写在所选行动之后且不能挤掉它；若玩家选定的行动是成年人之间的亲密或情爱场面，要把过程本身按顺序写出来，包括动作推进、双方反应、对话和感受，不要淡出，不要用「事后」「一番云雨之后」或一句概括跳过，也不要在过程写完前切到穿衣、喝茶或讲剧情；旁边的消息或新线索只能在这段过程写完之后再出现，不能代替它；${INTIMATE_SCENE_STYLE}多写现场对话与具体经过、少转述；节奏张弛有度，遵循【因果真实法则】（安全处安稳闭关且未结怨露财时绝不平白踹门塞麻烦；一旦露财怀璧、出入黑市险地、结仇或已有暗线隐患，危机、盯梢、黑吃黑或报复须顺着真实利害自然爆发，不为让玩家安稳发育而抹平风险）；勿以「你没有…」起手，勿堆砌「骤然」「微微」等口水词，勿写战报说明腔或【真实判定】。`;
 
 export function normalizeStoryLength(v: unknown): StoryLength {
-  return v === 'short' || v === 'long' ? v : 'medium';
+  return v === 'brief' || v === 'short' || v === 'long' ? v : 'medium';
 }
 
 export function getStoryLengthRange(v: unknown): string {
   const len = normalizeStoryLength(v);
+  if (len === 'brief') return '200~350';
   if (len === 'short') return '400~600';
   if (len === 'long') return '900~1300';
   return '600~900';
 }
 
+/** 极简速推时附加的短提醒；其他篇幅不附加，避免改变原有写法。 */
+const BRIEF_LENGTH_NOTE = '极简干练，2~3 短段直写核心行动、对话与结果，不堆环境闲笔。';
+
+function briefLengthNote(storyLength?: unknown): string {
+  return normalizeStoryLength(storyLength) === 'brief' ? BRIEF_LENGTH_NOTE : '';
+}
+
 export function buildStyleRule(style: unknown, storyLength?: unknown): string {
   const range = getStoryLengthRange(storyLength);
   const base = normalizeWritingStyle(style) === 'classical' ? STYLE_RULE_BLOCK : PLAIN_STYLE_RULE_BLOCK;
-  return base.replace(/600~1000/g, range);
+  const text = base.replace(/600~1000/g, range);
+  const note = briefLengthNote(storyLength);
+  return note ? text + '\n' + note : text;
 }
 
 export function styleTailReminder(style: unknown, storyLength?: unknown): string {
   const range = getStoryLengthRange(storyLength);
   const base = normalizeWritingStyle(style) === 'classical' ? STYLE_TAIL_REMINDER : PLAIN_STYLE_TAIL_REMINDER;
-  return base.replace(/600~1000/g, range);
+  const text = base.replace(/600~1000/g, range);
+  const note = briefLengthNote(storyLength);
+  return note ? text + note : text;
 }

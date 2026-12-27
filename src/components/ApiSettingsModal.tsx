@@ -95,7 +95,7 @@ function hydrateConfig(config: ApiConfig): ApiConfig {
         : 'second',
     ...config,
     writingStyle: config.writingStyle === 'classical' ? 'classical' : 'plain',
-    storyLength: config.storyLength === 'short' || config.storyLength === 'long' ? config.storyLength : 'medium',
+    storyLength: config.storyLength === 'brief' || config.storyLength === 'short' || config.storyLength === 'long' ? config.storyLength : 'medium',
     disableStreaming: Boolean(config.disableStreaming),
     thinkingMode:
       config.thinkingMode === 'off' || config.thinkingMode === 'low' || config.thinkingMode === 'high'
@@ -1697,13 +1697,14 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
               role="radiogroup"
               aria-label="单轮篇幅长度"
               data-testid="story-length-group"
-              className="grid grid-cols-3 gap-2"
+              className="grid grid-cols-2 gap-2"
             >
               {(
                 [
-                  { id: 'short', title: '精炼快速', sub: '约 400～600 字', hint: '出字更快 · 省 Token' },
-                  { id: 'medium', title: '标准', sub: '约 600～900 字', hint: '均衡节奏 · 默认' },
-                  { id: 'long', title: '详尽长文', sub: '约 900～1300 字', hint: '细节更丰富' },
+                  { id: 'brief', title: '极简速推', sub: '约 200～350 字', hint: '极速省流' },
+                  { id: 'short', title: '精炼快速', sub: '约 400～600 字', hint: '出字更快' },
+                  { id: 'medium', title: '标准', sub: '约 600～900 字', hint: '均衡默认' },
+                  { id: 'long', title: '详尽长文', sub: '约 900～1300 字', hint: '细节丰富' },
                 ] as const
               ).map((opt) => {
                 const active = (draft.storyLength ?? 'medium') === opt.id;
