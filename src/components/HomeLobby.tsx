@@ -32,6 +32,7 @@ import {
   exportAllSavesToJson,
   exportSaveToJson,
   parseImportedSaveFile,
+  copyText,
   restoreImportedPortraits,
   type ExportedPortrait,
   type SaveBundleEntry,
@@ -276,39 +277,6 @@ export const HomeLobby: React.FC<Props> = ({
       setImportMsg({ ok: false, text: '读取文件失败，请重试。' });
     } finally {
       e.target.value = '';
-    }
-  };
-
-  const copyShortCode = async (text: string): Promise<boolean> => {
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        try {
-          if (navigator.clipboard.readText) {
-            const got = await navigator.clipboard.readText();
-            if (got !== text) return false;
-          }
-        } catch {
-          // 无法回读时，writeText 成功返回才算写入成功。
-        }
-        return true;
-      }
-    } catch {
-      // 继续尝试旧的复制办法
-    }
-    try {
-      const area = document.createElement('textarea');
-      area.value = text;
-      area.setAttribute('readonly', 'true');
-      area.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
-      document.body.appendChild(area);
-      area.focus();
-      area.select();
-      const ok = document.execCommand('copy');
-      document.body.removeChild(area);
-      return ok;
-    } catch {
-      return false;
     }
   };
 
@@ -857,7 +825,7 @@ export const HomeLobby: React.FC<Props> = ({
               type="button"
               data-testid="copy-save-code"
               onClick={() => {
-                void copyShortCode(codeResult.code).then((ok) => {
+                void copyText(codeResult.code).then((ok) => {
                   if (ok) {
                     setCodeCopied(true);
                     setCodeCopyMsg('已复制存档码');

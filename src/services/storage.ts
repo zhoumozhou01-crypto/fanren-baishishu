@@ -477,7 +477,7 @@ async function clipboardMatches(expected: string): Promise<boolean | null> {
   return got === expected;
 }
 
-async function copyText(text: string): Promise<boolean> {
+export async function copyText(text: string): Promise<boolean> {
   let wroteWithClipboardApi = false;
   try {
     if (navigator.clipboard?.writeText) {
