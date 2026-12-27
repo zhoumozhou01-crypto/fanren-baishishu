@@ -4,8 +4,10 @@ import type {
   FateOutcome,
   FateRollResult,
   NpcProfile,
+  WorldCalamity,
   WorldEvent,
 } from '../types/game';
+import { protagonistRegionId } from './worldCalamity';
 import { locateRealmOnLadder } from '../data/worldRules';
 import { isAiFateJudgeEnabled, requestAuxJsonCompletion } from './llmClient';
 
@@ -206,6 +208,8 @@ export function buildFateJudgeUserPrompt(params: {
   activeEvents: WorldEvent[];
   /** 可选：人物志，用来告诉裁判涉及人物的真实境界 */
   npcs?: NpcProfile[] | null;
+  /** 可选：当前纪元大劫。缺省时裁判提示词不变 */
+  activeCalamity?: WorldCalamity | null;
 }): string {
   const st = params.state;
   const allSkills = Array.isArray(st?.skills) ? st.skills : [];
@@ -254,13 +258,27 @@ export function buildFateJudgeUserPrompt(params: {
   let recent = (params.recentContext || '').trim();
   if (recent.length > 600) recent = recent.slice(recent.length - 600);
   const involved = matchMentionedLivingNpcs((params.actionText || '') + '\n' + (params.recentContext || ''), params.npcs);
-  return [
+  const lines = [
     '【主角】' + (st?.identity?.race === 'yao' ? '种族：妖族（' + (clip(st.identity.yaoSpecies, 12) || '小妖') + '）；' : '') + '境界：' + clip(st?.realm, 20) + '；气血：' + (st?.hp ?? '?') + '/' + (st?.maxHp ?? '?') + '；寿元：' + (st?.age ?? '?') + '/' + (st?.maxAge ?? '?') + ' 岁；关键功法：' + (skills.length ? skills.join('、') : '无') + treasureText,
     '【涉及人物】' + describeInvolvedNpcs(involved),
     '【当前事件】\n' + (events.length ? events.join('\n') : '（无）'),
     '【最近剧情末尾】\n' + (recent || '（无）'),
     '【玩家本回合行动】' + clip(params.actionText, 300),
-  ].join('\n\n');
+  ];
+  const calamityLine = calamityEnvironmentLine(params.activeCalamity, st);
+  if (calamityLine) lines.push(calamityLine);
+  return lines.join('\n\n');
+}
+
+function calamityEnvironmentLine(cal: WorldCalamity | null | undefined, state: CharacterState): string {
+  if (!cal || cal.stage !== 'outbreak') return '';
+  const title = clip(cal.title, 30);
+  if (!title) return '';
+  const here = protagonistRegionId({ state });
+  const inside = cal.regionId === 'all' || (here !== undefined && cal.regionId === here);
+  if (!inside) return '';
+  const impact = clip(cal.impactNote, 120) || clip(cal.summary, 120);
+  return `【大劫环境】当前身处「${title}」（大劫降临）：${impact}`;
 }
 
 export async function evaluateTurnFateDice(params: {
@@ -270,6 +288,8 @@ export async function evaluateTurnFateDice(params: {
   activeEvents: WorldEvent[];
   /** 可选：人物志。用于本地碾压直通，并让裁判看到涉及人物的境界 */
   npcs?: NpcProfile[] | null;
+  /** 可选：当前纪元大劫。缺省时行为完全不变 */
+  activeCalamity?: WorldCalamity | null;
   apiConfig: ApiConfig;
   /** 可选：玩家点「停止」时的中止信号 */
   signal?: AbortSignal;

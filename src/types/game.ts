@@ -763,6 +763,9 @@ export interface SaveSlot {
 /** 纪元大劫阶段：山雨欲来 / 大劫降临 / 劫尽余波 */
 export type WorldCalamityStage = 'omen' | 'outbreak' | 'aftermath';
 
+/** 主角在这场纪元大劫中的位置。缺省视为旁观；harbinger 表示主角亲自掀起、接管或化身为劫子 / 源头 */
+export type CalamityProtagonistRole = 'bystander' | 'savior' | 'harbinger';
+
 export interface WorldCalamity {
   id: string;
   title: string;
@@ -778,6 +781,8 @@ export interface WorldCalamity {
   stageTurnId?: string;
   /** 大劫降临阶段被抬高风险的大州（可选） */
   raisedRegions?: import('../data/jiuzhouMap').JiuzhouRegionId[];
+  /** 主角与此劫的关系（可选，老存档没有；缺省视为 bystander） */
+  protagonistRole?: CalamityProtagonistRole;
 }
 
 export interface CalamityArchiveEntry {
@@ -786,6 +791,8 @@ export interface CalamityArchiveEntry {
   startYear: number;
   endYear: number;
   outcome: string;
+  /** 主角与此劫的关系（可选，老档案没有） */
+  protagonistRole?: CalamityProtagonistRole;
 }
 
 /** 回合开始前的大劫相关状态 */

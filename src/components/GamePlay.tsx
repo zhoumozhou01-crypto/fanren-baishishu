@@ -1023,6 +1023,7 @@ export const GamePlay: React.FC<Props> = ({
             state: workingSave.state,
             activeEvents: workingSave.worldEvents ?? [],
             npcs: workingSave.npcs ?? [],
+            activeCalamity: workingSave.activeCalamity,
             apiConfig,
             signal: controller.signal,
           });

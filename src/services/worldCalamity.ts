@@ -8,6 +8,7 @@ import type {
   StoryMessage,
   WorldCalamity,
   WorldCalamityStage,
+  CalamityProtagonistRole,
 } from '../types/game';
 import type { JiuzhouRegionId, JiuzhouRiskLevel } from '../data/jiuzhouMap';
 import { REGION_BY_ID, resolveLocationMatch } from '../data/jiuzhouMap';
@@ -24,6 +25,16 @@ export const CALAMITY_STAGE_LABEL: Record<WorldCalamityStage, string> = {
 
 const REGION_IDS: JiuzhouRegionId[] = ['qingzhou', 'beijiang', 'zhongzhou', 'yinmai', 'haiwai'];
 const STAGES: WorldCalamityStage[] = ['omen', 'outbreak', 'aftermath'];
+const PROTAGONIST_ROLES: CalamityProtagonistRole[] = ['bystander', 'savior', 'harbinger'];
+
+/** 大劫降临至少经历这么多回合，才允许因岁月流逝进入劫尽余波 */
+export const OUTBREAK_MIN_TURNS = 6;
+/** 大劫降临满这么多回合后，即使岁月未满也会进入劫尽余波 */
+export const OUTBREAK_MAX_TURNS = 8;
+
+function normalizeProtagonistRole(raw: unknown): CalamityProtagonistRole | undefined {
+  return PROTAGONIST_ROLES.includes(raw as CalamityProtagonistRole) ? (raw as CalamityProtagonistRole) : undefined;
+}
 const RISK_LADDER: JiuzhouRiskLevel[] = ['低险', '中险', '高险', '绝地'];
 
 /** 距上次大劫结束至少这么多年，才会酝酿下一次 */
@@ -105,6 +116,8 @@ export function sanitizeWorldCalamity(raw: unknown): WorldCalamity | null {
     const raised = r.raisedRegions.filter((x): x is JiuzhouRegionId => (REGION_IDS as unknown[]).includes(x));
     if (raised.length) out.raisedRegions = raised;
   }
+  const role = normalizeProtagonistRole(r.protagonistRole);
+  if (role) out.protagonistRole = role;
   return out;
 }
 
@@ -116,13 +129,16 @@ export function sanitizeCalamityHistory(raw: unknown): CalamityArchiveEntry[] | 
     const r = item as Record<string, unknown>;
     const title = clip(r.title, 30);
     if (!title) continue;
-    out.push({
+    const entry: CalamityArchiveEntry = {
       title,
       regionId: normalizeCalamityRegion(r.regionId) ?? 'all',
       startYear: finiteInt(r.startYear) ?? DEFAULT_WORLD_YEAR,
       endYear: finiteInt(r.endYear) ?? finiteInt(r.startYear) ?? DEFAULT_WORLD_YEAR,
       outcome: clip(r.outcome, 80),
-    });
+    };
+    const role = normalizeProtagonistRole(r.protagonistRole);
+    if (role) entry.protagonistRole = role;
+    out.push(entry);
   }
   return out.slice(-30);
 }
@@ -224,6 +240,42 @@ const TEMPLATES: CalamityTemplate[] = [
     impactNote: '渡海航路受阻，海外灵材断供，也有传闻说秘境深处现出了无主传承',
   },
   {
+    title: '心魔疫潮',
+    regionId: 'qingzhou',
+    summary: '青州坊间怪病蔓延，染病者夜不能寐、心魔丛生，医者束手，流言说是有人散播疫蛊',
+    impactNote: '城门盘查染病者，安神丹与清心符一符难求，病患亲眷被邻里驱赶，人心互相猜忌',
+  },
+  {
+    title: '上古仙府坠世',
+    regionId: 'zhongzhou',
+    summary: '一座上古仙府自云端坠向中州荒原，禁制半开，各大宗门与散修闻风云集争抢',
+    impactNote: '通往荒原的道路挤满修士，争夺仙府的血斗日夜不休，周边村镇被强征为营地',
+  },
+  {
+    title: '血月百鬼夜行',
+    regionId: 'yinmai',
+    summary: '入夜后一轮血月悬空，阴脉鬼物成群出没街巷，白日里也有人无故失踪',
+    impactNote: '入夜后坊市闭门，镇鬼符与阳属性法器价格暴涨，夜行商队屡屡失踪',
+  },
+  {
+    title: '仙朝裂土征兵',
+    regionId: 'all',
+    summary: '仙朝诸王夺嫡，裂土自立，各路兵马四处征召修士与凡俗青壮入伍',
+    impactNote: '关卡盘查森严，粮草与兵刃被征购，逃兵与流民沿路乞讨，不愿应征者四处躲藏',
+  },
+  {
+    title: '灵气染煞',
+    regionId: 'all',
+    summary: '天地灵气中渗入一股阴煞，吐纳者稍有不慎便气血逆乱，多处灵田灵植枯萎',
+    impactNote: '闭关修行风险大增，净煞丹药紧缺，靠灵田为生的宗门与散修生计受损',
+  },
+  {
+    title: '荒古凶兽苏醒',
+    regionId: 'haiwai',
+    summary: '海外深渊中一头荒古凶兽苏醒，掀起滔天巨浪，沿岸岛屿接连遭袭',
+    impactNote: '渡海航路断绝，沿海渔村迁徙，凶兽出没之地留下大量兽骨与残宝引来冒险者',
+  },
+  {
     title: '九州灵脉枯竭',
     regionId: 'all',
     summary: '九州灵气潮汐逐年衰减，多地灵脉枯竭，修士修行愈发艰难',
@@ -236,9 +288,12 @@ export function buildLocalCalamity(save: SaveSlot, turnId: string): WorldCalamit
   const year = resolveWorldYear(save);
   const here = protagonistRegionId(save);
   const seed = hashString(`${save.id}|${year}|${save.state.lifeNumber}|${(save.calamityHistory ?? []).length}`);
-  let pool = TEMPLATES;
+  const seen = (save.calamityHistory ?? []).map((e) => (e && typeof e.title === 'string' ? e.title.trim() : '')).filter(Boolean);
+  const unused = TEMPLATES.filter((t) => !seen.some((title) => title === t.title || title.includes(t.title) || t.title.includes(title)));
+  // 全部用过时退回完整池，避免空池崩溃
+  let pool = unused.length ? unused : TEMPLATES;
   if (here && seed % 2 === 0) {
-    const local = TEMPLATES.filter((t) => t.regionId === here || t.regionId === 'all');
+    const local = pool.filter((t) => t.regionId === here || t.regionId === 'all');
     if (local.length) pool = local;
   }
   const t = pool[seed % pool.length];
@@ -257,9 +312,44 @@ export function buildLocalCalamity(save: SaveSlot, turnId: string): WorldCalamit
 }
 
 const CALAMITY_SYSTEM_PROMPT =
-  '你是文字修仙游戏《凡人百世书》的世局推演者。请为九州推演一场时代级大劫的前兆，要合乎凡人流修仙世界观：势力倾轧、妖潮、魔道、灵脉兴衰、秘境异变等，不要出现现代事物。' +
-  '只输出一个合法 JSON 对象，不要解释，不要 Markdown：{"title":"大劫名称，12字内","regionId":"qingzhou|beijiang|zhongzhou|yinmai|haiwai|all","summary":"现状，50字内","impactNote":"对世局的现实影响，50字内"}。' +
+  '你是文字修仙游戏《凡人百世书》的世局推演者。请为九州推演一场时代级大劫的前兆，要合乎凡人流暗黑修仙世界观，不要出现现代事物。' +
+  '严禁局限在妖潮、魔道血祭、灵脉枯竭等固定模板，严禁与「往昔大劫」雷同：名称、起因、形态与受灾方式都要换新。' +
+  '请结合当前纪年、地域、前世史迹与主角近况，自由推演千变万化的暗黑修仙纪元变局。形式完全自由，例如：天象/法则异变（血月降临、灵气染煞、九幽裂隙、天雷失控）、疫病与诡异（心魔瘟疫、噬灵蛊潮、百鬼夜行、荒古凶兽苏醒）、人性与格局崩坏（仙朝裂土夺嫡、灵石矿崩引发物价风暴、大宗暗中收割散修、毒丹假药席卷黑市）、机缘与浩劫共生（上古仙府坠世引发血腥争抢、真龙/神兽陨落血雨倾盆）。这些只是举例，不要照抄，也不要每次都回到妖潮、魔宗或灵脉枯竭。' +
+  '若主角近期主动实施了掀翻一方格局的大动作（破封、屠宗、引动妖潮/魔乱、自称劫子等），允许直接推演出以主角为核心源头的纪元大劫，标题与摘要围绕主角事迹展开，并在 JSON 中加入 "protagonistRole":"harbinger"。否则不要把主角写成劫源，也不要填写 harbinger。' +
+  '只输出一个合法 JSON 对象，不要解释，不要 Markdown：{"title":"大劫名称，12字内","regionId":"qingzhou|beijiang|zhongzhou|yinmai|haiwai|all","summary":"现状，50字内","impactNote":"对世局的现实影响，50字内","protagonistRole":"可选，仅当主角是此劫源头时填 harbinger"}。' +
   '地域代号：qingzhou 青州与凡俗州府，beijiang 北疆与镇妖关，zhongzhou 中州圣域，yinmai 隐脉与暗网，haiwai 海外仙岛与极西荒漠，all 波及九州。';
+
+function recentActionLines(save: SaveSlot): string {
+  const users = (save.messages ?? []).filter((m) => m && m.role === 'user');
+  const lines = users.slice(-3).map((m, i) => {
+    const text = clip(m.rawAction || m.content, 80);
+    return `${i + 1}. ${text || '（无）'}`;
+  });
+  return lines.length ? lines.join('\\n') : '（无）';
+}
+
+function unresolvedHighRiskKarma(save: SaveSlot): string {
+  const life = save.state?.lifeNumber ?? 1;
+  const karma = (save.state?.karma ?? [])
+    .filter((k) => k && !k.resolved)
+    .slice(-6)
+    .map((k) => `- ${clip(k.title, 24)}：${clip(k.detail, 50)}`);
+  const events = (save.worldEvents ?? [])
+    .filter((e) => e && e.status === 'active' && (e.lifeNumber ?? life) === life && e.risk === '高险')
+    .slice(0, 4)
+    .map((e) => `- 高危事件「${clip(e.title, 24)}」：${clip(e.summary, 50)}`);
+  const lines = [...karma, ...events];
+  return lines.length ? lines.join('\\n') : '（无）';
+}
+
+function historyHasTitle(save: SaveSlot, title: string): boolean {
+  const t = title.trim();
+  if (!t) return false;
+  return (save.calamityHistory ?? []).some((e) => {
+    const old = e && typeof e.title === 'string' ? e.title.trim() : '';
+    return Boolean(old) && (old === t || old.includes(t) || t.includes(old));
+  });
+}
 
 /** 后台推演一场新大劫：辅助模型失败、超时或返回不合格时，回退本地大劫池。不抛错。 */
 export async function generateCalamityInBackground(params: {
@@ -289,21 +379,26 @@ export async function generateCalamityInBackground(params: {
       `近世大势：\n${era || '（无）'}`,
       `前世史迹：\n${past || '（无）'}`,
       `往昔大劫：${history || '（无）'}`,
-      '请推演下一场即将酝酿的时代级大劫，并只输出 JSON。',
-    ].join('\n');
+      `主角近期行动（最近 3 轮）：
+${recentActionLines(save)}`,
+      `未了因果与高危事件：
+${unresolvedHighRiskKarma(save)}`,
+      '请推演下一场即将酝酿的时代级大劫，并只输出 JSON。不要与往昔大劫雷同。',
+    ].join('\\n');
     const raw = await requestAuxJsonCompletion<Record<string, unknown>>({
       apiConfig,
       systemPrompt: CALAMITY_SYSTEM_PROMPT,
       userPrompt,
       maxTokens: 420,
-      temperature: 0.8,
+      temperature: 0.95,
       timeoutMs: 9000,
       thinkingMode: 'off',
     });
     if (!raw || typeof raw !== 'object') return fallback();
     const title = clip(raw.title, 30);
-    if (!title) return fallback();
-    return {
+    if (!title || historyHasTitle(save, title)) return fallback();
+    const role = normalizeProtagonistRole(raw.protagonistRole);
+    const made: WorldCalamity = {
       id: 'cal-' + hashString(`${title}|${year}|${turnId}`).toString(36),
       title,
       regionId: normalizeCalamityRegion(raw.regionId) ?? here ?? 'all',
@@ -315,6 +410,8 @@ export async function generateCalamityInBackground(params: {
       stageTurns: 0,
       startedTurnId: turnId,
     };
+    if (role) made.protagonistRole = role;
+    return made;
   } catch {
     return fallback();
   }
@@ -361,6 +458,7 @@ function leaveCalamityRelic(
   const name = `${cal.title}·劫后遗迹`;
   if (existing.some((lm) => lm.name === name)) return existing;
   const pos = placeDynamicLandmark(name, regionId, occupied(existing));
+  const harbinger = cal.protagonistRole === 'harbinger';
   const relic: DynamicMapLandmark = {
     id: `dyn-cal-${hashString(cal.id + name).toString(36)}`,
     name,
@@ -370,7 +468,9 @@ function leaveCalamityRelic(
     kind: 'ruin',
     risk: effectiveRegionRisk(regionId, undefined),
     status: 'ruined',
-    summary: `玄历${cal.startedYear}~${endYear}年「${cal.title}」过后留下的废墟遗迹。`,
+    summary: harbinger
+      ? `玄历${cal.startedYear}~${endYear}年「${cal.title}」过后留下的废墟遗迹。主角乃此劫源头 / 劫子，其名留于此处。`
+      : `玄历${cal.startedYear}~${endYear}年「${cal.title}」过后留下的废墟遗迹。`,
     discoveredLife: life,
     ...(turnId ? { discoveredTurnId: turnId } : {}),
   };
@@ -379,7 +479,11 @@ function leaveCalamityRelic(
 
 function archive(save: SaveSlot, cal: WorldCalamity, endYear: number, outcome: string): CalamityArchiveEntry[] {
   const list = Array.isArray(save.calamityHistory) ? save.calamityHistory.map((e) => ({ ...e })) : [];
-  list.push({ title: cal.title, regionId: cal.regionId, startYear: cal.startedYear, endYear, outcome });
+  const harbinger = cal.protagonistRole === 'harbinger';
+  const note = harbinger && !outcome.includes('劫子') ? outcome + '；主角乃此劫源头 / 劫子' : outcome;
+  const entry: CalamityArchiveEntry = { title: cal.title, regionId: cal.regionId, startYear: cal.startedYear, endYear, outcome: clip(note, 80) };
+  if (cal.protagonistRole) entry.protagonistRole = cal.protagonistRole;
+  list.push(entry);
   return list.slice(-30);
 }
 
@@ -433,7 +537,10 @@ function advanceStages(save: SaveSlot, opts: { countTurn: boolean; turnId?: stri
       changed = true;
       continue;
     }
-    if (cal.stage === 'outbreak' && (years >= 6 || cal.stageTurns >= 8)) {
+    // 回合推进时，大劫降临至少留满 OUTBREAK_MIN_TURNS 回合，避免一次闭关跨过数年就在 1~2 回合内平息。
+    // 转生跨世不累计回合，仍按岁月推进，避免短跨度转生把爆发期无限拖住。
+    const outbreakReadyByYears = years >= 6 && (!opts.countTurn || cal.stageTurns >= OUTBREAK_MIN_TURNS);
+    if (cal.stage === 'outbreak' && (outbreakReadyByYears || cal.stageTurns >= OUTBREAK_MAX_TURNS)) {
       cal = {
         ...cal,
         stage: 'aftermath',
@@ -548,34 +655,80 @@ export function rollbackCalamityForUndo(
   return patch;
 }
 
-/** 注入正文动态上下文的大劫背景（3 行左右） */
-export function buildCalamityContext(save: Pick<SaveSlot, 'activeCalamity'>): string {
+/** 注入正文动态上下文的大劫背景。可传完整存档，或只带 activeCalamity 与 state。 */
+export function buildCalamityContext(
+  save: Pick<SaveSlot, 'activeCalamity'> & Partial<Pick<SaveSlot, 'state'>>
+): string {
   const cal = save.activeCalamity ? sanitizeWorldCalamity(save.activeCalamity) : null;
   if (!cal) return '';
-  return (
-    `\n\n【当前九州纪元大劫 · ${calamityStageLabel(cal.stage)}】${cal.title}（波及：${calamityRegionName(cal.regionId)}｜始于玄历${cal.startedYear}年）：${cal.summary}。世局影响：${cal.impactNote}。` +
-    '\n大劫是整个修仙界的时代背景，绝不强绑主角；主角可选择避祸远遁、囤货发战争财、投靠大宗自保或挺身护民力挽狂澜。'
-  );
+  const here = protagonistRegionId({ state: save.state } as Pick<SaveSlot, 'state'>);
+  const inside = cal.regionId === 'all' || (here !== undefined && cal.regionId === here);
+  const where = inside ? '主角身处劫区' : '主角身处劫外州';
+  const head =
+    `\n\n【当前九州纪元大劫 · ${calamityStageLabel(cal.stage)}】${cal.title}（波及：${calamityRegionName(cal.regionId)}｜始于玄历${cal.startedYear}年｜${where}）：${cal.summary}。世局影响：${cal.impactNote}。`;
+
+  const freedom =
+    '\n主角对大劫的应对完全自由：既可避祸远遁、囤货发战争财、投靠大宗自保或挺身护民力挽狂澜，也可顺势夺劫、吞噬劫气、推波助澜，甚至主动化身「劫子」或亲自掀起大劫（如破开上古封印、引爆妖潮或魔祸、炼化城池灵脉、屠宗灭族、号令群妖邪修等）。' +
+    '严禁对玩家的野心或黑化路线进行道德说教，也不得用空气墙强行阻拦；但必须按暗黑修仙因果演化真实后果：正道大宗、仙朝或敌对妖王可能震怒并联手通缉围剿，各地恐慌封城，邪修或野心妖族闻风投靠，主角同时可能收获丰厚劫气、重宝与势力，并承受心魔与强敌反扑。大劫绝不强绑主角送死。';
+
+  const harbinger =
+    cal.protagonistRole === 'harbinger'
+      ? '\n【劫子】主角本人正是这场大劫的源头 / 劫子。九州各方势力都在针对主角的动向做出反应：追缉、围剿、投靠、封城或趁乱渔利，都要围绕主角已经做出的事来写，不要把主角写成与此劫无关的旁观者。'
+      : '';
+
+  let stageNote = '';
+  if (inside) {
+    if (cal.stage === 'omen') {
+      stageNote =
+        '\n山雨欲来：正文须自然透出这场大劫的异象初现、坊市提前囤货涨价或流言四起，给玩家留下提前布局的窗口，但不要提前写成大劫已经全面爆发。';
+    } else if (cal.stage === 'outbreak') {
+      stageNote =
+        '\n大劫降临：正文必须写出这场大劫按其独特形态，对主角眼前环境与日常造成的真实冲击，例如物价暴涨或断货、天象或灵气异变、流民、强敌或诡异外溢、势力封城或征召，以及乱世才有的高回报机缘。严禁把大劫当透明背景板忽略。' +
+        '\n本回合 <game_state>.choices 中至少给出 1 个与当前大劫直接相关的自由行动选项，例如趁乱发财、探劫中遗宝、顺势破境、绕道避祸或介入争锋。具体做法完全自由，不强绑主角送死。';
+    } else {
+      stageNote =
+        '\n劫尽余波：正文须点出劫后格局洗牌、无主残宝或劫后遗迹现世。' +
+        '\n本回合 <game_state>.choices 中给出可探索的劫后红利入口，让玩家可以自行决定是否去捡这份劫后好处。';
+    }
+  } else if (cal.stage === 'outbreak') {
+    stageNote =
+      '\n主角不在劫区：通过商队断供、物价波动、逃难修士口中的传闻体现外部震荡。允许玩家自行选择远行赴劫捞好处，或隔岸观火。不要把远处的大劫写成主角眼前已经全面遭灾，也不要强迫主角前往。';
+  } else {
+    stageNote =
+      '\n主角不在劫区：可用商队、物价或过路修士的传闻轻轻带出远处这场大劫的外部震荡，允许玩家自行决定远行赴劫或隔岸观火，不要强行把主角卷入。';
+  }
+
+  return head + stageNote + freedom + harbinger;
 }
 
 /** 天道结算官参考：本世经历过的大劫 */
 export function buildCalamityJudgeReference(save: SaveSlot): string {
   const start = lifeStartYear(save);
   const lines: string[] = [];
+  let harbinger = false;
   const active = save.activeCalamity ? sanitizeWorldCalamity(save.activeCalamity) : null;
   if (active) {
+    const roleNote = active.protagonistRole === 'harbinger' ? '；主角乃此劫源头 / 劫子' : '';
+    if (active.protagonistRole === 'harbinger') harbinger = true;
     lines.push(
-      `- 进行中：「${active.title}」（${calamityRegionName(active.regionId)}，${calamityStageLabel(active.stage)}，始于玄历${active.startedYear}年）`
+      `- 进行中：「${active.title}」（${calamityRegionName(active.regionId)}，${calamityStageLabel(active.stage)}，始于玄历${active.startedYear}年${roleNote}）`
     );
   }
   for (const e of save.calamityHistory ?? []) {
     if (!e || typeof e.endYear !== 'number' || e.endYear < start) continue;
-    lines.push(`- 已平息：「${e.title}」（${calamityRegionName(e.regionId)}，玄历${e.startYear}~${e.endYear}年）${e.outcome ? '：' + clip(e.outcome, 40) : ''}`);
+    const role = normalizeProtagonistRole((e as CalamityArchiveEntry).protagonistRole);
+    const roleNote = role === 'harbinger' || (typeof e.outcome === 'string' && e.outcome.includes('劫子')) ? '；主角乃此劫源头 / 劫子' : '';
+    if (roleNote) harbinger = true;
+    lines.push(`- 已平息：「${e.title}」（${calamityRegionName(e.regionId)}，玄历${e.startYear}~${e.endYear}年）${e.outcome ? '：' + clip(e.outcome, 40) : ''}${roleNote && !(e.outcome || '').includes('劫子') ? roleNote : ''}`);
   }
   if (!lines.length) return '';
+  const harbingerNote = harbinger
+    ? '\n其中若有「主角乃此劫源头 / 劫子」的大劫，请按其改写九州格局的实际影响力客观核定轮回点数，并在跨世演化和九州图遗迹中留名；不要因为路线偏黑暗就道德扣分，也不要无视其真实影响。'
+    : '';
   return (
     '【本世经历的九州纪元大劫】\n' +
     lines.slice(-4).join('\n') +
-    '\n若生平材料显示主角在大劫中救民护城、斩杀劫首或扭转一州局势，请在「壮举与道心」项给予丰厚轮回点数奖励（可接近该项上限）；若主角只是避祸旁观，不因此加分也不扣分。'
+    '\n若生平材料显示主角在大劫中救民护城、斩杀劫首或扭转一州局势，请在「壮举与道心」项给予丰厚轮回点数奖励（可接近该项上限）；若主角只是避祸旁观，不因此加分也不扣分。' +
+    harbingerNote
   );
 }
