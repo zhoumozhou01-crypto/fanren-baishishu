@@ -1624,7 +1624,7 @@ export async function generateBackgroundsWithAI(config: ApiConfig): Promise<Back
   }
 }
 
-export const STATE_REPAIR_MAX_TOKENS = 800;
+export const STATE_REPAIR_MAX_TOKENS = 1200;
 export const STATE_REPAIR_TEMPERATURE = 0.1;
 
 /** 极简 <game_state> Schema 说明（不含世界书），用于漏写状态标签时的静默补抽。 */
@@ -1667,7 +1667,8 @@ export function buildStateRepairRequest(
   config: ApiConfig,
   systemPrompt: string,
   userPrompt: string,
-  jsonMode = true
+  jsonMode = true,
+  omitThinking = false
 ): { endpoint: string; headers: Record<string, string>; body: Record<string, unknown> } {
   if (config.protocol === 'gemini') {
     const base = trimSlash(config.baseUrl || 'https://generativelanguage.googleapis.com/v1beta');
@@ -1682,6 +1683,8 @@ export function buildStateRepairRequest(
           temperature: STATE_REPAIR_TEMPERATURE,
           maxOutputTokens: STATE_REPAIR_MAX_TOKENS,
           responseMimeType: 'application/json',
+          // 补抽默认关闭深度思考，避免思考过程挤占输出额度导致 JSON 截断
+          ...(omitThinking ? {} : { thinkingConfig: { thinkingBudget: 0 } }),
         },
       },
     };
@@ -1695,6 +1698,8 @@ export function buildStateRepairRequest(
       max_tokens: STATE_REPAIR_MAX_TOKENS,
       stream: false,
       ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+      // 补抽默认关闭深度思考，避免思考过程挤占输出额度导致 JSON 截断
+      ...(omitThinking ? {} : { reasoning_effort: 'minimal' }),
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
@@ -1727,15 +1732,19 @@ export async function requestStateRepairDetailed(
   narrative: string,
   signal?: AbortSignal
 ): Promise<StateRepairResult> {
-  if (!config.apiKey.trim()) throw new Error('尚未填写 API Key');
+  // 已配置独立后台快模型时用快模型补抽；未配置（或独立配置不完整）时回退主模型
+  const targetCfg = resolveAuxModelConfig(config) ?? config;
+  if (!targetCfg.apiKey.trim()) throw new Error('尚未填写 API Key');
   const sys = STATE_REPAIR_SYSTEM_PROMPT;
   const user = buildStateRepairUserPrompt(summary, actionText, narrative);
-  const isGemini = config.protocol === 'gemini';
+  const isGemini = targetCfg.protocol === 'gemini';
   let jsonMode = !isGemini;
+  let thinkingOff = true;
   let retriedWithoutJsonMode = false;
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const req = buildStateRepairRequest(config, sys, user, jsonMode);
+  // 关闭思考与 JSON 模式各自最多因 400 回退一次
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const req = buildStateRepairRequest(targetCfg, sys, user, jsonMode, !thinkingOff);
     const resp = await fetchWithNativeFallback(req.endpoint, {
       method: 'POST',
       headers: req.headers,
@@ -1744,11 +1753,18 @@ export async function requestStateRepairDetailed(
     });
     if (!resp.ok) {
       const errText = await resp.text().catch(() => '');
-      // 少数中转站不支持 response_format：HTTP 400 时去掉该字段静默重试一次
-      if (resp.status === 400 && jsonMode && attempt === 0) {
-        jsonMode = false;
-        retriedWithoutJsonMode = true;
-        continue;
+      if (resp.status === 400 && !signal?.aborted) {
+        // 关闭思考的参数不被接受：去掉后重试，避免因此直接失败
+        if (thinkingOff) {
+          thinkingOff = false;
+          continue;
+        }
+        // 少数中转站不支持 response_format：HTTP 400 时去掉该字段静默重试一次
+        if (jsonMode) {
+          jsonMode = false;
+          retriedWithoutJsonMode = true;
+          continue;
+        }
       }
       throw new Error(
         '补抽请求失败：' + formatHttpError(resp.status, errText, resp.statusText) +
