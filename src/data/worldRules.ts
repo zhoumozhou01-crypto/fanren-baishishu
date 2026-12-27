@@ -448,6 +448,13 @@ export function locateRealmOnLadder(realm: string): number {
   return -1;
 }
 
+/** 该境界对应的气血上限基准；无法识别时返回凡人起步值 100。 */
+export function getRealmBaseMaxHp(realm: string): number {
+  const idx = locateRealmOnLadder(realm);
+  if (idx < 0) return 100;
+  return REALM_LADDER_MAX_HP[idx] ?? 100;
+}
+
 const INHERIT_RATIO: Record<string, number> = {
   realm_inherit_30: 3,
   realm_inherit_50: 5,

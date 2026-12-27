@@ -2,7 +2,7 @@ import type { CrossLifeEvolutionResult } from './crossLifeEvolution';
 import { applyMapChanges, leavePastLifeRelic } from './dynamicMap';
 import { summarizeNpcFates } from './crossLifeEvolution';
 import { archivePastLifeAffinityForNewLife } from './npcBook';
-import { BLOODLINE_TIERS, getRealmBaseMaxAge,
+import { BLOODLINE_TIERS, getRealmBaseMaxAge, getRealmBaseMaxHp,
   getSingleLifeOptionMeta,
   computeInheritedRealm,
   isRealmInheritOption,
@@ -464,9 +464,19 @@ export function applyGameStatePayload(
     });
   }
 
+  const incomingRealm =
+    typeof payload.realm === 'string' && payload.realm.trim() ? payload.realm.trim() : prev.realm;
+  const prevRealmIdx = locateRealmOnLadder(prev.realm);
+  const incomingRealmIdx = locateRealmOnLadder(incomingRealm);
+  const realmDropped =
+    prevRealmIdx >= 0 && incomingRealmIdx >= 0 && incomingRealmIdx < prevRealmIdx;
+
   if (typeof payload.maxHp === 'number' && Number.isFinite(payload.maxHp) && payload.maxHp > 0) {
-    const diff = Math.round(payload.maxHp) - prev.maxHp;
-    next.maxHp = Math.round(payload.maxHp);
+    const proposed = Math.round(payload.maxHp);
+    // 境界没有实质跌落时，不允许 AI 用更小的数字砍掉已有气血上限。
+    const nextMaxHp = realmDropped ? proposed : Math.max(prev.maxHp, proposed);
+    const diff = nextMaxHp - prev.maxHp;
+    next.maxHp = nextMaxHp;
     if (diff > 0) deltas.push({ label: `气血上限 +${diff}`, tone: 'positive' });
   }
 
@@ -675,6 +685,17 @@ export function applyGameStatePayload(
       }
       return k;
     });
+  }
+
+  const realmMaxHp = getRealmBaseMaxHp(next.realm);
+  if (realmMaxHp > next.maxHp) {
+    const gained = realmMaxHp - next.maxHp;
+    next.maxHp = realmMaxHp;
+    // 气血已为 0 视为身死，不把上限补差加回去，避免误复活。
+    if (next.hp > 0) {
+      next.hp = Math.min(next.maxHp, next.hp + gained);
+    }
+    deltas.push({ label: `气血上限 +${gained}`, tone: 'positive' });
   }
 
   const ascended = Boolean(payload.ascended) || next.realm.includes('仙人');

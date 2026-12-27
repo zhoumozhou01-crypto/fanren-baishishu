@@ -14,6 +14,7 @@ import { sanitizeMemoryEdge, sanitizeMemoryItem } from './memoryDb';
 import {
   collapseDuplicateSkills,
 } from './stateEngine';
+import { getRealmBaseMaxHp } from '../data/worldRules';
 import type { ApiConfig, EraChronicle, MemoryEdge, MemoryItem, SaveSlot, SkillEntry, ThemeMode } from '../types/game';
 
 const SAVES_KEY = 'fanren_baishishu_saves_v1';
@@ -89,13 +90,31 @@ export function sanitizeSaveSlot(save: SaveSlot): SaveSlot {
   const rawSkills = Array.isArray(save?.state?.skills) ? save.state.skills : [];
   const cleanSkills = collapseDuplicateSkills(rawSkills as SkillEntry[]);
 
-  const nextState = save.state
+  let nextState = save.state
     ? {
         ...save.state,
         skills: cleanSkills,
         karma: Array.isArray(save.state.karma) ? save.state.karma : [],
       }
     : save.state;
+
+  if (
+    nextState &&
+    typeof nextState.realm === 'string' &&
+    typeof nextState.maxHp === 'number' &&
+    Number.isFinite(nextState.maxHp)
+  ) {
+    const realmMaxHp = getRealmBaseMaxHp(nextState.realm);
+    if (nextState.maxHp < realmMaxHp) {
+      const oldMaxHp = nextState.maxHp;
+      const wasFull = typeof nextState.hp === 'number' && nextState.hp >= oldMaxHp;
+      nextState = {
+        ...nextState,
+        maxHp: realmMaxHp,
+        hp: wasFull ? realmMaxHp : nextState.hp,
+      };
+    }
+  }
 
   return {
     ...save,
