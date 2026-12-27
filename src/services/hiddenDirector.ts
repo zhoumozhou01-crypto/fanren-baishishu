@@ -60,10 +60,11 @@ export function shouldRunHiddenDirector(params: {
 }
 
 const DIRECTOR_SYSTEM_PROMPT =
-  '你是文字修仙游戏《凡人百世书》的幕后导演。请站在幕后势力、反派、觊觎者或路人的视角推演：主角最近的真实举动，在暗处惊动了谁？' +
+  '你是文字修仙游戏《凡人百世书》的幕后导演。请站在幕后势力、反派、觊觎者或路人的视角推演：主角最近的真实举动，在暗处惊动了谁？也可结合当前地域、势力与人物志，推演符合修仙界运转的暗流。' +
   '只输出一个合法 JSON 对象，不要解释，不要 Markdown 代码块。格式：{"newThread":{"title":"简短标题","detail":"暗处正在酝酿什么，40~80字","actor":"幕后人物或势力"},"advanceIds":["已有暗线ID"],"resolvedIds":["已有暗线ID"]}。' +
-  '核心约束：绝不平白无故瞎编。只有主角最近确实露财、怀璧、出入黑市或险地、与人结仇、当众破境，或旧怨未消时，才可以新增暗线；' +
-  '若主角最近一直在安全处低调闭关、休整，且没有旧怨、没有露财，必须返回空对象 {}，不要强行制造危机。' +
+  '核心约束：绝不平白无故瞎编。主角最近确实露财、怀璧、出入黑市或险地、与人结仇、当众破境，或旧怨未消时，可以新增暗线；' +
+  '此外，若当前地域、势力或人物志里确有来由，也可推演旁人抢夺机缘、宗门或坊市利益洗牌、故人陷入麻烦或另有所图、有人看中主角手段想拉拢或借刀杀人等暗流。' +
+  '只有在主角安稳闭关且近期既无旧怨人脉牵连、也无外界局势变动时，才必须返回空对象 {}，不要强行制造危机。' +
   'advanceIds 填因事态发展而逼近的已有暗线；resolvedIds 填剧情中已经了结或不再成立的暗线。没有就省略该字段。';
 
 function recentTurnSummaries(save: SaveSlot): string {
@@ -258,9 +259,18 @@ export function buildHiddenThreadsContext(threads: HiddenThread[] | undefined, l
     used += line.length;
   }
   if (lines.length === 0) return '';
+  const shown = list.slice(0, lines.length);
+  const hasBrewing = shown.some((t) => t.stage !== 'approaching');
+  const hasApproaching = shown.some((t) => t.stage === 'approaching');
+  let guide = '\n严禁直接用旁白剧透这些暗流。';
+  if (hasBrewing) guide += '酝酿中的暗线：通过蛛丝马迹、传闻或反常细节自然埋线，不剧透。';
+  if (hasApproaching) {
+    guide +=
+      '逼近中的暗线：近 1~2 回合内通过具体人物出面、盯梢露馅、消息上门或正面交锋落地成戏，不要一直拖着不爆发；一旦在正文显露或爆发，写入 event_updates.add（danger / opportunity / rumor 等合适分类）。';
+  }
   return (
     '\n\n【幕后暗流 · 主角暂不知情（仅作伏笔与自然发酵参考）】\n' +
     lines.join('\n') +
-    '\n严禁直接用旁白剧透这些暗流；等时机成熟时，通过蛛丝马迹、盯梢、传闻或冲突让它自然显露。一旦在剧情里爆发，写入 event_updates.add（danger）。'
+    guide
   );
 }
