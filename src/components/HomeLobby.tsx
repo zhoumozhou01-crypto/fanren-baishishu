@@ -43,6 +43,7 @@ import {
   uploadSaveAsCode,
 } from '../services/saveCode';
 import type { ApiConfig, SaveSlot, ThemeMode } from '../types/game';
+import { formatRealmForRace } from '../data/worldRules';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -650,7 +651,7 @@ export const HomeLobby: React.FC<Props> = ({
                       <div className="flex items-center gap-2 min-w-0">
                         <span className="truncate font-medium text-[var(--text-primary)]/90">{s.identity.name}</span>
                         <span className="shrink-0 whitespace-nowrap px-2 py-0.5 rounded-md bg-[var(--accent-gold-soft)] border border-[var(--accent-gold-border)] text-[var(--accent-gold)] font-medium text-[11px]">
-                          {s.realm}
+                          {formatRealmForRace(s.realm, s.identity?.race)}
                         </span>
                       </div>
                       <div className="text-[11px] flex items-center gap-x-2 gap-y-1 flex-wrap text-[var(--text-secondary)] tabular-nums">
@@ -945,7 +946,7 @@ export const HomeLobby: React.FC<Props> = ({
               </div>
               <div>
                 第 {deleteTarget.state.lifeNumber} 世 ·{' '}
-                <span className="text-[var(--accent-gold)]">{deleteTarget.state.realm}</span>
+                <span className="text-[var(--accent-gold)]">{formatRealmForRace(deleteTarget.state.realm, deleteTarget.state.identity?.race)}</span>
               </div>
             </div>
             <p className="text-xs font-sans-ui text-[var(--text-muted)] mb-4">

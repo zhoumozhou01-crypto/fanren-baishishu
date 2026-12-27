@@ -4,6 +4,7 @@ import {
   COMPREHENSION_TIERS,
   DESTINY_TRAITS,
   getSingleLifeOptionMeta,
+  formatRealmForRace,
 } from './worldRules';
 import { buildRebirthCustomizationDirective } from '../services/stateEngine';
 import {
@@ -346,7 +347,7 @@ ${worldYearLine}${buildCalamityContext(save)}${evolutionBlock}${timeSkipReminder
 1. 当前世数：第 ${s.lifeNumber} 世 / 100 世（${formatYearInline(worldYear)}）
 2. 寿元：${s.age} / ${s.maxAge} 岁（当前丹毒：${s.pillToxicity}/100）
 3. 气血灵力：${s.hp} / ${s.maxHp}
-4. 修为境界：${s.realm}
+4. 修为境界：${formatRealmForRace(s.realm, s.identity?.race)}
 5. 轮回底蕴：资质：${apt}｜悟性：${comp}｜血脉：${blood}｜轮回点数：${s.heritage.points}（永久命格：${traits}；本世定制项：${singleOpts}${s.heritage.singleLifeNotes ? `，备注：${s.heritage.singleLifeNotes}` : ''}）
 6. 当世身份：${s.identity.name}（${s.identity.gender}），${s.identity.race === 'yao' ? `种族：妖族（本体：${s.identity.yaoSpecies || '山野小妖'}），` : ''}出身「${s.identity.origin}」，势力「${s.identity.faction}」，所在地域「${s.identity.region}」，财物「${s.wealth}」
 7. 功法与秘术：

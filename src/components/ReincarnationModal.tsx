@@ -25,6 +25,7 @@ import {
   HIGH_BIRTH_OPTION_IDS,
   YAO_SPECIES_PRESETS,
   getYaoSpeciesPreset,
+  formatRealmForRace,
 } from '../data/worldRules';
 import { AncientCorners } from './AncientDecor';
 import ClickSpark from './reactbits/ClickSpark';
@@ -249,7 +250,7 @@ export const ReincarnationModal: React.FC<Props> = ({
           <div className="relative z-10 flex items-start justify-between gap-3 mb-3.5">
             <div className="space-y-1.5 font-sans-ui text-xs min-w-0">
               <div className="text-[var(--text-secondary)]">
-                终局修为：<strong className="text-[var(--accent-gold)]">{state.realm}</strong> · 享年{' '}
+                终局修为：<strong className="text-[var(--accent-gold)]">{formatRealmForRace(state.realm, state.identity?.race)}</strong> · 享年{' '}
                 <strong>{state.age}</strong> 岁
               </div>
               {settlement.causeOfDeath && (
@@ -694,7 +695,7 @@ export const ReincarnationModal: React.FC<Props> = ({
                                   <span className="block">{tier.tierLabel ?? tier.name}</span>
                                   {inheritPreview && (
                                     <span className="block text-[10.5px] text-[var(--accent-gold)] break-words">
-                                      {shortLabel} · 起步：{inheritPreview.realm}
+                                      {shortLabel} · 起步：{formatRealmForRace(inheritPreview.realm, nextRace)}
                                     </span>
                                   )}
                                   <span className="block text-[10px] text-[var(--text-muted)] break-words">

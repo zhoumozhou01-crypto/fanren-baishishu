@@ -10,7 +10,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { drawRandomBackgrounds } from '../data/backgrounds';
-import { ALL_REALMS, YAO_SPECIES_PRESETS, getRealmBaseMaxAge, getYaoSpeciesPreset } from '../data/worldRules';
+import { ALL_REALMS, YAO_SPECIES_PRESETS, formatRealmForRace, getRealmBaseMaxAge, getYaoSpeciesPreset } from '../data/worldRules';
 import { generateBackgroundsWithAI } from '../services/llmClient';
 import ClickSpark from './reactbits/ClickSpark';
 import SpotlightCard from './reactbits/SpotlightCard';
@@ -351,7 +351,7 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
                         </span>
                       )}
                       <span className="px-2 py-0.5 rounded bg-[var(--bg-surface-2)] text-[var(--accent-gold)]">
-                        {card.initialRealm}
+                        {formatRealmForRace(card.initialRealm, card.race === 'yao' || race === 'yao' ? 'yao' : 'human')}
                       </span>
                       <span className="px-2 py-0.5 rounded bg-[var(--bg-surface-2)] text-[var(--text-secondary)]">
                         {card.initialAge}岁 / 寿{card.initialMaxAge}
@@ -535,7 +535,7 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
                 >
                   {ALL_REALMS.map((r) => (
                     <option key={r} value={r}>
-                      {r}
+                      {formatRealmForRace(r, draft.race)}
                     </option>
                   ))}
                 </select>

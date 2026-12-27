@@ -92,6 +92,7 @@ import { ReincarnationModal } from './ReincarnationModal';
 import { LifePosterModal } from './LifePosterModal';
 import type { LifePosterInput } from '../services/lifePoster';
 import { StoryRichText } from './StoryRichText';
+import { formatRealmForRace } from '../data/worldRules';
 import { WorldEventsDrawer } from './WorldEventsDrawer';
 import { NpcBookDrawer } from './NpcBookDrawer';
 import {
@@ -297,11 +298,24 @@ function buildEvolutionRumorLines(
 
 const MESSAGE_PAGE_SIZE = 20;
 
+/** 正文字号四档：缺省或非法值按「标准」处理 */
+const STORY_FONT_SIZE_CLASS: Record<'sm' | 'md' | 'lg' | 'xl', string> = {
+  sm: 'text-[14px] leading-[1.75]',
+  md: 'text-[16px] leading-[1.85]',
+  lg: 'text-[18px] leading-[1.9]',
+  xl: 'text-[20px] leading-[1.95]',
+};
+
+function storyFontSizeClass(size: ApiConfig['storyFontSize']): string {
+  return STORY_FONT_SIZE_CLASS[size === 'sm' || size === 'lg' || size === 'xl' ? size : 'md'];
+}
+
 interface StoryMessageCardProps {
   msg: StoryMessage;
   playerName: string;
   showLatestActions: boolean;
   showTurnStats: boolean;
+  storyTextClass: string;
   onUndo: () => void;
   onRegenerate: () => void;
   onOpenAdjust: () => void;
@@ -328,6 +342,7 @@ const StoryMessageCard = React.memo(function StoryMessageCard({
   playerName,
   showLatestActions,
   showTurnStats,
+  storyTextClass,
   onUndo,
   onRegenerate,
   onOpenAdjust,
@@ -384,7 +399,7 @@ const StoryMessageCard = React.memo(function StoryMessageCard({
                   <AncientCorners />
                   <StoryRichText
                     text={msg.content}
-                    className="relative z-10 text-[15px] text-[var(--text-primary)] narrative-prose"
+                    className={`relative z-10 ${storyTextClass} text-[var(--text-primary)] narrative-prose`}
                   />
                 </div>
 
@@ -2410,7 +2425,7 @@ export const GamePlay: React.FC<Props> = ({
                   data-testid="gameplay-realm-label"
                   className="text-[13px] font-bold text-[var(--accent-gold)] whitespace-nowrap tracking-wide leading-none"
                 >
-                  {s.realm}
+                  {formatRealmForRace(s.realm, s.identity?.race)}
                 </span>
               </button>
             </div>
@@ -2672,6 +2687,7 @@ export const GamePlay: React.FC<Props> = ({
                 playerName={s.identity.name}
                 showLatestActions={isLatest && !streaming && !save.isEnded}
                 showTurnStats={apiConfig.showTurnStats !== false}
+                storyTextClass={storyFontSizeClass(apiConfig.storyFontSize)}
                 onUndo={stableUndo}
                 onRegenerate={stableRegenerate}
                 onOpenAdjust={stableOpenAdjust}
@@ -2684,7 +2700,7 @@ export const GamePlay: React.FC<Props> = ({
 
           {/* Streaming Live Bubble */}
           {streaming && (
-            <article className="scroll-card ancient-card rounded-2xl px-4 py-4 text-[15px] text-[var(--text-primary)] narrative-prose border-[var(--accent-gold-border)] overflow-hidden">
+            <article className={`scroll-card ancient-card rounded-2xl px-4 py-4 ${storyFontSizeClass(apiConfig.storyFontSize)} text-[var(--text-primary)] narrative-prose border-[var(--accent-gold-border)] overflow-hidden`}>
               <AncientCorners />
               <div className="relative z-10">
                 {streamDisplay ? (

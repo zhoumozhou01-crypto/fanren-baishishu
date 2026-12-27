@@ -55,6 +55,8 @@ export type WritingStyle = 'plain' | 'classical';
 export type StoryLength = 'brief' | 'short' | 'medium' | 'long';
 export type ThinkingMode = 'default' | 'off' | 'low' | 'high';
 export type BodyFontMode = 'serif' | 'sans';
+/** 正文字号档位：小 / 标准 / 大 / 特大 */
+export type StoryFontSize = 'sm' | 'md' | 'lg' | 'xl';
 
 export type AmbientSoundMode = 'off' | 'rain' | 'wind' | 'furnace';
 
@@ -112,6 +114,8 @@ export interface ApiConfig {
   storyLength?: StoryLength;
   /** 正文字体：serif 古风宋体（默认）/ sans 清爽黑体 */
   bodyFont?: BodyFontMode;
+  /** 正文字号：sm 小 14px / md 标准 16px（默认）/ lg 大 18px / xl 特大 20px */
+  storyFontSize?: StoryFontSize;
   /** 世界书加载模式（全局偏好，不随渠道预设切换而改变）：modular 按需挂载（默认）/ full 全量静态 */
   worldbookMode?: WorldbookMode;
   /** 转生时启用 AI 推演沧海桑田（全局偏好，默认 true；关闭则只用本地保底，零调用） */

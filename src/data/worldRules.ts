@@ -1,4 +1,4 @@
-import type { BackgroundQuality, IdentityInfo, RatingGrade } from '../types/game';
+import type { BackgroundQuality, CharacterRace, IdentityInfo, RatingGrade } from '../types/game';
 
 export interface ShopTier {
   name: string;
@@ -396,6 +396,39 @@ function parseCnNumber(token: string): number | null {
 }
 
 /**
+ * 妖族通灵前境界展示名（仅用于显示与提示词，不改写存档里的境界文字）。
+ * 底层仍使用 REALM_LADDER 的人类武者称谓，保证老存档与数值逻辑不变。
+ */
+const YAO_REALM_SEPARATOR = "(?:\\s|·|・|•|\\.|．|-|—)*";
+const YAO_PRE_TONGLING_DISPLAY: Array<[RegExp, string]> = [
+  [new RegExp('(?:武者' + YAO_REALM_SEPARATOR + ')?大先天(?:境)?'), '大妖胚·大先天'],
+  [new RegExp('(?:武者' + YAO_REALM_SEPARATOR + ')?小先天(?:境)?'), '半妖·小先天'],
+  [new RegExp('(?:武者' + YAO_REALM_SEPARATOR + ')?大后天(?:境)?'), '凝脉小妖'],
+  [new RegExp('(?:武者' + YAO_REALM_SEPARATOR + ')?小后天(?:境)?'), '淬骨小妖'],
+  [new RegExp('(?:武者' + YAO_REALM_SEPARATOR + ')?一流(?:武者)?'), '小妖·高阶'],
+  [new RegExp('(?:武者' + YAO_REALM_SEPARATOR + ')?二流(?:武者)?'), '小妖·中阶'],
+  [new RegExp('(?:武者' + YAO_REALM_SEPARATOR + ')?三流(?:武者)?'), '小妖·初阶'],
+  [/凡人|凡俗|平民|布衣/, '凡兽'],
+  [/^武者$/, '小妖·初阶'],
+];
+
+/**
+ * 按种族格式化境界展示文字。
+ * 非妖族（含老存档缺少 race）原样返回；妖族把通灵境之前的凡俗/武者称谓换成妖族称谓，
+ * 通灵 / 羽化 / 仙人及已经是妖族称谓的文字保持不变。只替换称谓本身，保留前后附加文字。
+ */
+export function formatRealmForRace(realm: string, race?: CharacterRace): string {
+  if (race !== 'yao' || typeof realm !== 'string' || !realm) return realm;
+  const compact = realm.replace(/\s+/g, '');
+  if (/通灵|羽化|仙人|炼气|筑基|金丹/.test(compact)) return realm;
+  if (/凡兽|小妖|淬骨|凝脉|半妖|大妖胚/.test(compact)) return realm;
+  for (const [re, label] of YAO_PRE_TONGLING_DISPLAY) {
+    if (re.test(compact)) return compact.replace(re, label);
+  }
+  return realm;
+}
+
+/**
  * 把存档里的境界文字定位到阶梯下标；无法识别时返回 -1。
  * 兼容「三流武者」「金丹境」「通灵七重」「灵台」等常见写法。
  */
@@ -437,6 +470,15 @@ export function locateRealmOnLadder(realm: string): number {
     return idx('通灵一重·入门');
   }
   if (r.includes('筑基')) return idx('通灵六重·灵台');
+  // 妖族通灵前称谓（AI 可能直接写出），对应阶梯 0~7
+  if (r.includes('大妖胚')) return idx('武者·大先天');
+  if (r.includes('半妖')) return idx('武者·小先天');
+  if (r.includes('凝脉小妖')) return idx('武者·大后天');
+  if (r.includes('淬骨小妖')) return idx('武者·小后天');
+  if (r.includes('小妖') && r.includes('高阶')) return idx('武者·一流');
+  if (r.includes('小妖') && r.includes('中阶')) return idx('武者·二流');
+  if (r.includes('小妖')) return idx('武者·三流');
+  if (r.includes('凡兽')) return 0;
   if (r.includes('大先天')) return idx('武者·大先天');
   if (r.includes('小先天') || r.includes('先天')) return idx('武者·小先天');
   if (r.includes('大后天')) return idx('武者·大后天');

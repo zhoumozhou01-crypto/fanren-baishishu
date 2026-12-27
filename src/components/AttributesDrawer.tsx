@@ -26,6 +26,7 @@ import {
   ALL_REALMS,
   YAO_SPECIES_PRESETS,
   formatRaceLabel,
+  formatRealmForRace,
   APTITUDE_TIERS,
   BLOODLINE_TIERS,
   COMPREHENSION_TIERS,
@@ -346,7 +347,7 @@ export const AttributesDrawer: React.FC<Props> = ({
                   第 {s.lifeNumber} 世 · {s.identity.name}
                 </div>
                 <div className="text-[11px] font-sans-ui text-[var(--accent-gold)] truncate">
-                  {s.realm} · {s.identity.gender} · {s.age}岁
+                  {formatRealmForRace(s.realm, s.identity?.race)} · {s.identity.gender} · {s.age}岁
                 </div>
                 <button
                   type="button"
@@ -426,7 +427,7 @@ export const AttributesDrawer: React.FC<Props> = ({
                   >
                     {ALL_REALMS.map((r) => (
                       <option key={r} value={r}>
-                        {r}
+                        {formatRealmForRace(r, draft.identity?.race ?? s.identity?.race)}
                       </option>
                     ))}
                   </select>
@@ -450,7 +451,7 @@ export const AttributesDrawer: React.FC<Props> = ({
             ) : (
               <div className="flex items-baseline justify-between mt-1">
                 <div className="text-lg font-bold font-serif text-[var(--accent-gold)]">
-                  {s.realm}
+                  {formatRealmForRace(s.realm, s.identity?.race)}
                 </div>
                 <div className="text-[11px] text-[var(--text-secondary)]">
                   轮回点数：<strong className="text-[var(--accent-gold)]">{s.heritage.points}</strong>

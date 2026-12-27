@@ -701,7 +701,8 @@ button:not(:disabled):active {
 
 .narrative-prose p {
   margin: 0 0 0.9em 0;
-  line-height: 1.95;
+  /* 行高跟随正文字号档位（容器上的 leading-*），标准档为 1.85 */
+  line-height: inherit;
   text-indent: 2em;
   text-align: justify;
   text-justify: inter-ideograph;

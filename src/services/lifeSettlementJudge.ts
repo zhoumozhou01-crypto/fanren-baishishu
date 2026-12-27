@@ -73,6 +73,13 @@ export function realmRank(realm: string | undefined): number {
     [/凝神|三重/, '通灵三重·凝神'],
     [/初窥|二重/, '通灵二重·初窥'],
     [/通灵/, '通灵一重·入门'],
+    [/大妖胚|大先天/, '武者·大先天'],
+    [/半妖/, '武者·小先天'],
+    [/凝脉小妖/, '武者·大后天'],
+    [/淬骨小妖/, '武者·小后天'],
+    [/小妖.*高阶|高阶.*小妖/, '武者·一流'],
+    [/小妖.*中阶|中阶.*小妖/, '武者·二流'],
+    [/小妖/, '武者·三流'],
     [/大先天/, '武者·大先天'],
     [/先天/, '武者·小先天'],
     [/大后天/, '武者·大后天'],
@@ -84,7 +91,7 @@ export function realmRank(realm: string | undefined): number {
   for (const [re, name] of keys) {
     if (re.test(r)) return ALL_REALMS.indexOf(name);
   }
-  if (/凡人|平民|农夫|孩童/.test(r)) return 0;
+  if (/凡人|凡兽|平民|农夫|孩童/.test(r)) return 0;
   return -1;
 }
 

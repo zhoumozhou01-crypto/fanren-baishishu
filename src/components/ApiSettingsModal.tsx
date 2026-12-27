@@ -102,6 +102,10 @@ function hydrateConfig(config: ApiConfig): ApiConfig {
         ? config.thinkingMode
         : 'default',
     bodyFont: config.bodyFont === 'sans' ? 'sans' : 'serif',
+    storyFontSize:
+      config.storyFontSize === 'sm' || config.storyFontSize === 'lg' || config.storyFontSize === 'xl'
+        ? config.storyFontSize
+        : 'md',
     worldbookMode: config.worldbookMode === 'full' ? 'full' : 'modular',
     crossLifeAiEvolution: config.crossLifeAiEvolution !== false,
     fateDiceEnabled: config.fateDiceEnabled !== false,
@@ -1780,6 +1784,67 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
                 );
               })}
             </div>
+          </div>
+
+
+          {/* Story font size */}
+          <div data-testid="story-font-size-section">
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs font-medium text-[var(--text-secondary)]">正文字号</label>
+              <span className="text-[10px] text-[var(--text-muted)]">仅调整剧情正文大小，不影响玩法</span>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="正文字号"
+              data-testid="story-font-size-group"
+              className="grid grid-cols-4 gap-1.5"
+            >
+              {(
+                [
+                  { id: 'sm', label: '小', px: 14 },
+                  { id: 'md', label: '标准', px: 16 },
+                  { id: 'lg', label: '大', px: 18 },
+                  { id: 'xl', label: '特大', px: 20 },
+                ] as const
+              ).map((opt) => {
+                const active = (draft.storyFontSize ?? 'md') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    data-testid={`story-font-size-${opt.id}`}
+                    data-size={opt.id}
+                    onClick={() => setDraft((prev) => ({ ...prev, storyFontSize: opt.id }))}
+                    className={`min-w-0 px-1 py-2 rounded-xl border text-center cursor-pointer touch-manipulation select-none transition ${
+                      active
+                        ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    <div className="pointer-events-none text-[11px] font-bold leading-tight truncate">{opt.label}</div>
+                    <div className="pointer-events-none text-[10px] leading-tight opacity-85 truncate">{opt.px}px</div>
+                  </button>
+                );
+              })}
+            </div>
+            <p
+              data-testid="story-font-size-preview"
+              className="mt-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 px-3 py-2 text-[var(--text-primary)] break-words"
+              style={{
+                fontFamily:
+                  (draft.bodyFont ?? 'serif') === 'sans'
+                    ? '-apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif'
+                    : '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", Georgia, serif',
+                fontSize:
+                  draft.storyFontSize === 'sm' ? 14 : draft.storyFontSize === 'lg' ? 18 : draft.storyFontSize === 'xl' ? 20 : 16,
+                lineHeight:
+                  draft.storyFontSize === 'sm' ? 1.75 : draft.storyFontSize === 'lg' ? 1.9 : draft.storyFontSize === 'xl' ? 1.95 : 1.85,
+              }}
+            >
+              山雨欲来风满楼，长生路远步步惊心。
+            </p>
           </div>
 
           <label

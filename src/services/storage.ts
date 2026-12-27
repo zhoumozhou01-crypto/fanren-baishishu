@@ -35,6 +35,7 @@ export const DEFAULT_API_CONFIG: ApiConfig = {
   writingStyle: 'plain',
   storyLength: 'medium',
   bodyFont: 'serif',
+  storyFontSize: 'md',
   worldbookMode: 'modular',
   crossLifeAiEvolution: true,
   fateDiceEnabled: true,
@@ -175,6 +176,10 @@ export function loadApiConfig(): ApiConfig {
           ? parsed.storyLength
           : 'medium',
       bodyFont: parsed?.bodyFont === 'sans' ? 'sans' : 'serif',
+      storyFontSize:
+        parsed?.storyFontSize === 'sm' || parsed?.storyFontSize === 'lg' || parsed?.storyFontSize === 'xl'
+          ? parsed.storyFontSize
+          : 'md',
       worldbookMode: parsed?.worldbookMode === 'full' ? 'full' : 'modular',
       crossLifeAiEvolution: parsed?.crossLifeAiEvolution !== false,
       fateDiceEnabled: parsed?.fateDiceEnabled !== false,
