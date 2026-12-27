@@ -118,12 +118,157 @@ function clipNpcText(v: unknown, max: number): string {
   return String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
-/** 读取 NPC 年龄：只接受 1~9999 的正整数（字符串数字也接受） */
-export function normalizeNpcAge(v: unknown): number | undefined {
-  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v.trim().replace(/岁$/, '')) : NaN;
+const CN_AGE_DIGIT: Record<string, number> = {
+  零: 0, 〇: 0, 一: 1, 壹: 1, 二: 2, 贰: 2, 两: 2, 俩: 2, 三: 3, 叁: 3, 四: 4, 肆: 4,
+  五: 5, 伍: 5, 六: 6, 陆: 6, 七: 7, 柒: 7, 八: 8, 捌: 8, 九: 9, 玖: 9,
+};
+
+function cnAgeDigit(ch: string): number | undefined {
+  if (ch >= '0' && ch <= '9') return Number(ch);
+  return CN_AGE_DIGIT[ch];
+}
+
+/** 把一段中文数字（可夹阿拉伯数字）读成整数。二十七八这类相邻个位取前一个。 */
+function parseChineseNumeral(raw: string): number | undefined {
+  const s = raw.replace(/廿/g, '二十').replace(/卅/g, '三十');
+  if (!s) return undefined;
+  let total = 0;
+  let section = 0;
+  let number = 0;
+  let saw = false;
+  let prevDigit = false;
+  for (const ch of s) {
+    const d = cnAgeDigit(ch);
+    if (d !== undefined) {
+      if (prevDigit) continue;
+      number = d;
+      saw = true;
+      prevDigit = true;
+      continue;
+    }
+    prevDigit = false;
+    if (ch === '十' || ch === '拾') {
+      section += (number || 1) * 10;
+      number = 0;
+      saw = true;
+    } else if (ch === '百' || ch === '佰') {
+      section += (number || 1) * 100;
+      number = 0;
+      saw = true;
+    } else if (ch === '千' || ch === '仟') {
+      section += (number || 1) * 1000;
+      number = 0;
+      saw = true;
+    } else if (ch === '万') {
+      total += (section + (number || 1)) * 10000;
+      section = 0;
+      number = 0;
+      saw = true;
+    }
+  }
+  if (!saw) return undefined;
+  return total + section + number;
+}
+
+function clampStoredAge(n: number): number | undefined {
   if (!Number.isFinite(n)) return undefined;
   const r = Math.round(n);
   return r >= 1 && r <= 9999 ? r : undefined;
+}
+
+function toHalfWidthDigits(text: string): string {
+  return text.replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xff10 + 0x30));
+}
+
+/**
+ * 从一段年龄写法里读出整数岁数。
+ * 支持 40、"40岁"、四十岁、四十上下、三十出头、五十来岁、二十七八、百余岁、两百多岁。
+ */
+function parseAgePhrase(input: string): number | undefined {
+  const text = toHalfWidthDigits(input).replace(/\s+/g, '');
+  if (!text) return undefined;
+  const arabic = text.match(/(\d+(?:\.\d+)?)/);
+  if (arabic) {
+    let n = Number(arabic[1]);
+    if (/出头/.test(text) && Number.isFinite(n)) n += 2;
+    return clampStoredAge(n);
+  }
+  const cn = text.match(/[零〇一二两三四五六七八九十百千万廿卅壹贰叁肆伍陆柒捌玖拾佰仟俩]+/);
+  if (!cn) return undefined;
+  let n = parseChineseNumeral(cn[0]);
+  if (n === undefined) return undefined;
+  if (/出头/.test(text)) n += 2;
+  return clampStoredAge(n);
+}
+
+/** 读取 NPC 年龄：接受 1~9999 的正整数，以及常见中文数字和约数写法 */
+export function normalizeNpcAge(v: unknown): number | undefined {
+  if (typeof v === 'number') return clampStoredAge(v);
+  if (typeof v !== 'string' || !v.trim()) return undefined;
+  const trimmed = toHalfWidthDigits(v.trim());
+  const direct = Number(trimmed.replace(/岁$/, ''));
+  if (Number.isFinite(direct)) return clampStoredAge(direct);
+  return parseAgePhrase(trimmed);
+}
+
+const AGE_NUM = '[0-9０-９零〇一二两三四五六七八九十百千万廿卅壹贰叁肆伍陆柒捌玖拾佰仟俩]+';
+
+/** 从外貌或简介里找出明确写出的岁数。没有岁数标记的数字（如三阶、三十两）不算。 */
+function extractAgeMention(text: string): number | undefined {
+  const src = toHalfWidthDigits(text || '');
+  if (!src.trim()) return undefined;
+  const patterns = [
+    new RegExp('(' + AGE_NUM + ')\\s*(?:多|余|来)?\\s*[岁歲]'),
+    new RegExp('(' + AGE_NUM + ')\\s*(?:上下|左右|出头)'),
+    new RegExp('(?:年方|芳龄|年约|约莫|年纪|年岁)\\s*(' + AGE_NUM + ')'),
+    /([一二两三四五六七八九])十([一二三四五六七八九])([一二三四五六七八九])/,
+  ];
+  for (const re of patterns) {
+    const m = src.match(re);
+    if (!m) continue;
+    const phrase = m[0];
+    const age = parseAgePhrase(phrase);
+    if (age !== undefined) return age;
+  }
+  return undefined;
+}
+
+function realmAgeBonus(realm: string): number {
+  const r = realm || '';
+  if (/渡劫|大乘/.test(r)) return 800;
+  if (/合体/.test(r)) return 600;
+  if (/炼虚/.test(r)) return 400;
+  if (/化神/.test(r)) return 250;
+  if (/元婴|法相/.test(r)) return 120;
+  if (/金丹|结丹|玄丹|金身/.test(r)) return 50;
+  if (/筑基|灵台/.test(r)) return 15;
+  return 0;
+}
+
+/**
+ * 新增 NPC 漏填年龄时的兜底：先从外貌、简介里提取岁数；
+ * 没有具体数字时，按少年/青年/中年/老者等明显年龄词给一个整数，高阶修士再适当抬高。
+ */
+export function inferNpcAgeFromText(
+  appearance?: string,
+  summary?: string,
+  title?: string,
+  realm?: string
+): number {
+  const look = [appearance, summary].map((x) => String(x ?? '')).join(' ');
+  const mentioned = extractAgeMention(look) ?? extractAgeMention(String(title ?? ''));
+  if (mentioned !== undefined) return mentioned;
+
+  const words = [appearance, summary, title].map((x) => String(x ?? '')).join(' ');
+  let base = 24;
+  if (/幼童|孩童|稚子|小儿|女童|男童|稚龄/.test(words)) base = 10;
+  else if (/少年|少女/.test(words)) base = 16;
+  else if (/老者|老汉|长老|老翁|老妪|老妇|老婆婆|老头|老太|苍老|鹤发|老朽/.test(words)) base = 65;
+  else if (/中年/.test(words)) base = 42;
+  else if (/少妇|嫂子/.test(words)) base = 30;
+  else if (/青年|姑娘/.test(words)) base = 22;
+
+  return clampStoredAge(base + realmAgeBonus(String(realm ?? ''))) ?? base;
 }
 
 function readNpcAge(raw: NpcUpdateInput): number | undefined {
@@ -303,6 +448,7 @@ export function applyNpcUpdates(
       if (initCondition) npc.condition = initCondition;
       const initAge = readNpcAge(raw);
       if (initAge !== undefined) npc.age = initAge;
+      else npc.age = inferNpcAgeFromText(npc.appearance, npc.summary, npc.title, npc.realm);
       npcs.push(npc);
       const tier = getAffinityTier(npc.affinity);
       changes.push({
@@ -461,7 +607,7 @@ export function formatNpcChangePill(c: NpcChangePill): string {
 export function buildNpcsContext(npcs: NpcProfile[] | undefined, lifeNumber: number): string {
   const list = Array.isArray(npcs) ? npcs : [];
   const rules =
-    '\n人物志规则：重要 NPC 初次登场、好感变化、境界或生死变化时，请在 <game_state> 的 npc_updates 数组中更新（字段：name、title、gender、realm、appearance、personality、affinityDelta、status、summary、currentGoal、location、condition、age；龙套路人勿入列）。无姓无名的路人毛贼、临时劫匪、一次性龙套（如「疤脸瘦汉」「灰布短褂汉子」）严禁写入 npc_updates，只收录有明确姓名或后续长期戏份的重要人物。重要 NPC 初次登场时尽量给出 age（整数岁数，如 24）。' +
+    '\n人物志规则：重要 NPC 初次登场、好感变化、境界或生死变化时，请在 <game_state> 的 npc_updates 数组中更新（字段：name、title、gender、realm、appearance、personality、affinityDelta、status、summary、currentGoal、location、condition、age；龙套路人勿入列）。无姓无名的路人毛贼、临时劫匪、一次性龙套（如「疤脸瘦汉」「灰布短褂汉子」）严禁写入 npc_updates，只收录有明确姓名或后续长期戏份的重要人物。新人物入列 npc_updates 时必须填写整数 age（如 24、42、180），不可省略。' +
     '【活人自主铁律】每个 NPC 都有自己的立场、私心与正在办的事（currentGoal），绝不围着主角转。好感只影响态度亲疏，不代表随叫随到：哪怕高好感故人，若自己正闭关、重伤、赶路，或与主角利益冲突，也会拒绝、爽约、顾不上主角，甚至因自身利益隐瞒情报。负好感（敌视戒备/不死不休）仍会记仇使绊子、暗中告密或追杀；已故故人不可凭空复活。' +
     '好感不等于利益一致：即便高好感熟人，遇唯一核心机缘、生死危机或立场冲突时也可能隐瞒、竞争甚至翻脸；仇敌在共同强敌或现实利益面前也能临时交易。' +
     'NPC 藏有秘密：重要人物可隐藏真实身份、隐疾、私仇或暗线图谋，未获调查或套话前不主动向主角摊牌。' +
@@ -913,16 +1059,20 @@ export function ageLivingNpcs(
   });
 }
 
-/** 本回合 npc_updates 里明确给出了年龄的 NPC id（按 id 或名字匹配） */
+/**
+ * 本回合 npc_updates 里给出了年龄的 NPC id（按 id 或名字匹配）。
+ * 新登场但模型漏填、由本地兜底补上年龄的人，也算本回合才有的当前岁数，避免同一回合再叠加流逝年数。
+ */
 export function collectNpcIdsWithExplicitAge(npcs: NpcProfile[] | undefined, updates: unknown): Set<string> {
   const ids = new Set<string>();
   const list = Array.isArray(npcs) ? npcs : [];
   const items = extractNpcUpdateList(updates);
   for (const raw of items) {
-    if (!raw || typeof raw !== 'object' || readNpcAge(raw) === undefined) continue;
+    if (!raw || typeof raw !== 'object') continue;
     const name = String(raw.name ?? '').trim();
     const hit = list.find((x) => (raw.id && x.id === raw.id) || (name && normName(x.name) === normName(name)));
-    if (hit) ids.add(hit.id);
+    if (!hit || typeof hit.age !== 'number' || !Number.isFinite(hit.age)) continue;
+    if (readNpcAge(raw) !== undefined || hit.sourceTurnId) ids.add(hit.id);
   }
   return ids;
 }
