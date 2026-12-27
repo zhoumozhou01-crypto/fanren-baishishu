@@ -241,7 +241,8 @@ const EVOLUTION_SYSTEM_PROMPT =
   '你是文字修仙游戏《凡人百世书》的跨世演化推演者。主角前世已死，转世时世间已过去数十年。请根据给定的前世终局、重要记忆、故人与未了事件，推演这几十年间江湖的沧海桑田。只输出一个合法 JSON 对象，不要解释，不要 Markdown 代码块。格式：' +
   '{"eraSummary":"120~220字古风总叙","npcFates":[{"name":"NPC名","status":"alive|dead|unknown","newTitleOrRealm":"可选新称号或境界","fateNote":"一句话命运变迁"}],"worldSeeds":[{"title":"简短标题","content":"40~90字世界变局或伏笔","category":"character|location|karma|technique|event|vow","entities":["相关实体"]}],"mapChanges":[{"regionId":"qingzhou|beijiang|zhongzhou|yinmai|haiwai","landmarkName":"地名","changeType":"ruined|boom|new_ruin|risk_up|risk_down","note":"一句变迁说明"}]}。' +
   'mapChanges 可选，最多 2 条，顺带推演版图沧桑：ruined 旧地成废墟，boom 旧地繁华兴盛，new_ruin 新现上古秘境或遗迹，risk_up / risk_down 调整该大州风险。没有明显变迁时省略。' +
-  'worldSeeds 写 2~4 条，只能写江湖公开流传的变化，不得泄露只有主角本人才知道的秘密。';
+  'worldSeeds 写 2~4 条，只能写江湖公开流传的变化，不得泄露只有主角本人才知道的秘密。' +
+  '【故人现实演化】跨越数十年上百年后，并非活着的修士都会一路飙升。无靠山散修常终身卡死原境或寿尽坐化；唯独有宗门或家族资源供养、大机缘或深厚底蕴者才显著破境。也有人因瓶颈死关失败而重伤、跌境或陨落。判断时看各人的身份、靠山与前世年龄，不要因为年数久了就给所有人升级。';
 
 export function buildCrossLifeEvolutionUserPrompt(params: {
   save: SaveSlot;
@@ -267,7 +268,7 @@ export function buildCrossLifeEvolutionUserPrompt(params: {
         ? npcs
             .map(
               (n) =>
-                `- ${n.name}（${clip(n.title, 16)}｜${clip(n.realm, 12)}｜${statusLabel(n.status)}｜好感${n.affinity}）：${clip(n.summary, 50)}`
+                `- ${n.name}（身份/靠山：${clip(n.title, 16) || '未记'}｜${clip(n.realm, 12)}｜前世年龄：${typeof n.age === 'number' && Number.isFinite(n.age) && n.age > 0 ? `${Math.round(n.age)}岁` : '未记'}｜${statusLabel(n.status)}｜好感${n.affinity}）：${clip(n.summary, 50)}`
             )
             .join('\n')
         : '（无）'
@@ -282,6 +283,7 @@ export function buildCrossLifeEvolutionUserPrompt(params: {
           `【前世百年后的江湖野史（后人半真半假的误传或神化，可作参考）】\n${prevFolkLegend(save)}\n推演百年后的江湖传闻时，可自然带出这份野史的说法，但不要把它当成全部事实。`,
         ]
       : []),
+    '【故人现实演化】跨越数十年上百年后，并非活着的修士都会一路飙升。无靠山散修常终身卡死原境或寿尽坐化；唯独有宗门或家族资源供养、大机缘或深厚底蕴者才显著破境。也有人因瓶颈死关失败而重伤、跌境或陨落。请按各人身份、靠山与前世年龄判断，不要因为年数久了就全员升级。',
     '请只输出 JSON。',
   ].join('\n\n');
 }

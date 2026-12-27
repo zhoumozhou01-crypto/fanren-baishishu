@@ -90,26 +90,46 @@ export async function evolveLivingNpcsOnTimeSkip(params: {
     if (!resolveAuxModelConfig(params.apiConfig)) return null;
     const picked = listLivingImportantNpcs(params.npcs).slice(0, 6);
     const allowed = new Set(picked.map((n) => normName(n.name)));
-    const roster = picked.map((n) => ({
-      name: n.name,
-      realm: n.realm || '凡人',
-      condition: n.condition?.trim() || '康健',
-      currentGoal: n.currentGoal?.trim() || '',
-    }));
+    const roster = picked.map((n) => {
+      const row: {
+        name: string;
+        title: string;
+        realm: string;
+        condition: string;
+        currentGoal: string;
+        summary: string;
+        age?: number;
+      } = {
+        name: n.name,
+        title: clip(n.title, 24) || '身份未记',
+        realm: n.realm || '凡人',
+        condition: n.condition?.trim() || '康健',
+        currentGoal: n.currentGoal?.trim() || '',
+        summary: clip(n.summary, 60),
+      };
+      if (typeof n.age === 'number' && Number.isFinite(n.age) && n.age > 0) row.age = Math.round(n.age);
+      return row;
+    });
     const systemPrompt =
       '你是修仙界的旁观记录者。只根据给出的年数和人物近况，推演这些年里各人自己遇上的事，不要围着主角编。' +
       '结果必须是 JSON 对象：{"npcs":[{"name":"原名","realm":"可选新境界","condition":"可选状态","location":"可选去向","currentGoal":"可选新图谋","status":"可选 alive/dead/unknown","summary":"可选一句近况"}],"rumors":["可选江湖传闻"]}。' +
-      'npcs 只能写名单里的原名。没有变化的人可以不写。rumors 最多 2 条，写成外人听得到的江湖传闻。不要输出 JSON 以外的文字。';
+      'npcs 只能写名单里的原名。没有变化的人可以不写。rumors 最多 2 条，写成外人听得到的江湖传闻。不要输出 JSON 以外的文字。' +
+      '【现实演化铁律】停滞是常态，严禁时间一过就全员自动破境。流逝 1~5 年时，绝大多数人境界保持不变，不要写 realm 字段，只演化去向、图谋、伤病、生计奔波或人际变故。' +
+      '突破严格看家底、靠山、年龄与流逝年数。底层穷散修、泼皮、无靠山凡人缺灵石、缺丹药、缺高阶功法，常年卡死瓶颈、为生计发愁、带伤衰弱甚至老死才是常态；仅极少数拼死夺得机缘者才偶有小进。' +
+      '宗门核心、修仙世家嫡系或有丰厚产业者更有资源稳步修炼，但也受限于年岁、寿元瓶颈与派系倾轧，同样可能卡境、冲关失败重伤或境界跌落。';
     const userPrompt =
       `本次流逝年数：${Math.round(params.ageDelta)}年\n` +
       `当前纪年：玄历${Math.round(params.worldYear)}年\n` +
       `在世重要人物：\n${roster
         .map(
           (n) =>
-            `- ${n.name}｜境界：${n.realm}｜状态：${n.condition}｜近况图谋：${n.currentGoal || '未记'}`
+            `- ${n.name}｜身份：${n.title}｜境界：${n.realm}｜岁数：${n.age != null ? `${n.age}岁` : '未记'}｜状态：${n.condition}｜近况图谋：${n.currentGoal || '未记'}｜简述：${n.summary || '未记'}`
         )
         .join('\n')}\n` +
-      '按修仙界的残酷现实，推演这几年里他们各自发生了什么：破境成功、冲击瓶颈失败重伤、夺宝残废或陨落、完成旧目标换了新图谋、远走他乡，或凡人自然衰老；也允许其抢先夺得某处坊市/秘境机缘或宝物（可在 rumors 传闻中体现）。';
+      '按修仙界的残酷现实推演这几年里他们各自发生了什么。停滞是常态，严禁时间一过就全员自动破境：流逝 1~5 年时，绝大多数人境界保持不变，不要写 realm 字段，只演化去向、图谋、伤病、生计奔波或人际变故。' +
+      '突破严格看身份家底、靠山、年龄与流逝年数。底层穷散修、泼皮、无靠山凡人缺灵石、缺丹药、缺高阶功法，常年卡死瓶颈、为生计发愁、带伤衰弱甚至老死才是常态；仅极少数拼死夺得机缘者才偶有小进。' +
+      '宗门核心、修仙世家嫡系或有丰厚产业者更有资源稳步修炼，但也受限于年岁、寿元瓶颈与派系倾轧，同样可能卡境、冲关失败重伤或境界跌落。' +
+      '也允许冲击瓶颈失败重伤、夺宝残废或陨落、完成旧目标换了新图谋、远走他乡，或凡人自然衰老；极少数人才可能抢先夺得某处坊市/秘境机缘或宝物（可在 rumors 传闻中体现）。';
     const raw = await requestAuxJsonCompletion<unknown>({
       apiConfig: params.apiConfig,
       systemPrompt,
