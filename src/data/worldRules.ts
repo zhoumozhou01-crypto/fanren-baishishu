@@ -134,8 +134,8 @@ export const SINGLE_LIFE_TIER_GROUPS: SingleLifeTierGroup[] = [
       {
         id: 'region_bias_cultivator_clan',
         groupId: 'region_bias',
-        tierLabel: '筑基修仙世家嫡子 / 中等宗门内门子弟',
-        name: '转生身世定制·筑基修仙世家嫡子/中等宗门内门子弟',
+        tierLabel: '灵台修仙世家嫡子 / 中等宗门内门子弟',
+        name: '转生身世定制·灵台修仙世家嫡子/中等宗门内门子弟',
         cost: 110,
         desc: '生于修仙世家核心脉络或中等宗门内门，幼年即享丹药功法，但也卷入嫡庶之争与家族联姻。',
       },
@@ -150,8 +150,8 @@ export const SINGLE_LIFE_TIER_GROUPS: SingleLifeTierGroup[] = [
       {
         id: 'region_bias_supreme_heir',
         groupId: 'region_bias',
-        tierLabel: '顶级仙宗圣子候补 / 皇室核心嫡脉 / 元婴老祖血亲',
-        name: '转生身世定制·顶级仙宗圣子候补/皇室核心嫡脉/元婴老祖血亲',
+        tierLabel: '顶级仙宗圣子候补 / 皇室核心嫡脉 / 法相老祖血亲',
+        name: '转生身世定制·顶级仙宗圣子候补/皇室核心嫡脉/法相老祖血亲',
         cost: 360,
         desc: '天下顶尖出身，生而立于云端，执掌大势与重宝，一举一动牵动九州格局。',
       },
@@ -490,11 +490,16 @@ export function locateRealmOnLadder(realm: string): number {
   return -1;
 }
 
-/** 该境界对应的气血上限基准；无法识别时返回凡人起步值 100。 */
-export function getRealmBaseMaxHp(realm: string): number {
+/** 血脉 0~6 对气血上限的倍率；越界按下限或上限取值。 */
+const BLOODLINE_MAX_HP_MULTIPLIERS = [1.0, 1.1, 1.2, 1.35, 1.55, 1.8, 2.2];
+
+/** 该境界对应的气血上限基准；无法识别时返回凡人起步值 100。血脉按倍率叠加，默认血脉 0 保持旧结果。 */
+export function getRealmBaseMaxHp(realm: string, bloodlineIndex = 0): number {
   const idx = locateRealmOnLadder(realm);
-  if (idx < 0) return 100;
-  return REALM_LADDER_MAX_HP[idx] ?? 100;
+  const baseHp = idx < 0 ? 100 : (REALM_LADDER_MAX_HP[idx] ?? 100);
+  const raw = Number.isFinite(bloodlineIndex) ? Math.trunc(bloodlineIndex) : 0;
+  const clamped = Math.min(BLOODLINE_MAX_HP_MULTIPLIERS.length - 1, Math.max(0, raw));
+  return Math.round(baseHp * BLOODLINE_MAX_HP_MULTIPLIERS[clamped]);
 }
 
 const INHERIT_RATIO: Record<string, number> = {
@@ -570,21 +575,36 @@ export const RATING_META: Record<
   绝巅: { subtitle: '横压当世，万古留名', color: '#c4362c' },
 };
 
+/**
+ * 各阶梯基准寿元，对齐世界书第三章。
+ * 0 凡人 80；1~3 武者三流~一流 85；4~5 后天 92；6~7 先天 100；
+ * 8~12 通灵一至五重 150/180/220/270/340；13 灵台 450；14 金丹 650；15 金身 850；16 法相 1050；
+ * 17~19 知命/信命/改命 1200；20~29 羽化 3000；30 仙人 99999。
+ */
+const REALM_LADDER_BASE_MAX_AGE: number[] = [
+  80,
+  85, 85, 85,
+  92, 92,
+  100, 100,
+  150, 180, 220, 270, 340,
+  450,
+  650,
+  850,
+  1050,
+  1200, 1200, 1200,
+  3000, 3000, 3000, 3000, 3000, 3000, 3000, 3000, 3000, 3000,
+  99999,
+];
+
 export function getRealmBaseMaxAge(realm: string, bloodlineIndex: number): number {
   const bloodBase = BLOODLINE_TIERS[bloodlineIndex]?.baseMaxAge ?? 80;
-  if (realm.includes('仙人')) return 99999;
-  if (realm.includes('羽化')) return Math.max(bloodBase, 3000);
-  if (realm.includes('十重') || realm.includes('改命') || realm.includes('信命') || realm.includes('知命')) return Math.max(bloodBase, 1200);
-  if (realm.includes('九重') || realm.includes('法相')) return Math.max(bloodBase, 1050);
-  if (realm.includes('八重') || realm.includes('金身')) return Math.max(bloodBase, 850);
-  if (realm.includes('七重') || realm.includes('金丹')) return Math.max(bloodBase, 650);
-  if (realm.includes('六重') || realm.includes('灵台')) return Math.max(bloodBase, 450);
-  if (realm.includes('五重') || realm.includes('四重')) return Math.max(bloodBase, 260);
-  if (realm.includes('通灵')) return Math.max(bloodBase, 150);
-  if (realm.includes('先天')) return Math.max(bloodBase, 100);
-  if (realm.includes('后天')) return Math.max(bloodBase, 92);
-  if (realm.includes('武者')) return Math.max(bloodBase, 85);
-  return bloodBase;
+  const bloodBonus = Math.max(0, bloodBase - 80);
+  const text = realm || '';
+  if (text.includes('仙人')) return 99999;
+  const idx = locateRealmOnLadder(text);
+  const realmBase = idx < 0 ? 80 : (REALM_LADDER_BASE_MAX_AGE[idx] ?? 80);
+  if (realmBase >= 99999) return 99999;
+  return realmBase + bloodBonus;
 }
 
 /**

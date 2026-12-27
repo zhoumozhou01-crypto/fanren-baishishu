@@ -894,7 +894,7 @@ export function applyGameStatePayload(
     });
   }
 
-  const realmMaxHp = getRealmBaseMaxHp(next.realm);
+  const realmMaxHp = getRealmBaseMaxHp(next.realm, next.heritage?.bloodlineIndex ?? 0);
   if (realmMaxHp > next.maxHp) {
     const gained = realmMaxHp - next.maxHp;
     next.maxHp = realmMaxHp;
@@ -1008,7 +1008,7 @@ export { computeInheritedRealm } from '../data/worldRules';
 /** 高阶身世档对应的当世出身 / 势力文字 */
 const HIGH_BIRTH_IDENTITY: Record<string, { origin: string; faction: string; region: string }> = {
   region_bias_cultivator_clan: {
-    origin: '轮回转世·筑基修仙世家嫡子 / 中等宗门内门子弟',
+    origin: '轮回转世·灵台修仙世家嫡子 / 中等宗门内门子弟',
     faction: '修仙世家 / 中等宗门内门',
     region: '青州·修仙世家府邸 / 中等宗门内门',
   },
@@ -1018,8 +1018,8 @@ const HIGH_BIRTH_IDENTITY: Record<string, { origin: string; faction: string; reg
     region: '一州大族府邸 / 名门仙宗山门',
   },
   region_bias_supreme_heir: {
-    origin: '轮回转世·顶级仙宗圣子候补 / 皇室核心嫡脉 / 元婴老祖血亲',
-    faction: '顶级仙宗 / 皇室核心 / 元婴老祖一脉',
+    origin: '轮回转世·顶级仙宗圣子候补 / 皇室核心嫡脉 / 法相老祖血亲',
+    faction: '顶级仙宗 / 皇室核心 / 法相老祖一脉',
     region: '顶级仙宗圣地 / 中州皇都',
   },
 };
@@ -1062,17 +1062,17 @@ function resolveRebirthStartingWealth(options: readonly string[] | undefined, ra
 /** 三档高阶出身的开篇财力、月例、功法与护身底牌底线。人族与妖族都要落实。 */
 const HIGH_BIRTH_RESOURCE_FLOOR: Record<string, string[]> = {
   region_bias_supreme_heir: [
-    '· 顶级出身（360 点：仙宗圣子候补 / 皇室核心嫡脉 / 元婴老祖血亲 / 妖王血裔幼主）财力与月例：身家丰厚，每月供奉/月例至少数百下品灵石或数块中品灵石，可动用宗门/家族/妖王宝库；严禁写成每月只发十几块下品灵石的寒酸待遇。',
+    '· 顶级出身（360 点：仙宗圣子候补 / 皇室核心嫡脉 / 法相老祖血亲 / 妖王血裔幼主）财力与月例：身家丰厚，每月供奉/月例至少数百下品灵石或数块中品灵石，可动用宗门/家族/妖王宝库；严禁写成每月只发十几块下品灵石的寒酸待遇。',
     '· 顶级出身修炼功法与秘术：开篇即获赐或传承地阶上品至天阶下品的镇宗/镇族核心主修功法（妖族为妖王血脉传承秘典），并至少另有 1 门地阶护身/遁逃秘术。必须在开篇 <game_state>.addSkills 中直接写入，标明明确 grade 品阶与初始熟练度 rank。',
     '· 顶级出身法宝与丹药：开篇即配备下品/中品法宝级（或上品灵器）护身重宝、四至五阶培元/疗伤灵丹若干，以及护道长老/大妖护卫；同时伴随高层次的派系倾轧、圣子之争或强敌觊觎。',
   ],
   region_bias_major_elder: [
-    '· 高阶出身（220 点：一州大族少主 / 金丹长老之子或亲传 / 大妖部族少主）财力与月例：每月供奉约 80~150 下品灵石，享有家族/宗门灵脉洞府。',
+    '· 高阶出身（200 点：一州大族少主 / 金丹长老之子或亲传 / 大妖部族少主）财力与月例：每月供奉约 80~150 下品灵石，享有家族/宗门灵脉洞府。',
     '· 高阶出身修炼功法与秘术：开篇即传授玄阶上品至地阶下品完整主修功法，并另有 1 门实用秘术。必须直接写入开篇 <game_state>.addSkills，带明确 grade。',
     '· 高阶出身法宝与丹药：随身配上品法器或下品法宝，以及三阶常备灵丹若干。',
   ],
   region_bias_cultivator_clan: [
-    '· 中高阶出身（110 点：筑基修仙世家嫡子 / 中等宗门内门子弟 / 强妖部族精英）财力与月例：每月供奉约 20~40 下品灵石。',
+    '· 中高阶出身（110 点：灵台修仙世家嫡子 / 中等宗门内门子弟 / 强妖部族精英）财力与月例：每月供奉约 20~40 下品灵石。',
     '· 中高阶出身修炼功法：开篇即得玄阶下品至中品完整主修功法。必须直接写入开篇 <game_state>.addSkills，带明确 grade。',
     '· 中高阶出身法宝与丹药：随身配中品法器，以及二阶常备灵丹若干。',
   ],
@@ -1322,14 +1322,17 @@ export function executeReincarnation(
   // 前世修为继承：以前一世终局境界折算，写入新一世初始属性
   const inheritOptId = plan.singleLifeOptions.find((id) => isRealmInheritOption(id));
   const inherited = inheritOptId ? computeInheritedRealm(prev.realm, inheritOptId) : null;
-  const inheritedMaxAge = inherited ? Math.max(nextBaseMaxAge, inherited.maxAge) : nextBaseMaxAge;
+  const inheritedMaxAge = inherited
+    ? getRealmBaseMaxAge(inherited.realm, plan.bloodlineIndex)
+    : nextBaseMaxAge;
+  const startMaxHp = getRealmBaseMaxHp(inherited ? inherited.realm : '凡人', plan.bloodlineIndex);
 
   const nextState: CharacterState = {
     lifeNumber: nextLifeNumber,
     age: 16,
     maxAge: inheritedMaxAge,
-    hp: inherited ? inherited.maxHp : 100,
-    maxHp: inherited ? inherited.maxHp : 100,
+    hp: startMaxHp,
+    maxHp: startMaxHp,
     realm: inherited ? inherited.realm : '凡人',
     wealth: resolveRebirthStartingWealth(plan.singleLifeOptions, nextRace),
     pillToxicity: 0,
@@ -1397,7 +1400,7 @@ export function executeReincarnation(
         ? `本世定制高阶身世：【${getSingleLifeOptionMeta(highBirthId)?.tierLabel ?? highBirthId}】${plan.singleLifeNotes.trim() ? `，玩家指定身份意向：${plan.singleLifeNotes.trim()}` : ''}。`
         : '';
       const inheritClause = inherited
-        ? `百世书暗中反哺前世修为，本世起步境界为「${inherited.realm}」，寿元上限 ${inheritedMaxAge} 岁，气血上限 ${inherited.maxHp}。`
+        ? `百世书暗中反哺前世修为，本世起步境界为「${inherited.realm}」，寿元上限 ${inheritedMaxAge} 岁，气血上限 ${startMaxHp}。`
         : '';
       return `第 ${nextLifeNumber} 世转世重生（${formatWorldYear(nextWorldYear)}），距前世已历 ${yearJump} 载沧桑，宿慧于十六岁之年悄然苏醒。${optClause}${birthClause}${inheritClause}`;
     })(),

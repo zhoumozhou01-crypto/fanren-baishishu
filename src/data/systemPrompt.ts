@@ -742,7 +742,8 @@ export function buildStyleRule(style: unknown, storyLength?: unknown): string {
   const base = normalizeWritingStyle(style) === 'classical' ? STYLE_RULE_BLOCK : PLAIN_STYLE_RULE_BLOCK;
   const text = base.replace(/600~1000/g, range);
   const note = briefLengthNote(storyLength);
-  return note ? text + '\n' + note : text;
+  const body = note ? text + '\n' + note : text;
+  return '【动态配置优先】若本段文风、篇幅字数或下方动态上下文的命格/破境规则与前文静态世界书存在差异，一律以本段及下方动态上下文为准。\n' + body;
 }
 
 export function styleTailReminder(style: unknown, storyLength?: unknown): string {
