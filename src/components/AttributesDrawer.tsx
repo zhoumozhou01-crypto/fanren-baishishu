@@ -734,6 +734,17 @@ export const AttributesDrawer: React.FC<Props> = ({
             const bareSkillName = (name: string) => name.replace(/[《》「」]/g, '').trim() || name;
             const canAct = Boolean(onSkillAction) && !skillActionDisabled && !editing;
 
+            const needsInspect = (sk: SkillItem) =>
+              /待读|待验|未修|封印/.test(`${sk.rank || ''} ${sk.note || ''}`);
+            const inspectActionText = (sk: SkillItem) => {
+              const name = bareSkillName(sk.name);
+              const blob = `${sk.rank || ''} ${sk.note || ''}`;
+              if (/封印/.test(blob)) {
+                return `取出随身的「${name}」，仔细查探其上的封印，弄清能否解开以及破封的条件`;
+              }
+              return `取出随身的「${name}」，仔细查探或使用，弄清它记载的内容、功效与真实品阶`;
+            };
+
             const renderEntry = ({ sk, idx }: { sk: SkillItem; idx: number }) => (
               <div
                 key={sk.name + '-' + idx}
@@ -758,21 +769,34 @@ export const AttributesDrawer: React.FC<Props> = ({
                   )}
                   {gradeEditor(sk, idx)}
                 </div>
-                {editing && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDraft({
-                        ...draft,
-                        skills: draft.skills.filter((_, i) => i !== idx),
-                      })
-                    }
-                    className="p-1 text-[var(--accent-seal)] shrink-0"
-                    aria-label={'删除' + sk.name}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                )}
+                <div className="flex items-center gap-1 shrink-0">
+                  {!editing && needsInspect(sk) && onSkillAction && (
+                    <button
+                      type="button"
+                      disabled={!canAct}
+                      onClick={() => startSkillTurn(inspectActionText(sk))}
+                      className="h-6 px-1.5 rounded-md border border-[var(--accent-gold-border)] text-[10px] leading-none whitespace-nowrap text-[var(--accent-gold)] shrink-0 disabled:opacity-40"
+                      aria-label={'查探或使用' + sk.name}
+                    >
+                      查探/使用
+                    </button>
+                  )}
+                  {editing && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDraft({
+                          ...draft,
+                          skills: draft.skills.filter((_, i) => i !== idx),
+                        })
+                      }
+                      className="p-1 text-[var(--accent-seal)] shrink-0"
+                      aria-label={'删除' + sk.name}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
             );
 
