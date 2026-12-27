@@ -8,7 +8,7 @@ import type {
 } from '../types/game';
 import { ALL_REALMS } from '../data/worldRules';
 import { compressOldMessages } from './stateEngine';
-import { requestAuxJsonCompletion, resolveAuxModelConfig } from './llmClient';
+import { requestAuxJsonCompletionDetailed, resolveAuxModelConfig } from './llmClient';
 
 export const SETTLEMENT_JUDGE_TEMPERATURE = 0.35;
 export const SETTLEMENT_JUDGE_MAX_TOKENS = 700;
@@ -197,11 +197,18 @@ export interface JudgeLifeSettlementParams {
   apiConfig: ApiConfig;
 }
 
+export interface JudgeLifeSettlementOutcome {
+  settlement: SettlementData | null;
+  /** 失败时的简短原因，例如：接口超时 / HTTP XXX / 返回格式异常 / 未配置辅助模型 */
+  failureReason?: string;
+}
+
 /**
  * 天道结算官：一世终结时核算一次功过明细。
- * 失败、超时、未配置或返回不合格时返回 null，调用方沿用原结算。
+ * 失败、超时、未配置或返回不合格时 settlement 为 null，并附带简短失败原因；调用方沿用原结算。
+ * 自动核算仍应忽略失败原因，不打扰玩家。
  */
-export async function judgeLifeSettlementWithAI(params: JudgeLifeSettlementParams): Promise<SettlementData | null> {
+export async function judgeLifeSettlementWithAI(params: JudgeLifeSettlementParams): Promise<JudgeLifeSettlementOutcome> {
   const { save, memories, baseSettlement, apiConfig } = params;
   try {
     const st = save.state;
@@ -247,7 +254,7 @@ export async function judgeLifeSettlementWithAI(params: JudgeLifeSettlementParam
       '请只输出 JSON。',
     ].join('\n\n');
 
-    const raw = await requestAuxJsonCompletion<Record<string, unknown>>({
+    const outcome = await requestAuxJsonCompletionDetailed<Record<string, unknown>>({
       apiConfig,
       systemPrompt: JUDGE_SYSTEM_PROMPT,
       userPrompt,
@@ -257,9 +264,12 @@ export async function judgeLifeSettlementWithAI(params: JudgeLifeSettlementParam
       // 优先关闭深度思考，避免思考过程拖慢核算；接口若因此返回 400 会自动去掉该参数再试
       thinkingMode: 'off',
     });
-    if (!raw || typeof raw !== 'object') return null;
+    const raw = outcome.value;
+    if (!raw || typeof raw !== 'object') {
+      return { settlement: null, failureReason: outcome.failureReason || '返回格式异常' };
+    }
     const rawList = Array.isArray(raw.breakdown) ? raw.breakdown : null;
-    if (!rawList) return null;
+    if (!rawList) return { settlement: null, failureReason: '返回格式异常' };
 
     let items: SettlementPointBreakdownItem[] = [];
     for (const entry of rawList.slice(0, 16)) {
@@ -274,7 +284,7 @@ export async function judgeLifeSettlementWithAI(params: JudgeLifeSettlementParam
       if (dim.isRealm && repeatedLow) points = Math.floor(points / 2);
       items.push({ dimension: dimRaw ? dim.name : '其他', deed, points });
     }
-    if (items.length === 0) return null;
+    if (items.length === 0) return { settlement: null, failureReason: '返回格式异常' };
 
     items = scaleDown(items, SETTLEMENT_MAX_POINTS);
     let rating: RatingGrade =
@@ -294,6 +304,7 @@ export async function judgeLifeSettlementWithAI(params: JudgeLifeSettlementParam
     const cause = clip(raw.causeOfDeath, 80);
 
     return {
+      settlement: {
       ...baseSettlement,
       summary: summary || baseSettlement.summary,
       rating,
@@ -303,8 +314,9 @@ export async function judgeLifeSettlementWithAI(params: JudgeLifeSettlementParam
       pointBreakdown: items,
       judgedByAi: true,
       judgeAttempted: true,
+      },
     };
   } catch {
-    return null;
+    return { settlement: null, failureReason: '返回格式异常' };
   }
 }

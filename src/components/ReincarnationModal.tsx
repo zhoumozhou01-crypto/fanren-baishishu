@@ -42,6 +42,8 @@ interface Props {
   judgeAvailable?: boolean;
   /** 手动重新请天道核定本世功过 */
   onRetrySettlementJudge?: () => void;
+  /** 仅手动重新核定失败时的简短原因；自动核算失败不传入 */
+  judgeFailureReason?: string | null;
   onReviewStory?: () => void;
   onExportBackup?: () => Promise<void> | void;
   onOpenPoster?: () => void;
@@ -56,6 +58,7 @@ export const ReincarnationModal: React.FC<Props> = ({
   judging = false,
   judgeAvailable = false,
   onRetrySettlementJudge,
+  judgeFailureReason = null,
   onReviewStory,
   onExportBackup,
   onOpenPoster,
@@ -265,6 +268,14 @@ export const ReincarnationModal: React.FC<Props> = ({
                 >
                   <span className="min-w-0">✨ 重新请天道核定功过</span>
                 </button>
+              )}
+              {!judging && judgeFailureReason && settlement.judgedByAi !== true && (
+                <div
+                  data-testid="settlement-judge-failure"
+                  className="text-[11px] leading-relaxed text-[var(--text-muted)] break-words"
+                >
+                  本次核定未成功（{judgeFailureReason}），已保留原结算点数，可稍后再试
+                </div>
               )}
             </div>
             <div

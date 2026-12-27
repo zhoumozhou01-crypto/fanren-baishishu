@@ -1711,6 +1711,8 @@ export const GamePlay: React.FC<Props> = ({
 
   const settlementJudgeInFlightRef = useRef<Set<string>>(new Set());
   const [settlementJudging, setSettlementJudging] = useState(false);
+  /** 仅手动重新核定失败时显示；自动核算失败保持静默 */
+  const [settlementJudgeFailure, setSettlementJudgeFailure] = useState<string | null>(null);
   /** 结算世代：待结算被撤回、重新生成或转生清掉时加一，迟到的核算结果据此作废 */
   const settlementEpochRef = useRef(0);
   const hadPendingSettlementRef = useRef(Boolean(save.pendingSettlement));
@@ -1731,13 +1733,17 @@ export const GamePlay: React.FC<Props> = ({
     if (base.judgedByAi === true) return;
     // 自动核算仍是每世只触发一次；手动重试可以在已经尝试过、但尚未核定成功时再请一次
     if (!manual && base.judgeAttempted === true) return;
-    if (!isSettlementJudgeAvailable(apiConfig)) return;
+    if (!isSettlementJudgeAvailable(apiConfig)) {
+      if (manual && mountedRef.current) setSettlementJudgeFailure('未配置辅助模型');
+      return;
+    }
     const saveId = start.id;
     const lifeNumber = start.state.lifeNumber;
     const key = saveId + ':' + lifeNumber + ':' + settlementEpochRef.current;
     if (settlementJudgeInFlightRef.current.has(key)) return;
     settlementJudgeInFlightRef.current.add(key);
     const epoch = settlementEpochRef.current;
+    if (manual) setSettlementJudgeFailure(null);
 
     const stillSameSettlement = (latest: SaveSlot | null | undefined): boolean => {
       if (!mountedRef.current || saveIdRef.current !== saveId) return false;
@@ -1762,23 +1768,31 @@ export const GamePlay: React.FC<Props> = ({
       } catch {
         memories = [];
       }
-      const judged = await judgeLifeSettlementWithAI({
+      const outcome = await judgeLifeSettlementWithAI({
         save: start,
         memories,
         baseSettlement: base,
         apiConfig,
       });
+      const judged = outcome.settlement;
       const latest = saveLatestRef.current;
       if (!stillSameSettlement(latest) || !latest?.pendingSettlement) return;
       if (latest.pendingSettlement.judgedByAi === true) return;
-      if (!judged) return;
+      if (!judged) {
+        if (manual && mountedRef.current) {
+          setSettlementJudgeFailure(outcome.failureReason || '返回格式异常');
+        }
+        return;
+      }
+      if (mountedRef.current) setSettlementJudgeFailure(null);
       commitBackgroundSave({
         ...latest,
         pendingSettlement: { ...judged, judgeAttempted: true, judgedByAi: true },
         updatedAt: Date.now(),
       });
     } catch {
-      // 失败沿用原结算
+      // 自动核算失败保持静默；手动重试才提示原因
+      if (manual && mountedRef.current) setSettlementJudgeFailure('返回格式异常');
     } finally {
       settlementJudgeInFlightRef.current.delete(key);
       if (mountedRef.current) setSettlementJudging(false);
@@ -1793,6 +1807,7 @@ export const GamePlay: React.FC<Props> = ({
   useEffect(() => {
     if (!save.pendingSettlement) {
       setSettlementJudging(false);
+      setSettlementJudgeFailure(null);
       return;
     }
     void ensureSettlementJudged();
@@ -1961,8 +1976,11 @@ export const GamePlay: React.FC<Props> = ({
       npcs: rollbackNpcsByTurnId(save.npcs, undoneTurnId),
       ...rollbackBackgroundFields(save, msgs, undoneTurnId),
       pendingSettlement: null,
+      isEnded: false,
+      pendingLifeEpitaph: undefined,
       updatedAt: Date.now(),
     });
+    settlementEpochRef.current += 1;
     await rollbackTurnMemories(undoneTurnId);
     if (undoneTurnId) void deleteTurnVector(save.id, undoneTurnId);
   };
@@ -2010,8 +2028,11 @@ export const GamePlay: React.FC<Props> = ({
       npcs: rollbackNpcsByTurnId(save.npcs, replacedTurnId),
       ...rollbackBackgroundFields(save, msgs, replacedTurnId),
       pendingSettlement: null,
+      isEnded: false,
+      pendingLifeEpitaph: undefined,
       updatedAt: Date.now(),
     };
+    settlementEpochRef.current += 1;
     onUpdateSave(rolledBack);
     // 先回滚旧回合记忆，再生成新回合写入新记忆
     await rollbackTurnMemories(replacedTurnId);
@@ -2970,6 +2991,7 @@ export const GamePlay: React.FC<Props> = ({
           judging={settlementJudging && save.pendingSettlement.judgedByAi !== true}
           judgeAvailable={isSettlementJudgeAvailable(apiConfig)}
           onRetrySettlementJudge={retrySettlementJudge}
+          judgeFailureReason={settlementJudgeFailure}
           onConfirmNextLife={handleConfirmNextLife}
           evolving={reincarnating}
           onReviewStory={() => setSettlementModalOpen(false)}

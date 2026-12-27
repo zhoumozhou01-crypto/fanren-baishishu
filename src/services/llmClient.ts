@@ -2234,6 +2234,12 @@ function buildAuxRequest(
  * 后台辅助模型非流式轻量 JSON 请求。
  * 严格超时（timeoutMs）；未配置、网络错误、HTTP 错误、超时或解析失败一律返回 null，绝不抛错。
  */
+export interface AuxJsonCompletionOutcome<T> {
+  value: T | null;
+  /** 失败时的简短原因；成功时不填 */
+  failureReason?: string;
+}
+
 export async function requestAuxJsonCompletion<T = unknown>(params: {
   apiConfig: ApiConfig;
   systemPrompt: string;
@@ -2250,13 +2256,29 @@ export async function requestAuxJsonCompletion<T = unknown>(params: {
    */
   thinkingMode?: ThinkingMode;
 }): Promise<T | null> {
+  const outcome = await requestAuxJsonCompletionDetailed<T>(params);
+  return outcome.value;
+}
+
+/** 与 requestAuxJsonCompletion 相同，但失败时附带简短原因，供手动重试提示使用。 */
+export async function requestAuxJsonCompletionDetailed<T = unknown>(params: {
+  apiConfig: ApiConfig;
+  systemPrompt: string;
+  userPrompt: string;
+  maxTokens: number;
+  temperature: number;
+  timeoutMs: number;
+  signal?: AbortSignal;
+  thinkingMode?: ThinkingMode;
+}): Promise<AuxJsonCompletionOutcome<T>> {
   const timeoutMs = Number.isFinite(params.timeoutMs) && params.timeoutMs > 0 ? params.timeoutMs : 10000;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let timedOut = false;
+  let failureReason: string | undefined;
   try {
     const cfg = resolveAuxModelConfig(params.apiConfig);
-    if (!cfg) return null;
-    if (params.signal?.aborted) return null;
+    if (!cfg) return { value: null, failureReason: '未配置辅助模型' };
+    if (params.signal?.aborted) return { value: null, failureReason: '接口超时' };
     const ctrl = new AbortController();
     const onOuterAbort = () => ctrl.abort();
     params.signal?.addEventListener('abort', onOuterAbort, { once: true });
@@ -2305,22 +2327,33 @@ export async function requestAuxJsonCompletion<T = unknown>(params: {
               continue;
             }
           }
+          failureReason = 'HTTP ' + resp.status;
           return null;
         }
         const raw = await resp.text();
         const content = extractAuxContent(raw, isGemini);
-        return parseAuxJsonText<T>(content);
+        const parsed = parseAuxJsonText<T>(content);
+        if (parsed == null) failureReason = '返回格式异常';
+        return parsed;
       }
+      failureReason = failureReason ?? 'HTTP 400';
       return null;
     })();
     // 超时后 work 可能因中止而 reject，这里吞掉，避免未处理的 Promise 异常
     work.catch(() => null);
     const result = await Promise.race([work, deadline]);
     params.signal?.removeEventListener('abort', onOuterAbort);
-    if (timedOut) return null;
-    return result;
-  } catch {
-    return null;
+    if (timedOut) return { value: null, failureReason: '接口超时' };
+    if (result == null) return { value: null, failureReason: failureReason ?? '返回格式异常' };
+    return { value: result };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (timedOut || /timeout|timed out|超时|abort/i.test(msg)) {
+      return { value: null, failureReason: '接口超时' };
+    }
+    const status = /HTTP (\d{3})/.exec(msg);
+    if (status) return { value: null, failureReason: 'HTTP ' + status[1] };
+    return { value: null, failureReason: '网络异常' };
   } finally {
     if (timer !== null) clearTimeout(timer);
   }

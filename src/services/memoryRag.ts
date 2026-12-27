@@ -490,6 +490,49 @@ export async function recallTurnExcerpts(
   }
 }
 
+
+/** 历史原文库里是否有已滚出短期窗口、且带有效向量的旧回合。用于决定小池时是否仍要请求查询向量。 */
+async function hasRolledOutTurnEmbedding(scope: TurnRecallScope): Promise<boolean> {
+  try {
+    const rows = await getTurnVectorsBySaveId(scope.saveId);
+    if (rows.length === 0) return false;
+    const ids = scope.currentLifeTurnIds ?? [];
+    const indexById = new Map<string, number>();
+    ids.forEach((id, i) => indexById.set(id, i + 1));
+    const windowStart = ids.length - Math.max(0, scope.recentTurns);
+    for (const rec of rows) {
+      if (!rec || typeof rec.excerpt !== 'string' || !rec.excerpt.trim()) continue;
+      if (!Array.isArray(rec.embedding) || rec.embedding.length === 0) continue;
+      if (rec.lifeNumber === scope.lifeNumber) {
+        const idx = indexById.get(rec.turnId);
+        if (idx === undefined) continue;
+        if (idx - 1 >= windowStart) continue;
+      } else if (rec.lifeNumber > scope.lifeNumber) {
+        continue;
+      }
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+async function fetchQueryVectorForTurnRecall(
+  turnRecall: TurnRecallScope | undefined,
+  apiConfig: ApiConfig,
+  queryText: string
+): Promise<number[] | null> {
+  if (!turnRecall) return null;
+  if (!apiConfig.embedding?.enabled || !hasUsableEmbeddingConfig(apiConfig)) return null;
+  if (!(await hasRolledOutTurnEmbedding(turnRecall))) return null;
+  try {
+    return await fetchEmbeddingVector(apiConfig, queryText, 2500);
+  } catch {
+    return null;
+  }
+}
+
 async function retrieveMemoriesCore(params: {
   memories: MemoryItem[];
   queryText: string;
@@ -532,6 +575,8 @@ async function retrieveMemoriesCore(params: {
     : memories.filter((m) => !m.pinned);
 
   if (candidates.length === 0) {
+    // 记忆阁为空时，历史原文向量召回仍可能需要查询向量
+    const queryVector = await fetchQueryVectorForTurnRecall(params.turnRecall, apiConfig, queryText);
     return {
       engine: hasUsableEmbeddingConfig(apiConfig) ? 'vector' : 'lexical',
       pinned,
@@ -550,7 +595,7 @@ async function retrieveMemoriesCore(params: {
           status: m.status,
         })),
       },
-      queryVector: null,
+      queryVector,
       relationLines: buildRelationLines(edges, expansion, pinned),
     };
   }
@@ -562,6 +607,7 @@ async function retrieveMemoriesCore(params: {
   const effectiveTopK = Math.max(1, topK);
   const skipRemoteBecauseSmallPool = candidates.length <= effectiveTopK;
   const vectorEligible = candidates.some((c) => Array.isArray(c.embedding) && c.embedding.length > 0);
+  // 小池时记忆阁不必请求向量；若历史原文召回需要，仍请求一次查询向量，但不改记忆阁的打分方式
   if (apiConfig.embedding?.enabled && !skipRemoteBecauseSmallPool) {
     if (!hasUsableEmbeddingConfig(apiConfig)) {
       fallbackReason = '未配置向量接口 Key，已自动降级为本地词法记忆检索';
@@ -577,6 +623,11 @@ async function retrieveMemoriesCore(params: {
         engine = 'lexical';
       }
     }
+  }
+
+  if (!queryVector && (skipRemoteBecauseSmallPool || !vectorEligible)) {
+    const turnVector = await fetchQueryVectorForTurnRecall(params.turnRecall, apiConfig, queryText);
+    if (turnVector) queryVector = turnVector;
   }
 
   const scored: ScoredMemoryItem[] = candidates.map((item) => {
