@@ -922,13 +922,69 @@ const HIGH_BIRTH_IDENTITY: Record<string, { origin: string; faction: string; reg
   },
 };
 
+/** 转生身世档由高到低。同组在界面上单选；若旧数据里同时出现多档，按最高档落实。 */
+const BIRTH_TIER_IDS_HIGH_TO_LOW = [
+  'region_bias_supreme_heir',
+  'region_bias_major_elder',
+  'region_bias_cultivator_clan',
+  'region_bias_sect',
+  'region_bias_family',
+  'region_bias_prefecture',
+] as const;
+
+function pickHighestBirthOption(options: readonly string[] | undefined): string | undefined {
+  const opts = options ?? [];
+  return BIRTH_TIER_IDS_HIGH_TO_LOW.find((id) => opts.includes(id));
+}
+
+/** 转生开局财物：按本世购买的身世档写入，未购身世或仅定向州府时仍为寒门铜钱。 */
+function resolveRebirthStartingWealth(options: readonly string[] | undefined, race: CharacterRace): string {
+  switch (pickHighestBirthOption(options)) {
+    case 'region_bias_supreme_heir':
+      return race === 'yao'
+        ? '中品灵石五十块、下品灵石五千块（另有妖王宝库与灵泉供奉）'
+        : '中品灵石五十块、下品灵石五千块（另有宗门/家族宝库支取额度）';
+    case 'region_bias_major_elder':
+      return '中品灵石十块、下品灵石一千二百块';
+    case 'region_bias_cultivator_clan':
+      return '下品灵石三百块、白银五百两';
+    case 'region_bias_sect':
+      return '下品灵石三十块、白银一百两';
+    case 'region_bias_family':
+      return '白银二百两、铜钱数贯';
+    default:
+      return '铜钱数十文';
+  }
+}
+
+/** 三档高阶出身的开篇财力、月例、功法与护身底牌底线。人族与妖族都要落实。 */
+const HIGH_BIRTH_RESOURCE_FLOOR: Record<string, string[]> = {
+  region_bias_supreme_heir: [
+    '· 顶级出身（360 点：仙宗圣子候补 / 皇室核心嫡脉 / 元婴老祖血亲 / 妖王血裔幼主）财力与月例：身家丰厚，每月供奉/月例至少数百下品灵石或数块中品灵石，可动用宗门/家族/妖王宝库；严禁写成每月只发十几块下品灵石的寒酸待遇。',
+    '· 顶级出身修炼功法与秘术：开篇即获赐或传承地阶上品至天阶下品的镇宗/镇族核心主修功法（妖族为妖王血脉传承秘典），并至少另有 1 门地阶护身/遁逃秘术。必须在开篇 <game_state>.addSkills 中直接写入，标明明确 grade 品阶与初始熟练度 rank。',
+    '· 顶级出身法宝与丹药：开篇即配备下品/中品法宝级（或上品灵器）护身重宝、四至五阶培元/疗伤灵丹若干，以及护道长老/大妖护卫；同时伴随高层次的派系倾轧、圣子之争或强敌觊觎。',
+  ],
+  region_bias_major_elder: [
+    '· 高阶出身（220 点：一州大族少主 / 金丹长老之子或亲传 / 大妖部族少主）财力与月例：每月供奉约 80~150 下品灵石，享有家族/宗门灵脉洞府。',
+    '· 高阶出身修炼功法与秘术：开篇即传授玄阶上品至地阶下品完整主修功法，并另有 1 门实用秘术。必须直接写入开篇 <game_state>.addSkills，带明确 grade。',
+    '· 高阶出身法宝与丹药：随身配上品法器或下品法宝，以及三阶常备灵丹若干。',
+  ],
+  region_bias_cultivator_clan: [
+    '· 中高阶出身（110 点：筑基修仙世家嫡子 / 中等宗门内门子弟 / 强妖部族精英）财力与月例：每月供奉约 20~40 下品灵石。',
+    '· 中高阶出身修炼功法：开篇即得玄阶下品至中品完整主修功法。必须直接写入开篇 <game_state>.addSkills，带明确 grade。',
+    '· 中高阶出身法宝与丹药：随身配中品法器，以及二阶常备灵丹若干。',
+  ],
+};
+
 /**
  * 本世若启用了高阶身世或前世修为继承，生成给 AI 的落实要求。
  * 老存档没有这些选项时返回空串。
  */
 export function buildRebirthCustomizationDirective(state: CharacterState): string {
   const opts = state.heritage?.activeSingleLifeOptions ?? [];
-  const highBirth = HIGH_BIRTH_OPTION_IDS.find((id) => opts.includes(id));
+  const birthId = pickHighestBirthOption(opts);
+  const highBirth =
+    birthId && (HIGH_BIRTH_OPTION_IDS as readonly string[]).includes(birthId) ? birthId : undefined;
   const inheritId = opts.find((id) => isRealmInheritOption(id));
   const isYao = state.identity?.race === 'yao';
   if (!highBirth && !inheritId && !isYao) return '';
@@ -946,14 +1002,18 @@ export function buildRebirthCustomizationDirective(state: CharacterState): strin
           : '')
     );
   }
-  if (highBirth && !isYao) {
+  if (highBirth) {
     const meta = getSingleLifeOptionMeta(highBirth);
     lines.push(
       '· 高阶身世：本世玩家以轮回点数定制了「' + (meta?.tierLabel ?? meta?.name ?? highBirth) + '」。' +
         (note ? '玩家补充的具体身份意向：「' + note + '」。' : '') +
-        '新一世开篇必须严格落实这一豪门 / 宗门嫡系身份：写明所属家族或宗门势力、父母与长辈等亲属关系、幼年即可动用的丹药功法灵石等初始资源，以及随之而来的嫡庶之争、联姻安排、派系倾轧或强敌觊觎等压力；不可把主角写成寒门孤儿或与该身份不符的平民。'
+        (isYao
+          ? '新一世开篇必须严格落实这一妖族高阶出身：写明所属大妖部族、妖王一脉或妖域强族，以及族中长辈与护道关系、幼年即可动用的丹药功法灵石等初始资源，以及随之而来的血脉之争、部族倾轧或强敌觊觎等压力；不可把主角写成寒门散妖、人族世家子弟或与该身份不符的平民。'
+          : '新一世开篇必须严格落实这一豪门 / 宗门嫡系身份：写明所属家族或宗门势力、父母与长辈等亲属关系、幼年即可动用的丹药功法灵石等初始资源，以及随之而来的嫡庶之争、联姻安排、派系倾轧或强敌觊觎等压力；不可把主角写成寒门孤儿或与该身份不符的平民。')
     );
-  } else if (note && inheritId) {
+    const floors = HIGH_BIRTH_RESOURCE_FLOOR[highBirth];
+    if (floors) lines.push(...floors);
+  } else if (note && (inheritId || isYao)) {
     lines.push('· 玩家补充意向：「' + note + '」。');
   }
   if (inheritId) {
@@ -1169,7 +1229,7 @@ export function executeReincarnation(
     hp: inherited ? inherited.maxHp : 100,
     maxHp: inherited ? inherited.maxHp : 100,
     realm: inherited ? inherited.realm : '凡人',
-    wealth: '铜钱数十文',
+    wealth: resolveRebirthStartingWealth(plan.singleLifeOptions, nextRace),
     pillToxicity: 0,
     heritage: {
       aptitudeIndex: plan.aptitudeIndex,
