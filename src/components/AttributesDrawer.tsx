@@ -24,6 +24,8 @@ import {
 } from 'lucide-react';
 import {
   ALL_REALMS,
+  YAO_SPECIES_PRESETS,
+  formatRaceLabel,
   APTITUDE_TIERS,
   BLOODLINE_TIERS,
   COMPREHENSION_TIERS,
@@ -623,6 +625,78 @@ export const AttributesDrawer: React.FC<Props> = ({
             </div>
             {editing ? (
               <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-1.5">
+                  {([
+                    ['human', '人族'],
+                    ['yao', '妖族'],
+                  ] as const).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      data-testid={`attrs-race-${id}`}
+                      onClick={() =>
+                        setDraft({
+                          ...draft,
+                          identity: {
+                            ...draft.identity,
+                            race: id,
+                            yaoSpecies:
+                              id === 'yao'
+                                ? (draft.identity.yaoSpecies || '').trim() || '鬼狐'
+                                : draft.identity.yaoSpecies,
+                          },
+                        })
+                      }
+                      className={`py-1.5 rounded-lg border text-[11px] font-medium ${
+                        (draft.identity.race === 'yao' ? 'yao' : 'human') === id
+                          ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {draft.identity.race === 'yao' && (
+                  <div className="space-y-1.5">
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {YAO_SPECIES_PRESETS.map((preset) => {
+                        const active = (draft.identity.yaoSpecies || '').trim() === preset.name;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() =>
+                              setDraft({
+                                ...draft,
+                                identity: { ...draft.identity, race: 'yao', yaoSpecies: preset.name },
+                              })
+                            }
+                            className={`min-w-0 px-1 py-1 rounded-lg border text-[11px] leading-tight ${
+                              active
+                                ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                                : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
+                            }`}
+                          >
+                            <span className="block truncate">{preset.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      type="text"
+                      value={draft.identity.yaoSpecies || ''}
+                      placeholder="自定义妖种"
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          identity: { ...draft.identity, race: 'yao', yaoSpecies: e.target.value },
+                        })
+                      }
+                      className="w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]"
+                    />
+                  </div>
+                )}
                 <input
                   type="text"
                   value={draft.identity.name}
@@ -661,6 +735,9 @@ export const AttributesDrawer: React.FC<Props> = ({
             ) : (
               <div className="space-y-1 text-[var(--text-secondary)]">
                 <div>姓名：{s.identity.name}（{s.identity.gender}）</div>
+                {s.identity.race === 'yao' && (
+                  <div>种族：{formatRaceLabel(s.identity)}</div>
+                )}
                 <div>出身：{s.identity.origin}</div>
                 <div>势力：{s.identity.faction}</div>
                 <div>地域：{s.identity.region}</div>

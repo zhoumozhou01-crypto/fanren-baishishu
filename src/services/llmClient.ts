@@ -2,7 +2,7 @@
 export const MAIN_CHAT_MAX_OUTPUT_TOKENS = 4096;
 
 import { clampCardLifespan, deriveQualityByRealm } from '../data/worldRules';
-import type { ApiConfig, ApiProtocol, BackgroundCard , ThinkingMode, TurnPerformanceStats } from '../types/game';
+import type { ApiConfig, ApiProtocol, BackgroundCard, CharacterRace, ThinkingMode, TurnPerformanceStats } from '../types/game';
 import { Capacitor } from '@capacitor/core';
 import { isNativeSseAvailable, NativeSseHttpError, streamViaNativeSse } from './nativeSse';
 import { fetchWithNativeFallback, isAbortError, requestViaCapacitorHttp } from './nativeFetch';
@@ -1527,7 +1527,7 @@ export function describeBackgroundGenerationFailure(err: unknown): string {
   return '网络失败';
 }
 
-export async function generateBackgroundsWithAI(config: ApiConfig): Promise<BackgroundGenerationResult> {
+export async function generateBackgroundsWithAI(config: ApiConfig, race: CharacterRace = 'human'): Promise<BackgroundGenerationResult> {
   if (!config.apiKey.trim()) return { cards: null, reason: '未填写 API Key' };
 
   const isClassical = config.writingStyle === 'classical';
@@ -1547,7 +1547,8 @@ export async function generateBackgroundsWithAI(config: ApiConfig): Promise<Back
     ? '文风要求（典雅古风模式）：使用冷峻克制、凝练传神的古风白描写 summary 与 openingHook，保留凡人修仙世界的苍凉底色，同时把主角身份、眼下处境和开局看点交代清楚，不要堆砌空洞辞藻。'
     : '文风要求（通俗大白话网文模式）：summary 与 openingHook 必须用直白接地气、一口气能读懂的现代网文大白话，一眼交代清楚“你是谁、现在什么处境、手里有什么优势或眼下面临什么麻烦”。严禁半文言、省略主语和装腔作势的文艺腔（例如不要写“寒暑不辍”“孤剑气”“暮色苍茫”“风起青萍”之类）。示例：「你练了半辈子武功，已经是凡人里的顶尖高手，可一直缺一门修仙功法跨不过通灵门槛，眼看寿元就快见底了。」';
 
-  const sys = `你是东方暗黑仙侠文游《凡人百世书》的创角背景生成器。请生成 6 张风格迥异的第一世背景卡，严格返回 JSON 数组，不要输出任何额外解释。
+  const yao = race === 'yao';
+  const sys = `你是东方暗黑仙侠文游《凡人百世书》的创角背景生成器。请生成 6 张风格迥异的${yao ? '妖族第一世开局背景卡' : '第一世背景卡'}，严格返回 JSON 数组，不要输出任何额外解释。${yao ? '这 6 张都必须是妖族主角的开局，涵盖不同妖怪品类（如鬼狐、白虎、玄蛇、苍狼、灵明石猴、玄龟、金雕、黑熊、赤鸦、噬灵蛛、青槐树妖、玉兔），起始地域、初始妖术、随身物和开局钩子须贴合暗黑修仙的妖族生态：弱肉强食、人族猎妖、化形未成、妖丹被觊觎等。每张必须带 yaoSpecies 字段，写明妖怪品类名称。' : ''}
 硬性要求：
 1. ${personRule}
 2. ${styleRule}
@@ -1558,7 +1559,7 @@ export async function generateBackgroundsWithAI(config: ApiConfig): Promise<Back
    - 「稀有」：通灵一重·入门（含所有通灵一重开局）
    - 「传世」：通灵二重·初窥 及以上更高修仙境界（如通灵二重、通灵三重、灵台等）
 每项字段：
-{"title":"标题","quality":"普通"|"精良"|"稀有"|"传世","initialRealm":"凡人或武者境或通灵一二重","initialAge":16到45的整数,"initialMaxAge":80到165的整数,"gender":"男"|"女","suggestedName":"古风姓名","origin":"出身","faction":"势力","region":"地域(青州/北疆镇妖关/中州/坊市等)","wealth":"初始财物","items":["随身物1","随身物2"],"skills":["初始技艺或功法"],"summary":"45字左右背景简介（交代身份、处境、优势或麻烦）","openingHook":"35字左右开篇画面"}`;
+{"title":"标题","quality":"普通"|"精良"|"稀有"|"传世","initialRealm":"凡人或武者境或通灵一二重","initialAge":16到45的整数,"initialMaxAge":80到165的整数,"gender":"男"|"女","suggestedName":"古风姓名","origin":"出身","faction":"势力","region":"地域(青州/北疆镇妖关/中州/坊市等)","wealth":"初始财物","items":["随身物1","随身物2"],"skills":["初始技艺或功法"],"summary":"45字左右背景简介（交代身份、处境、优势或麻烦）","openingHook":"35字左右开篇画面"${yao ? ',"yaoSpecies":"妖怪品类"' : ''}}`;
 
   const fallbackSubject = personMode === 'first' ? '我' : personMode === 'third' ? '他' : '你';
   const fallbackSummary = isClassical
@@ -1616,6 +1617,12 @@ export async function generateBackgroundsWithAI(config: ApiConfig): Promise<Back
       skills: Array.isArray(row.skills) ? row.skills.map(String) : ['粗浅吐纳'],
       summary: String(row.summary || fallbackSummary),
       openingHook: String(row.openingHook || fallbackHook),
+      ...(yao
+        ? {
+            race: 'yao' as const,
+            yaoSpecies: String(row.yaoSpecies || '').trim() || '山野小妖',
+          }
+        : {}),
       };
     });
     return { cards, reason: null };

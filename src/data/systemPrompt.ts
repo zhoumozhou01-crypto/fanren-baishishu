@@ -319,12 +319,14 @@ ${worldYearLine}${buildCalamityContext(save)}${evolutionBlock}${timeSkipReminder
 3. 气血灵力：${s.hp} / ${s.maxHp}
 4. 修为境界：${s.realm}
 5. 轮回底蕴：资质：${apt}｜悟性：${comp}｜血脉：${blood}｜轮回点数：${s.heritage.points}（永久命格：${traits}；本世定制项：${singleOpts}${s.heritage.singleLifeNotes ? `，备注：${s.heritage.singleLifeNotes}` : ''}）
-6. 当世身份：${s.identity.name}（${s.identity.gender}），出身「${s.identity.origin}」，势力「${s.identity.faction}」，所在地域「${s.identity.region}」，财物「${s.wealth}」
+6. 当世身份：${s.identity.name}（${s.identity.gender}），${s.identity.race === 'yao' ? `种族：妖族（本体：${s.identity.yaoSpecies || '山野小妖'}），` : ''}出身「${s.identity.origin}」，势力「${s.identity.faction}」，所在地域「${s.identity.region}」，财物「${s.wealth}」
 7. 功法与秘术：
 ${skillsText}
 8. 跨世因果与伏笔：
 ${karmaText}
-本世开局背景：${s.openingBackground}${(() => {
+${s.identity.race === 'yao' ? `
+【妖族本体与修行铁律】主角真身是「${s.identity.yaoSpecies || '山野小妖'}」。日常斗法须贴合其爪牙、妖火、毒雾、根须、龟甲等本体与天赋弱点，勿写成凡人书生或武夫。低阶以兽形或半妖态活动，修为精进或得化形之物方可完整化人。入人族城镇坊市须收敛妖气，暴露易遭斩妖司围杀剥丹。妖域弱肉强食、血脉压制，可吞天材地宝、妖丹或修妖族功法破境。
+` : ''}本世开局背景：${s.openingBackground}${(() => {
   const directive = buildRebirthCustomizationDirective(s);
   const imprinted = (s.heritage.imprintedSkillName ?? '').trim();
   const imprintLine = imprinted

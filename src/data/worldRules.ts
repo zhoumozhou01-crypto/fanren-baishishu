@@ -1,4 +1,4 @@
-import type { BackgroundQuality, RatingGrade } from '../types/game';
+import type { BackgroundQuality, IdentityInfo, RatingGrade } from '../types/game';
 
 export interface ShopTier {
   name: string;
@@ -608,4 +608,43 @@ export function deriveQualityByRealm(realm: string): BackgroundQuality {
     return '精良';
   }
   return '普通';
+}
+
+export interface YaoSpeciesPreset {
+  id: string;
+  name: string;
+  /** 4~5 字短标签 */
+  tag: string;
+  /** 天赋 / 弱点短评 */
+  trait: string;
+  defaultRegion: string;
+}
+
+export const YAO_SPECIES_PRESETS: YaoSpeciesPreset[] = [
+  { id: 'guihu', name: '鬼狐', tag: '幻术·夜行', trait: '青丘/幽冥狐脉，擅幻术魅惑、窃运遁影，惧雷火', defaultRegion: '青丘·幽冥狐林' },
+  { id: 'baihu', name: '白虎', tag: '煞气·扑杀', trait: '北疆蛮荒虎妖，天生杀伐煞气，肉身刚猛、爪牙破甲', defaultRegion: '北疆蛮荒·妖雾林' },
+  { id: 'xuanshe', name: '玄蛇', tag: '寒毒·化蛟', trait: '寒潭黑蛇遗脉，阴冷隐忍、擅毒雾蜕皮，有化蛟之望', defaultRegion: '南疆·寒潭沼泽' },
+  { id: 'canglang', name: '苍狼', tag: '群猎·月狂', trait: '北荒狼妖，嗅觉千里、善长途追袭与月夜狂化', defaultRegion: '北荒·狼嚎原' },
+  { id: 'shihou', name: '灵明石猴', tag: '石胎·神力', trait: '山崖石胎灵猿，天生神力、通灵善悟，筋骨极韧', defaultRegion: '青州·十万大山' },
+  { id: 'xuangui', name: '玄龟', tag: '苟道·长寿', trait: '深渊老龟，寿元悠长、龟甲防御极强，擅龟息蛰伏', defaultRegion: '东海·深渊寒潭' },
+  { id: 'jindiao', name: '金雕', tag: '极速·破空', trait: '绝壁猛禽，遁速极快、鹰眼千里，善高空袭杀', defaultRegion: '西岭·绝壁云崖' },
+  { id: 'heixiong', name: '黑熊', tag: '巨力·炼体', trait: '深山老熊，皮糙肉厚、力大无穷，擅正面硬撼', defaultRegion: '青州·十万大山' },
+  { id: 'chiya', name: '赤鸦', tag: '御火·桀骜', trait: '火鸦杂血，吐纳妖火迅捷、喜吞灵炭，性烈难驯', defaultRegion: '南疆·赤焰谷' },
+  { id: 'shilingzhu', name: '噬灵蛛', tag: '织网·剧毒', trait: '幽洞毒蛛，善布暗网陷阱、吐丝缠敌与剧毒暗算', defaultRegion: '幽州·万蛛洞' },
+  { id: 'qinghuai', name: '青槐树妖', tag: '生机·藤缚', trait: '百年老槐成精，扎根地脉、擅木系疗伤与藤蔓控场，畏雷火斧斤', defaultRegion: '青州·古槐岭' },
+  { id: 'yutu', name: '玉兔', tag: '身法·辨药', trait: '月华灵兔，身法诡谲灵巧、善掘洞藏身与嗅辨灵草', defaultRegion: '月华·灵兔谷' },
+];
+
+export function getYaoSpeciesPreset(nameOrId?: string): YaoSpeciesPreset | undefined {
+  const key = (nameOrId || '').trim();
+  if (!key) return undefined;
+  return YAO_SPECIES_PRESETS.find((p) => p.id === key || p.name === key);
+}
+
+export function formatRaceLabel(identity?: Pick<IdentityInfo, 'race' | 'yaoSpecies'>): string {
+  if (identity?.race === 'yao') {
+    const species = (identity.yaoSpecies || '').trim() || '山野小妖';
+    return '妖族 · ' + species;
+  }
+  return '人族';
 }

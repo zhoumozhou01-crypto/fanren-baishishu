@@ -252,7 +252,7 @@ export function buildFateJudgeUserPrompt(params: {
   if (recent.length > 600) recent = recent.slice(recent.length - 600);
   const involved = matchMentionedLivingNpcs((params.actionText || '') + '\n' + (params.recentContext || ''), params.npcs);
   return [
-    '【主角】境界：' + clip(st?.realm, 20) + '；气血：' + (st?.hp ?? '?') + '/' + (st?.maxHp ?? '?') + '；寿元：' + (st?.age ?? '?') + '/' + (st?.maxAge ?? '?') + ' 岁；关键功法：' + (skills.length ? skills.join('、') : '无') + treasureText,
+    '【主角】' + (st?.identity?.race === 'yao' ? '种族：妖族（' + (clip(st.identity.yaoSpecies, 12) || '小妖') + '）；' : '') + '境界：' + clip(st?.realm, 20) + '；气血：' + (st?.hp ?? '?') + '/' + (st?.maxHp ?? '?') + '；寿元：' + (st?.age ?? '?') + '/' + (st?.maxAge ?? '?') + ' 岁；关键功法：' + (skills.length ? skills.join('、') : '无') + treasureText,
     '【涉及人物】' + describeInvolvedNpcs(involved),
     '【当前事件】\n' + (events.length ? events.join('\n') : '（无）'),
     '【最近剧情末尾】\n' + (recent || '（无）'),

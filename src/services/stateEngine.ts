@@ -9,6 +9,7 @@ import { BLOODLINE_TIERS, getRealmBaseMaxAge, getRealmBaseMaxHp,
   isRealmInheritOption,
   locateRealmOnLadder,
   HIGH_BIRTH_OPTION_IDS,
+  getYaoSpeciesPreset,
 } from '../data/worldRules';
 import { protagonistPortraitKey } from './portraitDb';
 import {
@@ -18,6 +19,7 @@ import {
   resolveWorldYear,
 } from './chronicle';
 import type {
+  CharacterRace,
   CharacterState,
   EraChronicle,
   GameStatePayload,
@@ -928,10 +930,23 @@ export function buildRebirthCustomizationDirective(state: CharacterState): strin
   const opts = state.heritage?.activeSingleLifeOptions ?? [];
   const highBirth = HIGH_BIRTH_OPTION_IDS.find((id) => opts.includes(id));
   const inheritId = opts.find((id) => isRealmInheritOption(id));
-  if (!highBirth && !inheritId) return '';
+  const isYao = state.identity?.race === 'yao';
+  if (!highBirth && !inheritId && !isYao) return '';
   const note = (state.heritage?.singleLifeNotes ?? '').trim();
   const lines: string[] = ['【本世转生定制落实铁律】'];
-  if (highBirth) {
+  if (isYao) {
+    const species = (state.identity.yaoSpecies || '').trim() || '山野小妖';
+    const preset = getYaoSpeciesPreset(species);
+    const trait = preset?.trait ? '其天赋与弱点：' + preset.trait + '。' : '';
+    lines.push(
+      '· 妖族投胎：本世主角投胎为妖族，本体是「' + species + '」。' + trait +
+        '开篇必须写成这只妖怪的本体，日常与斗法贴合其本体特征，不可写成普通人族。' +
+        (highBirth
+          ? '本世同时定制了高阶出身，须落实为蛮荒大妖部族嫡脉、妖王血裔或妖域强族幼主，而不是人族世家、仙宗子弟或皇室嫡脉。'
+          : '')
+    );
+  }
+  if (highBirth && !isYao) {
     const meta = getSingleLifeOptionMeta(highBirth);
     lines.push(
       '· 高阶身世：本世玩家以轮回点数定制了「' + (meta?.tierLabel ?? meta?.name ?? highBirth) + '」。' +
@@ -988,6 +1003,10 @@ export interface ReincarnationPurchasePlan {
   remainingPoints: number;
   /** 本世深度刻印的前世功法 / 秘术 / 百艺名称（可选） */
   imprintedSkillName?: string;
+  /** 下一世投胎种族（可选，缺省为人族；免费选择） */
+  nextRace?: CharacterRace;
+  /** 下一世妖族本体（可选，仅妖族时写入） */
+  nextYaoSpecies?: string;
 }
 
 export function executeReincarnation(
@@ -1134,6 +1153,9 @@ export function executeReincarnation(
 
   const highBirthId = HIGH_BIRTH_OPTION_IDS.find((id) => plan.singleLifeOptions.includes(id));
   const highBirthIdentity = highBirthId ? HIGH_BIRTH_IDENTITY[highBirthId] : undefined;
+  const nextRace: CharacterRace = plan.nextRace === 'yao' ? 'yao' : 'human';
+  const nextYaoSpecies = nextRace === 'yao' ? ((plan.nextYaoSpecies || '').trim() || '山野小妖') : '';
+  const yaoPreset = nextRace === 'yao' ? getYaoSpeciesPreset(nextYaoSpecies) : undefined;
 
   // 前世修为继承：以前一世终局境界折算，写入新一世初始属性
   const inheritOptId = plan.singleLifeOptions.find((id) => isRealmInheritOption(id));
@@ -1162,7 +1184,13 @@ export function executeReincarnation(
     identity: {
       name: prev.identity.name,
       gender: prev.identity.gender,
-      origin: highBirthIdentity
+      race: nextRace,
+      ...(nextRace === 'yao' ? { yaoSpecies: nextYaoSpecies } : {}),
+      origin: nextRace === 'yao'
+        ? (highBirthId
+            ? `妖族·${nextYaoSpecies}·蛮荒大妖部族嫡脉 / 妖王血裔 / 妖域强族幼主`
+            : `妖族·${nextYaoSpecies}`)
+        : highBirthIdentity
         ? highBirthIdentity.origin
         : plan.singleLifeOptions.includes('region_bias_sect')
         ? '轮回转世·修仙小族/边关将门/大宗山脚出身'
@@ -1171,7 +1199,9 @@ export function executeReincarnation(
           : plan.singleLifeOptions.includes('region_bias_prefecture')
             ? '轮回转世·定向州府寒门'
             : '轮回转世·新降凡尘',
-      faction: highBirthIdentity
+      faction: nextRace === 'yao'
+        ? (highBirthId ? '蛮荒大妖部族 / 妖王血裔' : '妖族散修')
+        : highBirthIdentity
         ? highBirthIdentity.faction
         : plan.singleLifeOptions.includes('region_bias_sect')
         ? '宗门山脚/将门外围'
@@ -1179,7 +1209,9 @@ export function executeReincarnation(
           ? '地方世家'
           : '无门无派',
       region:
-        plan.singleLifeNotes.trim() ||
+        nextRace === 'yao'
+          ? (yaoPreset?.defaultRegion ?? '蛮荒妖域')
+          : plan.singleLifeNotes.trim() ||
         (highBirthIdentity
           ? highBirthIdentity.region
           : plan.singleLifeOptions.includes('region_bias_sect')

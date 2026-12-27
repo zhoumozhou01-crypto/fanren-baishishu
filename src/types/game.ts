@@ -276,6 +276,8 @@ export interface MemoryRecallSnapshot {
   excerpts?: RecalledTurnExcerpt[];
 }
 
+export type CharacterRace = 'human' | 'yao';
+
 export type BackgroundQuality = '普通' | '精良' | '稀有' | '传世';
 
 export interface BackgroundCard {
@@ -295,6 +297,10 @@ export interface BackgroundCard {
   skills: string[];
   summary: string;
   openingHook: string;
+  /** 种族（可选，老存档/旧卡缺省视为人族） */
+  race?: CharacterRace;
+  /** 妖族本体种类（可选） */
+  yaoSpecies?: string;
 }
 
 export type RatingGrade = '凡庸' | '坚韧' | '惊鸿' | '逆命' | '传世' | '绝巅';
@@ -339,6 +345,10 @@ export interface IdentityInfo {
   origin: string;
   faction: string;
   region: string;
+  /** 种族（可选，缺省视为人族） */
+  race?: CharacterRace;
+  /** 妖族本体种类（可选，仅妖族有意义） */
+  yaoSpecies?: string;
 }
 
 export interface CharacterState {

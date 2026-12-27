@@ -10,11 +10,11 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { drawRandomBackgrounds } from '../data/backgrounds';
-import { ALL_REALMS, getRealmBaseMaxAge } from '../data/worldRules';
+import { ALL_REALMS, YAO_SPECIES_PRESETS, getRealmBaseMaxAge, getYaoSpeciesPreset } from '../data/worldRules';
 import { generateBackgroundsWithAI } from '../services/llmClient';
 import ClickSpark from './reactbits/ClickSpark';
 import SpotlightCard from './reactbits/SpotlightCard';
-import type { ApiConfig, BackgroundCard, BackgroundQuality, CharacterState, SaveSlot } from '../types/game';
+import type { ApiConfig, BackgroundCard, BackgroundQuality, CharacterRace, CharacterState, SaveSlot } from '../types/game';
 
 interface Props {
   apiConfig: ApiConfig;
@@ -43,6 +43,8 @@ interface DraftCharacter {
   itemsText: string;
   skillsText: string;
   openingBackground: string;
+  race: CharacterRace;
+  yaoSpecies: string;
 }
 
 function cardToDraft(card: BackgroundCard): DraftCharacter {
@@ -60,11 +62,14 @@ function cardToDraft(card: BackgroundCard): DraftCharacter {
     itemsText: card.items.join('、'),
     skillsText: card.skills.join('、'),
     openingBackground: `${card.summary} ${card.openingHook}`,
+    race: card.race === 'yao' ? 'yao' : 'human',
+    yaoSpecies: card.race === 'yao' ? (card.yaoSpecies || '').trim() || '山野小妖' : '',
   };
 }
 
 export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComplete }) => {
   const [step, setStep] = useState<1 | 2>(1);
+  const [race, setRace] = useState<CharacterRace>('human');
   const [cards, setCards] = useState<BackgroundCard[]>(() => drawRandomBackgrounds(6));
   const [drawing, setDrawing] = useState(false);
   const [drawNotice, setDrawNotice] = useState<string | null>(null);
@@ -75,7 +80,7 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
     setDrawing(true);
     setDrawNotice(null);
     if (apiConfig.apiKey.trim()) {
-      const aiResult = await generateBackgroundsWithAI(apiConfig);
+      const aiResult = await generateBackgroundsWithAI(apiConfig, race);
       const aiCards = aiResult.cards;
       if (aiCards && aiCards.length >= 3) {
         setCards(aiCards);
@@ -86,7 +91,7 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
       const reason = (aiResult.reason || '返回格式异常').trim();
       setDrawNotice(`AI 抽卡失败（${reason}），已从内置精选池为您抽取 6 张背景。`);
     }
-    const next = drawRandomBackgrounds(6, cards.map((c) => c.id));
+    const next = drawRandomBackgrounds(6, cards.map((c) => c.id), race);
     setCards(next);
     setDrawing(false);
   };
@@ -95,6 +100,13 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
     setDraft(cardToDraft(card));
     setMaxAgeLocked(false);
     setStep(2);
+  };
+
+  const handleRaceChange = (nextRace: CharacterRace) => {
+    if (nextRace === race || drawing) return;
+    setRace(nextRace);
+    setDrawNotice(null);
+    setCards(drawRandomBackgrounds(6, [], nextRace));
   };
 
   const handleCustomEntry = () => {
@@ -112,6 +124,8 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
       itemsText: '祖传铁剑、旧皮囊',
       skillsText: '基础吐纳诀',
       openingBackground: '',
+      race,
+      yaoSpecies: race === 'yao' ? '鬼狐' : '',
     });
     setMaxAgeLocked(false);
     setStep(2);
@@ -150,6 +164,9 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
         origin: draft.origin.trim() || '青州山野间出身微末的凡尘游子',
         faction: draft.faction.trim() || '无门无派',
         region: draft.region.trim() || '青州',
+        ...(draft.race === 'yao'
+          ? { race: 'yao' as const, yaoSpecies: draft.yaoSpecies.trim() || '山野小妖' }
+          : { race: 'human' as const }),
       },
       skills: [
         ...skills.map((name) => ({ name, category: '功法' as const })),
@@ -230,6 +247,31 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
             </p>
           </div>
 
+          <div className="mb-4 flex flex-col items-center gap-1.5 font-sans-ui">
+            <div className="text-[11px] text-[var(--text-secondary)]">种族选择</div>
+            <div className="grid grid-cols-2 w-full max-w-[240px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 gap-1">
+              {([
+                ['human', '人族'],
+                ['yao', '妖族'],
+              ] as const).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  data-testid={`creation-race-${id}`}
+                  disabled={drawing}
+                  onClick={() => handleRaceChange(id)}
+                  className={`py-1.5 rounded-lg text-xs font-semibold ${
+                    race === id
+                      ? 'bg-[var(--accent-gold)] text-[var(--accent-gold-ink)]'
+                      : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* Action bar */}
           <div className="flex gap-2.5 mb-4 font-sans-ui">
             <button
@@ -303,6 +345,11 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
                     </div>
 
                     <div className="flex flex-wrap gap-1.5 mb-2.5 font-sans-ui text-[11px]">
+                      {card.race === 'yao' && (
+                        <span className="px-2 py-0.5 rounded bg-[var(--accent-seal-soft)] text-[var(--accent-seal)] font-semibold">
+                          妖族 · {card.yaoSpecies || '山野小妖'}
+                        </span>
+                      )}
                       <span className="px-2 py-0.5 rounded bg-[var(--bg-surface-2)] text-[var(--accent-gold)]">
                         {card.initialRealm}
                       </span>
@@ -345,6 +392,75 @@ export const CharacterCreation: React.FC<Props> = ({ apiConfig, onCancel, onComp
           </div>
 
           <div className="scroll-card rounded-2xl p-4 space-y-3.5 text-xs">
+            <div>
+              <label className="block text-[var(--text-secondary)] mb-1">种族</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {([
+                  ['human', '人族'],
+                  ['yao', '妖族'],
+                ] as const).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    data-testid={`draft-race-${id}`}
+                    onClick={() =>
+                      setDraft({
+                        ...draft,
+                        race: id,
+                        yaoSpecies: id === 'yao' ? draft.yaoSpecies.trim() || '鬼狐' : draft.yaoSpecies,
+                      })
+                    }
+                    className={`py-2 rounded-xl border font-medium ${
+                      draft.race === id
+                        ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {draft.race === 'yao' && (
+                <div className="mt-2 space-y-2">
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {YAO_SPECIES_PRESETS.map((preset) => {
+                      const active = draft.yaoSpecies.trim() === preset.name;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => setDraft({ ...draft, yaoSpecies: preset.name })}
+                          className={`min-w-0 px-1 py-1.5 rounded-lg border text-[11px] leading-tight ${
+                            active
+                              ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          <span className="block truncate">{preset.name}</span>
+                          <span className="block truncate text-[10px] opacity-80">{preset.tag}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <input
+                    type="text"
+                    value={draft.yaoSpecies}
+                    placeholder="自定义妖种，可手打任意妖怪名称"
+                    onChange={(e) => setDraft({ ...draft, yaoSpecies: e.target.value })}
+                    className="w-full min-w-0 rounded-xl px-3 py-2 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                  />
+                  {(() => {
+                    const preset = getYaoSpeciesPreset(draft.yaoSpecies);
+                    return (
+                      <p className="text-[11px] leading-relaxed text-[var(--text-muted)] break-words">
+                        {preset ? `${preset.name}：${preset.trait}` : '自定义妖种：开局后按你写下的本体来写。'}
+                      </p>
+                    );
+                  })()}
+                </div>
+              )}
+            </div>
+
             <div className="grid grid-cols-3 gap-2.5">
               <div className="col-span-2">
                 <label className="block text-[var(--text-secondary)] mb-1">角色姓名</label>

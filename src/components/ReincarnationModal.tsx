@@ -23,11 +23,13 @@ import {
   hasInheritableRealm,
   isRealmInheritOption,
   HIGH_BIRTH_OPTION_IDS,
+  YAO_SPECIES_PRESETS,
+  getYaoSpeciesPreset,
 } from '../data/worldRules';
 import { AncientCorners } from './AncientDecor';
 import ClickSpark from './reactbits/ClickSpark';
 import type { ReincarnationPurchasePlan } from '../services/stateEngine';
-import type { CharacterState, SettlementData } from '../types/game';
+import type { CharacterRace, CharacterState, SettlementData } from '../types/game';
 
 interface Props {
   open: boolean;
@@ -73,6 +75,8 @@ export const ReincarnationModal: React.FC<Props> = ({
   const [singleNotes, setSingleNotes] = useState('');
   const [imprintPick, setImprintPick] = useState<string | null>(null);
   const [backupDone, setBackupDone] = useState(false);
+  const [nextRace, setNextRace] = useState<CharacterRace>('human');
+  const [nextYaoSpecies, setNextYaoSpecies] = useState('鬼狐');
   const confirmLockRef = useRef(false);
 
   // 前世终局境界：决定「前世修为继承」能否购买，以及各档起步境界预览
@@ -148,6 +152,8 @@ export const ReincarnationModal: React.FC<Props> = ({
     setTraits([...state.heritage.traits]);
     setSingleOpts([]);
     setSingleNotes('');
+    setNextRace('human');
+    setNextYaoSpecies('鬼狐');
   };
 
   const toggleTrait = (id: string, cost: number) => {
@@ -337,7 +343,7 @@ export const ReincarnationModal: React.FC<Props> = ({
                 <Sparkles className="w-4 h-4" />
                 轮回加点商店（永久底蕴跨世保留）
               </h3>
-              {spent > 0 && (
+              {(spent > 0 || nextRace === 'yao') && (
                 <button
                   type="button"
                   onClick={handleReset}
@@ -501,6 +507,75 @@ export const ReincarnationModal: React.FC<Props> = ({
 
             {/* Single Life Options */}
             <section className="font-sans-ui space-y-3">
+              <div className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-xs font-bold text-[var(--text-primary)]">下一世投胎种族</h4>
+                  <span className="text-[11px] text-[var(--accent-jade)] shrink-0">免费选择，不消耗轮回点</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {([
+                    ['human', '人族'],
+                    ['yao', '妖族'],
+                  ] as const).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      data-testid={`rebirth-race-${id}`}
+                      onClick={() => {
+                        setNextRace(id);
+                        if (id === 'yao' && !nextYaoSpecies.trim()) setNextYaoSpecies('鬼狐');
+                      }}
+                      className={`py-2 rounded-xl border text-xs font-semibold ${
+                        nextRace === id
+                          ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {nextRace === 'yao' && (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {YAO_SPECIES_PRESETS.map((preset) => {
+                        const active = nextYaoSpecies.trim() === preset.name;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => setNextYaoSpecies(preset.name)}
+                            className={`min-w-0 px-1 py-1.5 rounded-lg border text-[11px] leading-tight ${
+                              active
+                                ? 'border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]'
+                                : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
+                            }`}
+                          >
+                            <span className="block truncate">{preset.name}</span>
+                            <span className="block truncate text-[10px] opacity-80">{preset.tag}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      type="text"
+                      value={nextYaoSpecies}
+                      placeholder="自定义妖种，可手打任意妖怪名称"
+                      onChange={(e) => setNextYaoSpecies(e.target.value)}
+                      className="w-full min-w-0 rounded-xl px-3 py-2 bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs"
+                    />
+                    {(() => {
+                      const preset = getYaoSpeciesPreset(nextYaoSpecies);
+                      return (
+                        <p className="text-[11px] leading-relaxed text-[var(--text-muted)] break-words">
+                          {preset ? `${preset.name}：${preset.trait}` : '自定义妖种：下一世按你写下的本体投胎。'}
+                        </p>
+                      );
+                    })()}
+                  </div>
+                )}
+              </div>
+
               <h4 className="text-xs font-bold text-[var(--text-primary)]">
                 单世定制项（仅对第 {state.lifeNumber + 1} 世生效）
               </h4>
@@ -760,6 +835,8 @@ export const ReincarnationModal: React.FC<Props> = ({
                     ? { imprintedSkillName: chosenImprintSkill }
                     : {}),
                   remainingPoints: remaining,
+                  nextRace,
+                  ...(nextRace === 'yao' ? { nextYaoSpecies: nextYaoSpecies.trim() || '山野小妖' } : {}),
                   })
                 ).finally(() => {
                   confirmLockRef.current = false;
