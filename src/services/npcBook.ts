@@ -604,41 +604,69 @@ export function formatNpcChangePill(c: NpcChangePill): string {
 }
 
 /** 动态上下文中的「重要人物与好感度清单」 */
-export function buildNpcsContext(npcs: NpcProfile[] | undefined, lifeNumber: number): string {
+export function buildNpcsContext(
+  npcs: NpcProfile[] | undefined,
+  lifeNumber: number,
+  currentRegion?: string,
+  recentContext?: string
+): string {
   const list = Array.isArray(npcs) ? npcs : [];
   const rules =
-    '\n人物志规则：重要 NPC 初次登场、好感变化、境界或生死变化时，请在 <game_state> 的 npc_updates 数组中更新（字段：name、title、gender、realm、appearance、personality、affinityDelta、status、summary、currentGoal、location、condition、age；龙套路人勿入列）。无姓无名的路人毛贼、临时劫匪、一次性龙套（如「疤脸瘦汉」「灰布短褂汉子」）严禁写入 npc_updates，只收录有明确姓名或后续长期戏份的重要人物。新人物入列 npc_updates 时必须填写整数 age（如 24、42、180），不可省略。' +
-    '【活人自主铁律】每个 NPC 都有自己的立场、私心与正在办的事（currentGoal），绝不围着主角转。好感只影响态度亲疏，不代表随叫随到：哪怕高好感故人，若自己正闭关、重伤、赶路，或与主角利益冲突，也会拒绝、爽约、顾不上主角，甚至因自身利益隐瞒情报。负好感（敌视戒备/不死不休）仍会记仇使绊子、暗中告密或追杀；已故故人不可凭空复活。' +
-    '好感不等于利益一致：即便高好感熟人，遇唯一核心机缘、生死危机或立场冲突时也可能隐瞒、竞争甚至翻脸；仇敌在共同强敌或现实利益面前也能临时交易。' +
-    'NPC 藏有秘密：重要人物可隐藏真实身份、隐疾、私仇或暗线图谋，未获调查或套话前不主动向主角摊牌。' +
-    '每次重要 NPC 出场或传闻提及，若其目标、去向或伤病状态发生变化，同步写入 npc_updates 的 currentGoal、location、condition。' +
-    '【跨世不相识铁律】前世在世故人绝不知道主角是转世重修，新一世重逢时必须严格按「当世好感（初始为 0，彻头彻尾的陌生人）」对待主角；唯有主角主动亮出前世信物、暗号或独门隐秘，才可能令对方生疑或触发旧情。';
+    "\n人物志规则：重要 NPC 登场或好感、境界、生死、目标去向伤病变化时写入 <game_state> 的 npc_updates（字段：name、title、gender、realm、appearance、personality、affinityDelta、status、summary、currentGoal、location、condition、age）。无名龙套（如「疤脸瘦汉」）严禁写入；新人物必填整数 age。【活人自主铁律】NPC 各有立场与 currentGoal，不围着主角转。好感只影响亲疏，不等于随叫随到或利益一致：高好感者若在闭关、重伤、赶路，或遇核心机缘、生死危机、立场冲突，也会拒绝、爽约、隐瞒或翻脸；仇敌遇共同利益也可临时交易。负好感者会记仇使绊、追杀；死者不复活。重要人物可隐藏身份或暗谋，未调查不摊牌。【跨世不相识铁律】前世故人不知主角转世，重逢按当世好感（初始 0 的陌生人）对待；唯有主角亮出前世信物、暗号或独门隐秘，才可能生疑或触发旧情。";
   if (list.length === 0) {
     return '\n\n【人物志 · 重要人物与好感度（0 人）】\n（尚无已结识的重要人物）' + rules;
   }
+  const recent = typeof recentContext === 'string' ? recentContext : '';
+  const region = typeof currentRegion === 'string' ? currentRegion.trim() : '';
+  const isMentioned = (n: NpcProfile): boolean => {
+    const name = typeof n.name === 'string' ? n.name.trim() : '';
+    return name.length >= 2 && recent.includes(name);
+  };
+  const sameRegion = (n: NpcProfile): boolean => {
+    const loc = typeof n.location === 'string' ? n.location.trim() : '';
+    if (!region || !loc) return false;
+    return loc.includes(region) || region.includes(loc);
+  };
+  // 只影响发给模型的展示顺序与条数，不改动存档里的人物志原数据
+  const tierOf = (n: NpcProfile): number => {
+    if (isMentioned(n)) return 0;
+    const alive = n.status === 'alive';
+    if (alive && n.metLife === lifeNumber) return 1;
+    if (alive && sameRegion(n)) return 2;
+    const aff = typeof n.affinity === 'number' && Number.isFinite(n.affinity) ? n.affinity : 0;
+    if (alive && (aff >= 40 || aff <= -40)) return 3;
+    return 4;
+  };
   const sorted = [...list]
     .sort((a, b) => {
-      const scoreA = (a.status === 'alive' ? 100 : 0) + Math.abs(a.affinity);
-      const scoreB = (b.status === 'alive' ? 100 : 0) + Math.abs(b.affinity);
+      const ta = tierOf(a);
+      const tb = tierOf(b);
+      if (ta !== tb) return ta - tb;
+      const scoreA = (a.status === 'alive' ? 100 : 0) + Math.abs(a.affinity || 0);
+      const scoreB = (b.status === 'alive' ? 100 : 0) + Math.abs(b.affinity || 0);
       if (scoreB !== scoreA) return scoreB - scoreA;
       return (b.updatedAt || 0) - (a.updatedAt || 0);
     })
-    .slice(0, 12);
+    .slice(0, 8);
+  const clipSummary = (summary: unknown): string => {
+    const text = typeof summary === 'string' ? summary.trim() : '';
+    return text.length > 45 ? text.slice(0, 44) + '…' : text;
+  };
   const lines = sorted.map((n) => {
     const tier = getAffinityTier(n.affinity);
     const st = n.status === 'dead' ? '已故' : n.status === 'unknown' ? '失联' : '在世';
     const sign = n.affinity > 0 ? '+' : '';
     const lifeTag = n.metLife === lifeNumber ? '当世' : `第${n.metLife}世故人`;
     const extra =
-      (n.condition && n.condition.trim() ? `｜状态：${n.condition.trim()}` : '') +
-      (n.location && n.location.trim() ? `｜去向：${n.location.trim()}` : '') +
-      (n.currentGoal && n.currentGoal.trim() ? `｜近况图谋：${n.currentGoal.trim()}` : '');
+      (n.condition && n.condition.trim() ? `｜况：${n.condition.trim()}` : '') +
+      (n.location && n.location.trim() ? `｜在：${n.location.trim()}` : '') +
+      (n.currentGoal && n.currentGoal.trim() ? `｜图谋：${n.currentGoal.trim()}` : '');
     const ageTag = typeof n.age === 'number' && Number.isFinite(n.age) ? `｜${n.age}岁` : '';
     const pastLifeAlive = n.status === 'alive' && isPastLifeNpc(n, lifeNumber);
     const affinityText = pastLifeAlive
-      ? `当世好感 ${n.affinity}【${tier.label}】（前世第${n.pastLifeAffinityLife ?? n.metLife}世旧缘 ${typeof n.pastLifeAffinity === 'number' ? n.pastLifeAffinity : 0}，对方完全不知主角转世身份）`
+      ? `当世好感 ${n.affinity}【${tier.label}】（前世旧缘 ${typeof n.pastLifeAffinity === 'number' ? n.pastLifeAffinity : 0}）`
       : `好感 ${sign}${n.affinity}【${tier.label}】`;
-    return `- ${n.name}（${n.title}｜${n.realm}${ageTag}｜${st}｜${lifeTag}）｜${affinityText}${extra}：${n.summary}`;
+    return `- ${n.name}（${n.title}｜${n.realm}${ageTag}｜${st}｜${lifeTag}）｜${affinityText}${extra}：${clipSummary(n.summary)}`;
   });
   return (
     `\n\n【人物志 · 重要人物与好感度（共 ${list.length} 人，展示核心 ${sorted.length} 人）】\n` +
