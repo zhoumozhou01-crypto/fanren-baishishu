@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { DEFAULT_EMBEDDING_CONFIG } from './memoryRag';
 import {
   migrateChatProfiles,
@@ -306,10 +307,7 @@ export interface ExportedPortrait {
   updatedAt?: number;
 }
 
-function downloadJson(payload: unknown, filename: string): void {
-  const blob = new Blob([JSON.stringify(payload, null, 2)], {
-    type: 'application/json;charset=utf-8',
-  });
+function triggerBrowserDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -318,6 +316,295 @@ function downloadJson(payload: unknown, filename: string): void {
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+const EXPORT_TOAST_ID = 'fanren-export-toast';
+const EXPORT_DIALOG_ID = 'fanren-export-dialog';
+
+function showExportToast(message: string): void {
+  if (typeof document === 'undefined') return;
+  document.getElementById(EXPORT_TOAST_ID)?.remove();
+  const el = document.createElement('div');
+  el.id = EXPORT_TOAST_ID;
+  el.setAttribute('role', 'status');
+  el.setAttribute('data-testid', 'export-toast');
+  el.textContent = message;
+  el.style.cssText = [
+    'position:fixed',
+    'left:50%',
+    'bottom:calc(24px + env(safe-area-inset-bottom, 0px))',
+    'transform:translateX(-50%)',
+    'z-index:120',
+    'width:calc(100% - 32px)',
+    'max-width:22rem',
+    'box-sizing:border-box',
+    'padding:10px 14px',
+    'border-radius:14px',
+    'border:1px solid var(--accent-gold-border, rgba(207,168,95,.34))',
+    'background:var(--bg-elevated, #26201c)',
+    'color:var(--text-primary, #ece2d0)',
+    'font-size:13px',
+    'line-height:1.45',
+    'text-align:center',
+    'box-shadow:var(--shadow-card, 0 8px 24px rgba(0,0,0,.4))',
+    'pointer-events:none',
+  ].join(';');
+  document.body.appendChild(el);
+  window.setTimeout(() => {
+    if (el.isConnected) el.remove();
+  }, 3400);
+}
+
+function isShareCanceled(err: unknown): boolean {
+  const name = err && typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name) : '';
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  return name === 'AbortError' || /cancel/i.test(message);
+}
+
+function safeExportFilename(filename: string): string {
+  const cleaned = filename.replace(/[\\/:*?"<>|]/g, '_').trim();
+  return cleaned || 'fanren-baishishu-save.json';
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fall through to execCommand
+  }
+  try {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', 'true');
+    area.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+    document.body.appendChild(area);
+    area.select();
+    area.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(area);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function showExportCopyDialog(json: string, filename: string): void {
+  document.getElementById(EXPORT_DIALOG_ID)?.remove();
+  const overlay = document.createElement('div');
+  overlay.id = EXPORT_DIALOG_ID;
+  overlay.setAttribute('data-testid', 'export-copy-dialog');
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.style.cssText = [
+    'position:fixed',
+    'inset:0',
+    'z-index:130',
+    'display:flex',
+    'align-items:center',
+    'justify-content:center',
+    'padding:16px',
+    'box-sizing:border-box',
+    'background:rgba(0,0,0,.55)',
+  ].join(';');
+
+  const panel = document.createElement('div');
+  panel.style.cssText = [
+    'width:min(100%, 358px)',
+    'max-height:min(78vh, 640px)',
+    'display:flex',
+    'flex-direction:column',
+    'gap:10px',
+    'box-sizing:border-box',
+    'padding:14px',
+    'border-radius:16px',
+    'border:1px solid var(--accent-gold-border, rgba(207,168,95,.34))',
+    'background:var(--bg-surface, #161311)',
+    'color:var(--text-primary, #ece2d0)',
+    'box-shadow:var(--shadow-card, 0 8px 24px rgba(0,0,0,.4))',
+  ].join(';');
+
+  const title = document.createElement('div');
+  title.textContent = '导出存档';
+  title.style.cssText = 'font-size:16px;font-weight:600;';
+
+  const hint = document.createElement('div');
+  hint.textContent = '系统分享不可用。可复制下面的存档内容，再粘贴到文件或发给自己。';
+  hint.style.cssText = 'font-size:13px;line-height:1.45;color:var(--text-secondary, #b5a792);';
+
+  const name = document.createElement('div');
+  name.textContent = filename;
+  name.style.cssText = 'font-size:12px;line-height:1.4;word-break:break-all;color:var(--text-muted, #9c8f7d);';
+
+  const area = document.createElement('textarea');
+  area.value = json;
+  area.readOnly = true;
+  area.setAttribute('data-testid', 'export-copy-text');
+  area.style.cssText = [
+    'width:100%',
+    'min-height:180px',
+    'flex:1',
+    'box-sizing:border-box',
+    'resize:none',
+    'border-radius:10px',
+    'border:1px solid var(--border-subtle, rgba(236,226,208,.11))',
+    'background:var(--bg-page, #0c0a09)',
+    'color:var(--text-primary, #ece2d0)',
+    'font-size:12px',
+    'line-height:1.4',
+    'padding:8px',
+  ].join(';');
+
+  const actions = document.createElement('div');
+  actions.style.cssText = 'display:flex;gap:8px;';
+
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.textContent = '复制存档内容';
+  copyBtn.setAttribute('data-testid', 'export-copy-button');
+  copyBtn.style.cssText = [
+    'flex:1',
+    'min-height:40px',
+    'border:0',
+    'border-radius:12px',
+    'background:var(--accent-gold, #cfa85f)',
+    'color:var(--accent-gold-ink, #14100b)',
+    'font-size:14px',
+    'font-weight:600',
+  ].join(';');
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.textContent = '关闭';
+  closeBtn.style.cssText = [
+    'min-width:72px',
+    'min-height:40px',
+    'border-radius:12px',
+    'border:1px solid var(--border-subtle, rgba(236,226,208,.11))',
+    'background:transparent',
+    'color:var(--text-primary, #ece2d0)',
+    'font-size:14px',
+  ].join(';');
+
+  const close = () => overlay.remove();
+  closeBtn.addEventListener('click', close);
+  overlay.addEventListener('click', (ev) => {
+    if (ev.target === overlay) close();
+  });
+  copyBtn.addEventListener('click', () => {
+    void copyText(json).then((ok) => {
+      if (ok) {
+        showExportToast('已复制存档内容，可粘贴保存或发给自己');
+        return;
+      }
+      area.focus();
+      area.select();
+      showExportToast('复制失败，请长按文本全选后复制');
+    });
+  });
+
+  actions.append(copyBtn, closeBtn);
+  panel.append(title, hint, name, area, actions);
+  overlay.appendChild(panel);
+  document.body.appendChild(overlay);
+}
+
+function nativePluginInstalled(name: string): boolean {
+  // 旧安装包没有新插件时，PluginHeaders 里不会出现它们。
+  // 原生桥的 isPluginAvailable 在插件 JS 尚未登记前也可能不准，所以优先看 PluginHeaders。
+  const headers = (Capacitor as unknown as { PluginHeaders?: Array<{ name?: string }> }).PluginHeaders;
+  if (Array.isArray(headers)) return headers.some((h) => h && h.name === name);
+  return Capacitor.isPluginAvailable(name);
+}
+
+async function tryNativeFileShare(json: string, filename: string): Promise<'shared' | 'canceled' | 'unavailable'> {
+  if (!nativePluginInstalled('Filesystem') || !nativePluginInstalled('Share')) {
+    return 'unavailable';
+  }
+  try {
+    const { Filesystem, Directory, Encoding } = await import('@capacitor/filesystem');
+    const { Share } = await import('@capacitor/share');
+    const path = safeExportFilename(filename);
+    await Filesystem.writeFile({
+      path,
+      data: json,
+      directory: Directory.Cache,
+      encoding: Encoding.UTF8,
+    });
+    const { uri } = await Filesystem.getUri({
+      path,
+      directory: Directory.Cache,
+    });
+    await Share.share({
+      title: filename,
+      url: uri,
+      dialogTitle: '保存或分享存档',
+    });
+    return 'shared';
+  } catch (err) {
+    if (isShareCanceled(err)) return 'canceled';
+    return 'unavailable';
+  }
+}
+
+async function tryWebShareFile(blob: Blob, filename: string): Promise<'shared' | 'canceled' | 'unavailable'> {
+  try {
+    if (typeof navigator.share !== 'function' || typeof File === 'undefined') return 'unavailable';
+    const file = new File([blob], filename, { type: 'application/json' });
+    if (typeof navigator.canShare === 'function' && !navigator.canShare({ files: [file] })) {
+      return 'unavailable';
+    }
+    await navigator.share({ files: [file], title: filename });
+    return 'shared';
+  } catch (err) {
+    if (isShareCanceled(err)) return 'canceled';
+    return 'unavailable';
+  }
+}
+
+async function exportJsonOnNative(json: string, blob: Blob, filename: string): Promise<void> {
+  const nativeShare = await tryNativeFileShare(json, filename);
+  if (nativeShare === 'shared') {
+    showExportToast('已打开系统分享，可保存到文件或发给好友');
+    return;
+  }
+  if (nativeShare === 'canceled') {
+    showExportToast('已关闭分享。若未保存，可再导出并复制内容');
+    return;
+  }
+
+  const webShare = await tryWebShareFile(blob, filename);
+  if (webShare === 'shared') {
+    showExportToast('已打开系统分享，可保存到文件或发给好友');
+    return;
+  }
+  if (webShare === 'canceled') {
+    showExportToast('已关闭分享。若未保存，可再导出并复制内容');
+    return;
+  }
+
+  showExportCopyDialog(json, filename);
+  showExportToast('请复制存档内容，或长按文本全选');
+}
+
+function downloadJson(payload: unknown, filename: string): void {
+  const json = JSON.stringify(payload, null, 2);
+  const blob = new Blob([json], {
+    type: 'application/json;charset=utf-8',
+  });
+
+  if (Capacitor.isNativePlatform()) {
+    void exportJsonOnNative(json, blob, filename).catch(() => {
+      showExportCopyDialog(json, filename);
+      showExportToast('导出未能直接保存，请复制存档内容');
+    });
+    return;
+  }
+
+  triggerBrowserDownload(blob, filename);
+  showExportToast('已开始下载 JSON');
 }
 
 function portableMemoriesOf(memories: MemoryItem[]): MemoryItem[] {
