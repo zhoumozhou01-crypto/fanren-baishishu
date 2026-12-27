@@ -192,7 +192,7 @@ export function buildActiveEventsContext(events: WorldEvent[] | undefined, lifeN
     '\n事件板规则（宁缺毋滥）：活跃事件总数硬上限为 ' + MAX_ACTIVE_WORLD_EVENTS + ' 条，平时保持 1~2 条即可；满 ' + MAX_ACTIVE_WORLD_EVENTS + ' 条时严禁新增，必须先解决旧事件。' +
     '严禁把背景科普、日常买菜、随手问价等鸡毛蒜皮写进事件板（如「百世书之说」「门口血迹」「后坡采草」这类琐事一律不进事件板）；只有真正会改变命运的大麻烦或重磅机缘才入列，例如被某势力或仇家追杀通缉、身中隐毒隐患、卷入宗门暗算、某高阶秘境即将开启。' +
     '不要每回合都刷事件，仅在剧情真正惹出大麻烦、结下死仇或撞上大机缘时才新增 1 条；开局可为 0~1 条，不必硬凑。' +
-    '只有当玩家在剧情中真正彻底解决某件事时，才在 <game_state> 的 event_updates.resolve 里填入该事件的标题或 ID。只要本回合剧情已经查明线索、制服/击退对手、或事件已告一段落，务必立刻将对应事件的 ID 或标题填入 event_updates.resolve 结案，严禁让已经解决的旧事件继续滞留在待处理清单里。只要剧情出现追杀、通缉、悬赏、中毒等大麻烦，必须写入 event_updates.add（归为 danger）。新增事件写入 event_updates.add：每条新增事件都必须填写 1 句具体大白话 summary，交代清楚发生了什么、在哪、有什么好处或危险，严禁留空、敷衍或写成「详情还不清楚」这类模板句；标题和说明都用通俗大白话。标题含追杀、悬赏、通缉、追缉、围杀、毒发、仇家等威胁词的事件，category 一律填 danger。' +
+    '阶段性结案铁律：只要玩家在本回合已经查明关键线索、击败/击退当场对手、谈妥交易、拿到目标物件或成功脱身，这件事即告一段落，必须立刻在 <game_state> 的 event_updates.resolve 中填入对应事件的 ID 或标题结案。若背后还有更高层的幕后主使或后续恩怨，留待日后另开新线即可，严禁以‘幕后未清/仍有隐患’为借口让旧事件一直滞留纠缠。只要本回合剧情已经查明线索、制服/击退对手、或事件已告一段落，务必立刻将对应事件的 ID 或标题填入 event_updates.resolve 结案，严禁让已经解决的旧事件继续滞留在待处理清单里。只要剧情出现追杀、通缉、悬赏、中毒等大麻烦，必须写入 event_updates.add（归为 danger）。新增事件写入 event_updates.add：每条新增事件都必须填写 1 句具体大白话 summary，交代清楚发生了什么、在哪、有什么好处或危险，严禁留空、敷衍或写成「详情还不清楚」这类模板句；标题和说明都用通俗大白话。标题含追杀、悬赏、通缉、追缉、围杀、毒发、仇家等威胁词的事件，category 一律填 danger。' +
     '类别为 rumor（传闻）的事件允许半真半假或暗藏误导；新增事件须符合主角当前所在地域与身份圈层能接触到的范围。' +
     '既不无故硬凑麻烦，也绝不刻意回避因果——凡因露财、结怨、涉险、怀璧或暗流发酵引发的真实威胁，须写入 event_updates.add（danger）。';
   if (active.length === 0) {
@@ -205,8 +205,16 @@ export function buildActiveEventsContext(events: WorldEvent[] | undefined, lifeN
         '｜已拖延 ' + (typeof e.turnsElapsed === 'number' ? e.turnsElapsed : 0) + ' 回合'
     )
     .join('\n');
+  const stalled = active.filter((e) => typeof e.turnsElapsed === 'number' && e.turnsElapsed >= 3);
+  const stallNote =
+    stalled.length === 0
+      ? ''
+      : '\n【防拖延收口铁律】事件' +
+        stalled.map((e) => '「' + e.title + '」').join('、') +
+        '已持续多回合，严禁继续拉扯或套娃生出新障碍！只要玩家本回合正面应对、推进或选择脱身，必须在本回合给出干脆利落的最终结局，并立刻将其写入 event_updates.resolve 结案。';
   return (
     '\n\n【高优先级 · 未解决事件清单（当前待处理 ' + active.length + '/' + MAX_ACTIVE_WORLD_EVENTS + ' 条）】\n' + list +
+    stallNote +
     '\n纠缠铁律：只要列表中存在未解决的麻烦（如追杀、通缉、毒发、债主上门、宗门暗算等），绝不能让它静静躺着毫无存在感。' +
     '只要玩家拖着不处理，后续每 1~2 回合（尤其是已拖延 >= 1 回合的险情或高险事件），无论玩家在逛坊市、闭关还是赶路，都要让该麻烦自然、频繁地冒出来干扰和步步紧逼（例如街口贴出通缉画像、暗探尾随盯梢、客栈遇袭、毒气发作扣血、仇家找上门堵截），直到玩家在剧情里真正彻底解决（反杀、化解、远遁脱身等）并由你在 event_updates.resolve 中标记后，才会停止纠缠。' +
     rules +
