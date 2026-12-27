@@ -325,7 +325,7 @@ function recentActionLines(save: SaveSlot): string {
     const text = clip(m.rawAction || m.content, 80);
     return `${i + 1}. ${text || '（无）'}`;
   });
-  return lines.length ? lines.join('\\n') : '（无）';
+  return lines.length ? lines.join('\n') : '（无）';
 }
 
 function unresolvedHighRiskKarma(save: SaveSlot): string {
@@ -339,7 +339,7 @@ function unresolvedHighRiskKarma(save: SaveSlot): string {
     .slice(0, 4)
     .map((e) => `- 高危事件「${clip(e.title, 24)}」：${clip(e.summary, 50)}`);
   const lines = [...karma, ...events];
-  return lines.length ? lines.join('\\n') : '（无）';
+  return lines.length ? lines.join('\n') : '（无）';
 }
 
 function historyHasTitle(save: SaveSlot, title: string): boolean {
@@ -384,7 +384,7 @@ ${recentActionLines(save)}`,
       `未了因果与高危事件：
 ${unresolvedHighRiskKarma(save)}`,
       '请推演下一场即将酝酿的时代级大劫，并只输出 JSON。不要与往昔大劫雷同。',
-    ].join('\\n');
+    ].join('\n');
     const raw = await requestAuxJsonCompletion<Record<string, unknown>>({
       apiConfig,
       systemPrompt: CALAMITY_SYSTEM_PROMPT,
