@@ -1007,6 +1007,7 @@ export const GamePlay: React.FC<Props> = ({
             recentContext,
             state: workingSave.state,
             activeEvents: workingSave.worldEvents ?? [],
+            npcs: workingSave.npcs ?? [],
             apiConfig,
             signal: controller.signal,
           });

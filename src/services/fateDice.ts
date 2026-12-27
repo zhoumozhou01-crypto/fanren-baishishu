@@ -3,8 +3,10 @@ import type {
   CharacterState,
   FateOutcome,
   FateRollResult,
+  NpcProfile,
   WorldEvent,
 } from '../types/game';
+import { locateRealmOnLadder } from '../data/worldRules';
 import { isAiFateJudgeEnabled, requestAuxJsonCompletion } from './llmClient';
 
 /**
@@ -108,11 +110,99 @@ export const FATE_JUDGE_SYSTEM_PROMPT =
   '只输出 JSON，不要解释，不要 Markdown 代码块。';
 
 /** 只送入：主角境界/气血/寿元/关键功法、当前高险事件摘要、最近 2 轮剧情末尾（600 字内）、玩家本回合输入 */
+/**
+ * 从文本里找出提到的在世人物（已故者不计）。
+ * 姓名至少两个字才参与匹配；短名若只是某个更长命中姓名的一部分（如「李青」之于「李青云」），不算单独命中。
+ */
+export function matchMentionedLivingNpcs(text: string, npcs: NpcProfile[] | null | undefined): NpcProfile[] {
+  const hay = typeof text === 'string' ? text : '';
+  if (!hay || !Array.isArray(npcs)) return [];
+  const hits: { npc: NpcProfile; spans: [number, number][] }[] = [];
+  const seen = new Set<string>();
+  for (const npc of npcs) {
+    if (!npc || typeof npc !== 'object') continue;
+    if (npc.status === 'dead') continue;
+    const name = typeof npc.name === 'string' ? npc.name.trim() : '';
+    if (name.length < 2 || seen.has(name)) continue;
+    const spans: [number, number][] = [];
+    let from = 0;
+    while (from <= hay.length - name.length) {
+      const at = hay.indexOf(name, from);
+      if (at < 0) break;
+      spans.push([at, at + name.length]);
+      from = at + 1;
+    }
+    if (!spans.length) continue;
+    seen.add(name);
+    hits.push({ npc, spans });
+  }
+  return hits
+    .filter((h) => {
+      const name = h.npc.name.trim();
+      return h.spans.some(([a, b]) =>
+        !hits.some((other) => {
+          const otherName = other.npc.name.trim();
+          if (other === h || otherName.length <= name.length || !otherName.includes(name)) return false;
+          return other.spans.some(([c, d]) => c <= a && b <= d);
+        })
+      );
+    })
+    .map((h) => h.npc);
+}
+
+/** 当前这一世是否有仍待处理的高险事件 */
+export function hasActiveHighRiskEvent(activeEvents: WorldEvent[] | null | undefined, lifeNumber: number): boolean {
+  const life = lifeNumber ?? 1;
+  return (Array.isArray(activeEvents) ? activeEvents : []).some(
+    (e) => e && e.status === 'active' && (e.lifeNumber ?? life) === life && e.risk === '高险'
+  );
+}
+
+/**
+ * 本地碾压直通：本回合行动明确点到的在世人物，境界都能识别，且主角比其中最高者还高至少 2 阶，
+ * 同时当前没有待处理的高险事件时，视为纯实力碾压，跳过裁判与暗骰。
+ * 只看行动文字本身；只在最近剧情里出现的人物不算本回合的目标。
+ */
+export function isOverwhelmingAgainstActionTargets(params: {
+  actionText: string;
+  state: CharacterState;
+  activeEvents: WorldEvent[];
+  npcs?: NpcProfile[] | null;
+}): boolean {
+  const targets = matchMentionedLivingNpcs(params.actionText, params.npcs);
+  if (!targets.length) return false;
+  const heroIdx = locateRealmOnLadder(params.state?.realm || '');
+  if (heroIdx < 0) return false;
+  let highest = -1;
+  for (const t of targets) {
+    const idx = locateRealmOnLadder(typeof t.realm === 'string' ? t.realm : '');
+    if (idx < 0) return false;
+    if (idx > highest) highest = idx;
+  }
+  if (heroIdx - highest < 2) return false;
+  if (hasActiveHighRiskEvent(params.activeEvents, params.state?.lifeNumber ?? 1)) return false;
+  return true;
+}
+
+function describeInvolvedNpcs(list: NpcProfile[]): string {
+  if (!list.length) return '（未点名人物志中的人物）';
+  return list
+    .slice(0, 6)
+    .map((n) => {
+      const realm = clip(n.realm, 20) || '境界不明';
+      const title = clip(n.title, 20);
+      return clip(n.name, 16) + '（境界：' + realm + (title ? '；身份：' + title : '') + '）';
+    })
+    .join('；');
+}
+
 export function buildFateJudgeUserPrompt(params: {
   actionText: string;
   recentContext: string;
   state: CharacterState;
   activeEvents: WorldEvent[];
+  /** 可选：人物志，用来告诉裁判涉及人物的真实境界 */
+  npcs?: NpcProfile[] | null;
 }): string {
   const st = params.state;
   const skills = (Array.isArray(st?.skills) ? st.skills : [])
@@ -127,8 +217,10 @@ export function buildFateJudgeUserPrompt(params: {
     .map((e) => '- ' + clip(e.title, 24) + '（' + e.risk + '）：' + clip(e.summary, 60));
   let recent = (params.recentContext || '').trim();
   if (recent.length > 600) recent = recent.slice(recent.length - 600);
+  const involved = matchMentionedLivingNpcs((params.actionText || '') + '\n' + (params.recentContext || ''), params.npcs);
   return [
     '【主角】境界：' + clip(st?.realm, 20) + '；气血：' + (st?.hp ?? '?') + '/' + (st?.maxHp ?? '?') + '；寿元：' + (st?.age ?? '?') + '/' + (st?.maxAge ?? '?') + ' 岁；关键功法：' + (skills.length ? skills.join('、') : '无'),
+    '【涉及人物】' + describeInvolvedNpcs(involved),
     '【当前事件】\n' + (events.length ? events.join('\n') : '（无）'),
     '【最近剧情末尾】\n' + (recent || '（无）'),
     '【玩家本回合行动】' + clip(params.actionText, 300),
@@ -140,6 +232,8 @@ export async function evaluateTurnFateDice(params: {
   recentContext: string;
   state: CharacterState;
   activeEvents: WorldEvent[];
+  /** 可选：人物志。用于本地碾压直通，并让裁判看到涉及人物的境界 */
+  npcs?: NpcProfile[] | null;
   apiConfig: ApiConfig;
   /** 可选：玩家点「停止」时的中止信号 */
   signal?: AbortSignal;
@@ -150,6 +244,17 @@ export async function evaluateTurnFateDice(params: {
     if (!isAiFateJudgeEnabled(params.apiConfig)) return null;
     const actionText = (params.actionText || '').trim();
     if (!actionText) return null;
+    // 本地碾压直通：零延迟，不调用裁判
+    if (
+      isOverwhelmingAgainstActionTargets({
+        actionText,
+        state: params.state,
+        activeEvents: params.activeEvents,
+        npcs: params.npcs,
+      })
+    ) {
+      return null;
+    }
     const raw = await requestAuxJsonCompletion<unknown>({
       apiConfig: params.apiConfig,
       systemPrompt: FATE_JUDGE_SYSTEM_PROMPT,
