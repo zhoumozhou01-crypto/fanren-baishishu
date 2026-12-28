@@ -10,6 +10,7 @@ import type {
 import { protagonistRegionId } from './worldCalamity';
 import { locateRealmOnLadder } from '../data/worldRules';
 import { isAiFateJudgeEnabled, requestAuxJsonCompletion } from './llmClient';
+import { assessCombat, looksLikeCombatAction, lowerDcForAdvantage, parseJudgeCombat } from './combatPower';
 
 /**
  * AI 天道裁判 + 本地真暗骰。
@@ -112,6 +113,7 @@ export const FATE_JUDGE_SYSTEM_PROMPT =
   '若满足以下任一优势条件：① 己方人数占优（有同阶或低一阶的强力帮手结阵/合围）；② 对手已重伤、被法宝/阵法困住或露出致命破绽；③ 主角手持高阶法宝/灵宝（尤其是本命灵宝）形成明显装备压制——裁判必须大幅下调 dc 至 20~35，绝不可机械按「同阶死斗」给 60~80。' +
   '若对手已重伤受困、破绽大开且己方多人合围补刀收割，直接返回 {"needRoll": false} 免骰顺势斩杀或拿下，不要硬塞暗骰拖回合。' +
   'reason 与两个走向提示都不要出现数字点数、难度、骰子、判定之类的说法，只写局势与人物。' +
+  '若本回合是斗法、截杀、围攻、偷袭或正面冲突，无论是否需要掷骰，都在 JSON 里附带可选对象 "combat":{"enemyRealm":"对手中最高的境界","enemyCount":对手人数,"allyCount":主角一方除主角外的帮手人数,"enemyNames":["对手姓名"]}；不是战斗就不要写 combat。' +
   '只输出 JSON，不要解释，不要 Markdown 代码块。';
 
 /** 只送入：主角境界/气血/寿元/关键功法、当前高险事件摘要、最近 2 轮剧情末尾（600 字内）、玩家本回合输入 */
@@ -309,7 +311,9 @@ export async function evaluateTurnFateDice(params: {
         npcs: params.npcs,
       })
     ) {
-      return null;
+      // 碾压直通仍不摇骰。行动像正面交锋时，把碾压说明交给主模型；
+      // 不像交锋（如向低阶人物打听）时仍返回 null，与改前一致，不多塞战斗说明。
+      return looksLikeCombatAction(actionText) ? makeRealmCrushResult() : null;
     }
     const raw = await requestAuxJsonCompletion<unknown>({
       apiConfig: params.apiConfig,
@@ -321,8 +325,20 @@ export async function evaluateTurnFateDice(params: {
       signal: params.signal,
     });
     const verdict = normalizeJudgeVerdict(raw);
+    // 裁判 needRoll:false 时也要看 combat：碾压局仍需把说明交给主模型
+    const assessment = assessCombat({
+      actionText,
+      recentContext: params.recentContext,
+      state: params.state,
+      npcs: params.npcs,
+      activeEvents: params.activeEvents,
+      judgeCombat: parseJudgeCombat(raw),
+    });
+    if (assessment.band === 'crush') return makeRealmCrushResult();
     if (!verdict || !verdict.needRoll) return null;
-    const dc = clampDc(verdict.dc);
+    let dc = clampDc(verdict.dc);
+    // 占优：只把偏高的战斗难度往低压，裁判已经更低时不动；非战斗不受影响
+    if (assessment.band === 'advantage') dc = lowerDcForAdvantage(dc);
     const rawRoll =
       typeof params.forcedRoll === 'number' && Number.isFinite(params.forcedRoll)
         ? Math.min(100, Math.max(1, Math.round(params.forcedRoll)))
@@ -345,6 +361,26 @@ export async function evaluateTurnFateDice(params: {
   }
 }
 
+/** 境界碾压直通结果：不摇骰，只用于把碾压说明交给主模型；不显示暗骰印章 */
+export function makeRealmCrushResult(): FateRollResult {
+  return {
+    rawRoll: 0,
+    modifier: 0,
+    finalRoll: 0,
+    outcome: '顺遂',
+    modifiers: [],
+    trigger: '境界碾压',
+    kind: 'realm_crush',
+  };
+}
+
+export const REALM_CRUSH_PROMPT_BLOCK = [
+  '【境界压制 · 本回合】主角境界高出对手至少两阶，若本回合是正面交锋，属于实力碾压，不必靠运气分胜负。',
+  '正面交锋时，严禁把主角写成被这些明显更弱的对手打伤、击退或逼退，也不要写成双方苦战僵持。',
+  '主角主动撤退、被阵法或地形困住、对方逃跑、主角中毒或遭到偷袭，仍然可以如实写出。',
+  '正文中不要出现骰子、判定、碾压判定之类的说法，只把结果自然写进剧情。',
+].join('\n');
+
 const OUTCOME_GUIDE: Record<string, string> = {
   大失败: '此事彻底失败且代价惨重：弄巧成拙、暴露行踪、遭受重创或引来强敌，须写出真实代价。',
   失手: '此事失手：遭遇阻碍或付出额外代价，但仍有周旋余地，不可轻易圆满。',
@@ -361,6 +397,7 @@ function isFailureOutcome(o: FateOutcome): boolean {
 
 /** 拼成隐蔽导演指令，注入本回合动态上下文尾部（新版 3 行） */
 export function formatFateDicePromptBlock(roll: FateRollResult): string {
+  if (roll.kind === 'realm_crush') return REALM_CRUSH_PROMPT_BLOCK;
   const guide = OUTCOME_GUIDE[roll.outcome] || OUTCOME_GUIDE['顺遂'];
   if (roll.kind === 'ai_judge' || typeof roll.dc === 'number') {
     const hint = isFailureOutcome(roll.outcome) ? roll.onFailHint : roll.onSuccessHint;
@@ -395,6 +432,7 @@ export const FATE_SEAL_LABEL: Partial<Record<FateOutcome, string>> = {
  */
 export function fateSealLabel(roll: FateRollResult | null | undefined): string | null {
   if (!roll || typeof roll !== 'object') return null;
+  if (roll.kind === 'realm_crush') return null;
   const isNew = roll.kind === 'ai_judge' || typeof roll.dc === 'number';
   if (!isNew && roll.outcome === '平顺') return null;
   return FATE_SEAL_LABEL[roll.outcome] ?? null;

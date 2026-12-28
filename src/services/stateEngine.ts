@@ -628,7 +628,7 @@ export function collapseDuplicateSkills(skills: SkillEntry[]): SkillEntry[] {
 export function applyGameStatePayload(
   prev: CharacterState,
   payload: GameStatePayload | null,
-  options?: { worldEvents?: WorldEvent[] }
+  options?: { worldEvents?: WorldEvent[]; blockCrushFrontalHpLoss?: boolean }
 ): ApplyStateResult {
   if (!payload) {
     return {
@@ -702,8 +702,12 @@ export function applyGameStatePayload(
     if (diff > 0) deltas.push({ label: `气血上限 +${diff}`, tone: 'positive' });
   }
 
+  // 碾压回合：调用方已确认正文写的是被更弱对手正面打伤时，不接受这次扣血
+  const blockHpLoss = options?.blockCrushFrontalHpLoss === true;
+
   if (typeof payload.hp === 'number' && Number.isFinite(payload.hp)) {
-    const clamped = Math.max(0, Math.min(next.maxHp, Math.round(payload.hp)));
+    let clamped = Math.max(0, Math.min(next.maxHp, Math.round(payload.hp)));
+    if (blockHpLoss && clamped < prev.hp) clamped = prev.hp;
     const diff = clamped - prev.hp;
     next.hp = clamped;
     if (diff !== 0) {
@@ -713,7 +717,8 @@ export function applyGameStatePayload(
       });
     }
   } else if (typeof payload.hpDelta === 'number' && Number.isFinite(payload.hpDelta) && payload.hpDelta !== 0) {
-    const clamped = Math.max(0, Math.min(next.maxHp, Math.round(prev.hp + payload.hpDelta)));
+    let clamped = Math.max(0, Math.min(next.maxHp, Math.round(prev.hp + payload.hpDelta)));
+    if (blockHpLoss && clamped < prev.hp) clamped = prev.hp;
     const diff = clamped - prev.hp;
     next.hp = clamped;
     if (diff !== 0) {

@@ -605,7 +605,7 @@ export interface FateRollResult {
   /** 触发原因（旧版为命中的意图关键词等；新版为裁判局势分析） */
   trigger: string;
   /** 新版标记：'ai_judge' 表示由 AI 天道裁判 + 本地真随机产生 */
-  kind?: 'ai_judge';
+  kind?: 'ai_judge' | 'realm_crush';
   /** AI 裁判定出的难度（15~92） */
   dc?: number;
   /** AI 裁判的局势分析 */

@@ -43,6 +43,7 @@ import {
   buildLocalCrossLifeEvolution,
 } from '../services/crossLifeEvolution';
 import { fateSealLabel, evaluateTurnFateDice } from '../services/fateDice';
+import { shouldBlockCrushHpLoss } from '../services/combatPower';
 import { discoverLandmarksFromTurn, rollbackDynamicLandmarksByTurnId } from '../services/dynamicMap';
 import {
   advanceCalamityAfterTurn,
@@ -1220,7 +1221,17 @@ export const GamePlay: React.FC<Props> = ({
         };
       }
 
-      const appliedRaw = applyGameStatePayload(snapshotBefore, parsed.payload, { worldEvents: workingSave.worldEvents });
+      const blockCrushFrontalHpLoss =
+        fateRoll?.kind === 'realm_crush' &&
+        shouldBlockCrushHpLoss({
+          actionText,
+          narrative: parsed.narrative,
+          notes: parsed.payload?.notes,
+        });
+      const appliedRaw = applyGameStatePayload(snapshotBefore, parsed.payload, {
+        worldEvents: workingSave.worldEvents,
+        blockCrushFrontalHpLoss,
+      });
       const applied = isOpening
         ? {
             ...appliedRaw,
