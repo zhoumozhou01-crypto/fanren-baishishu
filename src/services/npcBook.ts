@@ -612,7 +612,7 @@ export function buildNpcsContext(
 ): string {
   const list = Array.isArray(npcs) ? npcs : [];
   const rules =
-    "\n人物志规则：重要 NPC 登场或好感、境界、生死、目标去向伤病变化时写入 <game_state> 的 npc_updates（字段：name、title、gender、realm、appearance、personality、affinityDelta、status、summary、currentGoal、location、condition、age）。无名龙套（如「疤脸瘦汉」）严禁写入；新人物必填整数 age。【活人自主铁律】NPC 各有立场与 currentGoal，不围着主角转。好感只影响亲疏，不等于随叫随到或利益一致：高好感者若在闭关、重伤、赶路，或遇核心机缘、生死危机、立场冲突，也会拒绝、爽约、隐瞒或翻脸；仇敌遇共同利益也可临时交易。负好感者会记仇使绊、追杀；死者不复活。重要人物可隐藏身份或暗谋，未调查不摊牌。【跨世不相识铁律】前世故人不知主角转世，重逢按当世好感（初始 0 的陌生人）对待；唯有主角亮出前世信物、暗号或独门隐秘，才可能生疑或触发旧情。";
+    "\n人物志规则：重要 NPC 登场或好感、境界、生死、目标去向伤病变化时写入 <game_state> 的 npc_updates（字段：name、title、gender、realm、appearance、personality、affinityDelta、status、summary、currentGoal、location、condition、age）。无名龙套（如「疤脸瘦汉」）严禁写入；新人物必填整数 age。【活人自主铁律】NPC 各有立场与 currentGoal，不围着主角转。好感只影响亲疏，不等于随叫随到或利益一致：高好感者若在闭关、重伤、赶路，或遇核心机缘、生死危机、立场冲突，也会拒绝、爽约、隐瞒或翻脸；仇敌遇共同利益也可临时交易。负好感者会记仇使绊、追杀；死者不复活。重要人物可隐藏身份或暗谋，未调查不摊牌。【跨世不相识铁律】前世故人不知主角转世，重逢按当世好感（初始 0 的陌生人）对待；唯有主角亮出前世信物、暗号或独门隐秘，才可能生疑或触发旧情。【千人千面】日常交谈、交易、合作、对峙与绝境中，每个出场人物都要有自己的脾气、说话口吻和底线，彼此区分；已记下性格的按所记性格一贯表现。没写入人物志的当场人物、无名龙套也一样，临场给其独特口吻并前后一致，但不因此把无名龙套写入人物志。严禁全员共用“抱拳沉声 / 冷笑一声 / 跪地求饶”这类模板。";
   if (list.length === 0) {
     return '\n\n【人物志 · 重要人物与好感度（0 人）】\n（尚无已结识的重要人物）' + rules;
   }
@@ -652,6 +652,12 @@ export function buildNpcsContext(
     const text = typeof summary === 'string' ? summary.trim() : '';
     return text.length > 45 ? text.slice(0, 44) + '…' : text;
   };
+  // 只把已记下的性格带给模型，每人最多 16 字；没记或只写了「未知」的不补、不编造
+  const shortPersonality = (value: unknown): string => {
+    const text = typeof value === 'string' ? value.trim() : '';
+    if (!text || text === '未知' || text === '不详') return '';
+    return text.length > 16 ? text.slice(0, 15) + '…' : text;
+  };
   const lines = sorted.map((n) => {
     const tier = getAffinityTier(n.affinity);
     const st = n.status === 'dead' ? '已故' : n.status === 'unknown' ? '失联' : '在世';
@@ -662,15 +668,23 @@ export function buildNpcsContext(
       (n.location && n.location.trim() ? `｜在：${n.location.trim()}` : '') +
       (n.currentGoal && n.currentGoal.trim() ? `｜图谋：${n.currentGoal.trim()}` : '');
     const ageTag = typeof n.age === 'number' && Number.isFinite(n.age) ? `｜${n.age}岁` : '';
+    const personalityTag = shortPersonality(n.personality) ? `｜性：${shortPersonality(n.personality)}` : '';
     const pastLifeAlive = n.status === 'alive' && isPastLifeNpc(n, lifeNumber);
     const affinityText = pastLifeAlive
       ? `当世好感 ${n.affinity}【${tier.label}】（前世旧缘 ${typeof n.pastLifeAffinity === 'number' ? n.pastLifeAffinity : 0}）`
       : `好感 ${sign}${n.affinity}【${tier.label}】`;
-    return `- ${n.name}（${n.title}｜${n.realm}${ageTag}｜${st}｜${lifeTag}）｜${affinityText}${extra}：${clipSummary(n.summary)}`;
+    return `- ${n.name}（${n.title}｜${n.realm}${ageTag}｜${st}｜${lifeTag}）｜${affinityText}${personalityTag}${extra}：${clipSummary(n.summary)}`;
   });
+  // 超出展示上限、但已记下性格的人，只补一行很短的名字与性格，避免这一回合完全看不到
+  const hiddenBits = list
+    .filter((n) => !sorted.includes(n) && shortPersonality(n.personality))
+    .slice(0, 6)
+    .map((n) => `${n.name}：${shortPersonality(n.personality)}`);
+  const hiddenPersonalityLine = hiddenBits.length ? `\n未展示但已记性格：${hiddenBits.join('；')}` : '';
   return (
     `\n\n【人物志 · 重要人物与好感度（共 ${list.length} 人，展示核心 ${sorted.length} 人）】\n` +
     lines.join('\n') +
+    hiddenPersonalityLine +
     rules
   );
 }
