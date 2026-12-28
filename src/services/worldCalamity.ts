@@ -38,7 +38,9 @@ function normalizeProtagonistRole(raw: unknown): CalamityProtagonistRole | undef
 const RISK_LADDER: JiuzhouRiskLevel[] = ['低险', '中险', '高险', '绝地'];
 
 /** 距上次大劫结束至少这么多年，才会酝酿下一次 */
-export const CALAMITY_GAP_YEARS = 20;
+export const CALAMITY_GAP_YEARS = 12;
+/** 距上次大劫平息（或本世开始）已推进满这么多正文回合，也允许酝酿下一次 */
+export const CALAMITY_GAP_TURNS = 12;
 /** 从未发生过大劫的存档，至少历经这么多年（或本世满 10 回合）才可能迎来第一次 */
 export const FIRST_CALAMITY_YEARS = 12;
 export const FIRST_CALAMITY_TURNS = 10;
@@ -164,6 +166,32 @@ function lifeStartYear(save: SaveSlot): number {
   return years.length ? Math.min(...years) : resolveWorldYear(save);
 }
 
+/**
+ * 距离上次大劫平息已推进的本世正文回合数。
+ * 本世消息从本世开始记录（转生时清空），所以：
+ * - 上次大劫在本世内平息：数平息那一回合之后的正文回合；
+ * - 上次大劫在前世平息、或本世消息里看不出平息点（旧消息没有大劫快照）：从本世开始数。
+ * 平息点由各回合开始前的大劫快照推断：某回合开始时仍有大劫，而下一回合开始时（或当前存档）已没有。
+ */
+function turnsSinceLastCalamityEnd(save: SaveSlot): number {
+  const msgs = (save.messages ?? []).filter((m) => m && m.role === 'assistant');
+  let endIdx = -1;
+  for (let i = 0; i < msgs.length; i++) {
+    const before = msgs[i].calamitySnapshotBefore;
+    if (!before) continue;
+    const afterActive =
+      i + 1 < msgs.length
+        ? msgs[i + 1].calamitySnapshotBefore
+          ? Boolean(msgs[i + 1].calamitySnapshotBefore?.activeCalamity)
+          : undefined
+        : Boolean(save.activeCalamity);
+    if (afterActive === undefined) continue;
+    if (before.activeCalamity && !afterActive) endIdx = i;
+  }
+  if (endIdx < 0) return msgs.length;
+  return msgs.length - 1 - endIdx;
+}
+
 function neverHadCalamity(save: SaveSlot): boolean {
   return (
     typeof save.lastCalamityEndYear !== 'number' &&
@@ -182,7 +210,7 @@ export function shouldBrewCalamity(save: SaveSlot, apiConfig: Pick<ApiConfig, 'e
       typeof save.lastCalamityEndYear === 'number'
         ? save.lastCalamityEndYear
         : Math.max(...(save.calamityHistory ?? []).map((e) => e.endYear));
-    return year - last >= CALAMITY_GAP_YEARS;
+    return year - last >= CALAMITY_GAP_YEARS || turnsSinceLastCalamityEnd(save) >= CALAMITY_GAP_TURNS;
   }
   const sinceOrigin = year - DEFAULT_WORLD_YEAR;
   const inLife = year - lifeStartYear(save);

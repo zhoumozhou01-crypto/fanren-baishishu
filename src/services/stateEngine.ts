@@ -192,6 +192,18 @@ function karmaTitleMatches(existingTitle: string, queryTitle: string): boolean {
   return false;
 }
 
+const PLACEHOLDER_RANK_LABELS = new Set(['未研读', '待读', '待验', '未标阶']);
+
+/** 高阶修士财物里剥离开头残留的开局铜钱。 */
+function stripLegacyCopperCoins(wealth: string, realm: string): string {
+  const realmIdx = locateRealmOnLadder(realm);
+  const tonglingIdx = locateRealmOnLadder('通灵一重·入门');
+  if (realmIdx < 0 || tonglingIdx < 0 || realmIdx < tonglingIdx) return wealth;
+  if (!/中品灵石|上品灵石|极品灵石/.test(wealth)) return wealth;
+  const stripped = wealth.replace(/^\s*铜钱数十文\s*[、，]\s*/, '');
+  return stripped.trim() ? stripped : wealth;
+}
+
 export function normalizeSkill(item: SkillEntry | string): SkillEntry {
   if (typeof item === 'string') {
     return { name: item.trim(), category: '随身物' };
@@ -207,10 +219,15 @@ export function normalizeSkill(item: SkillEntry | string): SkillEntry {
   if ((cat === '功法' || cat === '百艺') && isClearlyCarryItem(name)) {
     cat = '随身物';
   }
+  let rank: string | undefined = item.rank ? String(item.rank) : undefined;
+  if (rank !== undefined && PLACEHOLDER_RANK_LABELS.has(rank.replace(/\s+/g, ''))) {
+    // 「未研读」等哑谜标签违反所得即明：随身物改为「持有」，其余清空
+    rank = cat === '随身物' ? '持有' : '';
+  }
   return {
     name,
     category: cat,
-    rank: item.rank ? String(item.rank) : undefined,
+    rank,
     ...(typeof item.grade === 'string' && item.grade.trim() ? { grade: item.grade.trim() } : {}),
     isPastLifeMemory: Boolean(item.isPastLifeMemory),
     note: item.note ? String(item.note) : undefined,
@@ -631,9 +648,24 @@ export function applyGameStatePayload(
     next.age = Math.max(prev.age, Math.round(payload.age));
     if (diff > 0) deltas.push({ label: `岁月 +${diff}载`, tone: 'neutral' });
   } else if (typeof payload.ageDelta === 'number' && Number.isFinite(payload.ageDelta) && payload.ageDelta !== 0) {
-    const d = Math.round(payload.ageDelta);
-    next.age = Math.max(1, prev.age + d);
-    if (d > 0) deltas.push({ label: `岁月 +${d}载`, tone: 'neutral' });
+    if (payload.ageDelta > 0) {
+      // 允许小数年数（数月 0.25、半年 0.5）：不足 1 岁的部分累计在 ageRemainder，满 1 进位
+      const prevRemainder =
+        typeof prev.ageRemainder === 'number' && Number.isFinite(prev.ageRemainder) && prev.ageRemainder > 0
+          ? prev.ageRemainder
+          : 0;
+      const totalHundredths = Math.round((prevRemainder + payload.ageDelta) * 100);
+      const wholeYears = Math.floor(totalHundredths / 100);
+      const restHundredths = totalHundredths - wholeYears * 100;
+      next.ageRemainder = restHundredths / 100;
+      if (wholeYears > 0) {
+        next.age = Math.max(1, prev.age + wholeYears);
+        deltas.push({ label: `岁月 +${wholeYears}载`, tone: 'neutral' });
+      }
+    } else {
+      const d = Math.round(payload.ageDelta);
+      next.age = Math.max(1, prev.age + d);
+    }
   }
 
   if (typeof payload.maxAge === 'number' && Number.isFinite(payload.maxAge)) {
@@ -720,6 +752,15 @@ export function applyGameStatePayload(
   if (typeof payload.wealth === 'string' && payload.wealth.trim() && payload.wealth.trim() !== prev.wealth) {
     next.wealth = payload.wealth.trim();
     deltas.push({ label: `财物：${next.wealth}`, tone: 'gold' });
+  }
+  // 通灵境及以上且已持有中品及以上灵石时，剥离开局遗留的「铜钱数十文、」（模型原样照抄旧财物时也清理）
+  if (typeof next.wealth === 'string') {
+    const cleanedWealth = stripLegacyCopperCoins(next.wealth, next.realm);
+    if (cleanedWealth !== next.wealth) {
+      next.wealth = cleanedWealth;
+      const lastDelta = deltas[deltas.length - 1];
+      if (lastDelta && lastDelta.label.startsWith('财物：')) lastDelta.label = '财物：' + cleanedWealth;
+    }
   }
 
   if (typeof payload.pillToxicity === 'number' && Number.isFinite(payload.pillToxicity)) {
@@ -1330,6 +1371,7 @@ export function executeReincarnation(
   const nextState: CharacterState = {
     lifeNumber: nextLifeNumber,
     age: 16,
+    ageRemainder: 0,
     maxAge: inheritedMaxAge,
     hp: startMaxHp,
     maxHp: startMaxHp,

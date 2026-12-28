@@ -358,6 +358,8 @@ export interface IdentityInfo {
 export interface CharacterState {
   lifeNumber: number;
   age: number;
+  /** 不足 1 岁的小数年数累计（如数月 0.25、半年 0.5），满 1 进位到 age（可选，老存档缺省视为 0） */
+  ageRemainder?: number;
   maxAge: number;
   hp: number;
   maxHp: number;
