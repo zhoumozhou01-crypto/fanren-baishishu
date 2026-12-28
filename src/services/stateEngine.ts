@@ -625,6 +625,33 @@ export function collapseDuplicateSkills(skills: SkillEntry[]): SkillEntry[] {
   return cleanSkills;
 }
 
+/**
+ * 主角明显更弱、却被写成代价很小的脱身或得手时，补上与境界差相称的气血代价。
+ * 已经掉到 0（身死）时不动；不会把气血扣到 0 以下，最低留 1，避免凭空判死。
+ * 返回补扣的气血数（0 表示没有补扣）。
+ */
+export function applySuppressedCheapCost(
+  prev: CharacterState,
+  next: CharacterState,
+  deltas: StateDeltaPill[],
+  minLossRatio: number
+): number {
+  if (!prev || !next) return 0;
+  if (next.hp <= 0) return 0;
+  const maxHp = Math.max(1, next.maxHp || prev.maxHp || 1);
+  const lost = Math.max(0, prev.hp - next.hp);
+  const want = Math.round(maxHp * Math.max(0, Math.min(0.6, minLossRatio)));
+  if (lost >= want || want <= 0) return 0;
+  const target = Math.max(1, Math.min(next.hp, prev.hp - want));
+  const extra = next.hp - target;
+  if (extra <= 0) return 0;
+  next.hp = target;
+  const existing = deltas.find((d) => typeof d.label === 'string' && /^气血 -\d+$/.test(d.label));
+  if (existing) existing.label = `气血 -${lost + extra}`;
+  else deltas.push({ label: `气血 -${extra}`, tone: 'negative' });
+  return extra;
+}
+
 export function applyGameStatePayload(
   prev: CharacterState,
   payload: GameStatePayload | null,

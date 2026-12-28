@@ -189,7 +189,7 @@ export function countActiveEvents(events: WorldEvent[] | undefined, lifeNumber?:
 export function buildActiveEventsContext(events: WorldEvent[] | undefined, lifeNumber: number): string {
   const active = (Array.isArray(events) ? events : []).filter((e) => e.status === 'active' && e.lifeNumber === lifeNumber);
   const rules =
-    "\n事件板规则（宁缺毋滥）：活跃事件硬上限 3 条，平时 1~2 条；满 3 条严禁新增，须先解决旧事件。鸡毛蒜皮（如「门口血迹」）不进事件板，只有改变命运的大麻烦或重磅机缘才入列，勿每回合刷事件。阶段性结案铁律：本回合已查明线索、击败/击退对手、谈妥交易、拿到目标或脱身，必须立刻在 <game_state> 的 event_updates.resolve 填入该事件 ID 或标题结案，严禁旧事件滞留；后续恩怨另开新线，严禁以‘幕后未清’拖延。只要剧情出现追杀、通缉、悬赏、中毒等大麻烦，必须写入 event_updates.add（归为 danger）。新增事件须填 1 句大白话 summary 交代何事、何地、利害；标题含追杀、悬赏、通缉、追缉、围杀、毒发、仇家等威胁词的，category 填 danger。rumor（传闻）可半真半假；新增事件须符合当前地域与身份。不硬凑麻烦；露财、结怨、涉险引发的真实威胁须写入 event_updates.add（danger）。";
+    "\n事件板规则（宁缺毋滥）：活跃事件硬上限 3 条，平时 1~2 条；满 3 条严禁新增，须先解决旧事件。鸡毛蒜皮（如「门口血迹」）不进事件板，只有改变命运的大麻烦或重磅机缘才入列，勿每回合刷事件。阶段性结案铁律：本回合已查明线索、击败/击退对手、谈妥交易、拿到目标或脱身，必须立刻在 <game_state> 的 event_updates.resolve 填入该事件 ID 或标题结案（追杀、搜捕类事件若追兵境界明显高出主角，主角只是暂时脱身时不要结案），严禁旧事件滞留；后续恩怨另开新线，严禁以‘幕后未清’拖延。只要剧情出现追杀、通缉、悬赏、中毒等大麻烦，必须写入 event_updates.add（归为 danger）。新增事件须填 1 句大白话 summary 交代何事、何地、利害；标题含追杀、悬赏、通缉、追缉、围杀、毒发、仇家等威胁词的，category 填 danger。rumor（传闻）可半真半假；新增事件须符合当前地域与身份。不硬凑麻烦；露财、结怨、涉险引发的真实威胁须写入 event_updates.add（danger）。";
   if (active.length === 0) {
     return '\n\n【随机事件板 · 当前待处理事件（0/' + MAX_ACTIVE_WORLD_EVENTS + '）】\n（当前没有待处理事件）' + rules + THREE_EXITS_RULE + REALISM_RULES;
   }
@@ -220,7 +220,7 @@ export function buildActiveEventsContext(events: WorldEvent[] | undefined, lifeN
 
 /** 高危事件「三出口铁律」 */
 export const THREE_EXITS_RULE =
-  "\n高危事件「三出口铁律」（杜绝死不掉也跑不掉的拉扯）：①允许真跑掉：玩家合理脱身并付出代价后，1~2 回合内须真正甩掉追兵并在 event_updates.resolve 标记，严禁敌人无限堵脸；若玩家已付出代价远遁、换装或换地躲藏，必须让其真正甩脱追兵，严禁在偏僻异地强行刷出追兵或熟人认出。②允许真摆平（反杀/借刀/讲和）：用计、借势或反杀领头者后干脆结案并 resolve，不反复刷新小兵。③允许痛快真死：低境硬刚高阶强者或中致命杀招时，不要只象征性扣血拖延；该死就干脆写陨落，在 <game_state> 将 hp 归零并设 triggerReincarnation: true。身死寿尽时正文只写临终画面，严禁在正文中自行写出「总评：XX」或「获得 XX 轮回点数」，评定与点数交轮回结算阁展示。";
+  "\n高危事件「三出口铁律」（杜绝死不掉也跑不掉的拉扯）：①允许真跑掉：追兵并不明显强于主角时，玩家合理脱身并付出代价后，1~2 回合内须真正甩掉追兵并在 event_updates.resolve 标记，严禁敌人无限堵脸；若玩家已付出代价远遁、换装或换地躲藏，且追兵并不明显强于主角，必须让其真正甩脱追兵，严禁在偏僻异地强行刷出追兵或熟人认出。若追兵境界明显高出主角，付出一点代价也不等于甩掉，脱身只能是暂时的，追杀仍在，不要在同一回合 resolve 这条追杀或搜捕事件。②允许真摆平（反杀/借刀/讲和）：用计、借势或反杀领头者后干脆结案并 resolve，不反复刷新小兵。③允许痛快真死：低境硬刚高阶强者或中致命杀招时，不要只象征性扣血拖延；该死就干脆写陨落，在 <game_state> 将 hp 归零并设 triggerReincarnation: true。身死寿尽时正文只写临终画面，严禁在正文中自行写出「总评：XX」或「获得 XX 轮回点数」，评定与点数交轮回结算阁展示。";
 
 /** 写实因果逻辑：救援、分阶伤害、战利品身家（动态提示词） */
 export const REALISM_RULES =
@@ -232,7 +232,7 @@ export const REALISM_TAIL_REMINDER =
 
 /** 末尾轻提醒用的精炼叮嘱 */
 export const THREE_EXITS_TAIL_REMINDER =
-  '遇追杀围堵须守三出口：合理断尾求生 1~2 回合真脱身并 resolve、计谋摆平干脆 resolve、低境硬刚绝境该死就痛快 hp 归零设 triggerReincarnation: true 进轮回，严禁无限堵脸或象征性磨血；若玩家已付出代价远遁、换装或换地躲藏，必须让其真正甩脱追兵，严禁在偏僻异地强行刷出追兵或熟人认出。' +
+  '遇追杀围堵须守三出口：合理断尾求生 1~2 回合真脱身并 resolve、计谋摆平干脆 resolve、低境硬刚绝境该死就痛快 hp 归零设 triggerReincarnation: true 进轮回，严禁无限堵脸或象征性磨血；若玩家已付出代价远遁、换装或换地躲藏，且追兵并不明显强于主角，必须让其真正甩脱追兵，严禁在偏僻异地强行刷出追兵或熟人认出；追兵境界明显高出主角时，付出一点代价也不等于甩掉，追杀继续。' +
   REALISM_TAIL_REMINDER;
 
 /** 是否存在活跃的险情或高险事件 */
@@ -315,4 +315,39 @@ export function fallbackDangerFromNewKarma(
     createdAt: Date.now(),
     turnsElapsed: 0,
   };
+}
+
+const PURSUIT_EVENT_RE = /追杀|搜捕|追捕|追缉|通缉|悬赏|围杀|追兵|封锁|截杀|堵截|索命|寻仇|报复/;
+
+function isPursuitLikeEvent(e: WorldEvent): boolean {
+  return isDangerWorldEvent(e) || PURSUIT_EVENT_RE.test((e.title || '') + ' ' + (e.summary || ''));
+}
+
+/**
+ * 主角明显更弱、却被写成代价很小的脱身或得手时：
+ * 本回合之前就在进行的追杀、搜捕或危险事件，如果在本回合被结案，恢复为进行中。
+ * 本回合新建的事件不动。返回恢复的事件标题。
+ */
+export function keepPursuitOpenAfterCheapEscape(
+  before: WorldEvent[] | undefined,
+  after: WorldEvent[],
+  turnId: string,
+  lifeNumber: number
+): { events: WorldEvent[]; reopened: string[] } {
+  const prevActive = new Set(
+    (Array.isArray(before) ? before : [])
+      .filter((e) => e && e.status === 'active' && (e.lifeNumber ?? lifeNumber) === lifeNumber && isPursuitLikeEvent(e))
+      .map((e) => e.id)
+  );
+  const reopened: string[] = [];
+  const events = after.map((e) => {
+    if (e && e.status === 'resolved' && e.resolvedTurnId === turnId && prevActive.has(e.id)) {
+      const next: WorldEvent = { ...e, status: 'active' as const };
+      delete next.resolvedTurnId;
+      reopened.push(e.title);
+      return next;
+    }
+    return e;
+  });
+  return { events, reopened };
 }

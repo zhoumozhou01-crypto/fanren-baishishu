@@ -10,7 +10,14 @@ import type {
 import { protagonistRegionId } from './worldCalamity';
 import { locateRealmOnLadder } from '../data/worldRules';
 import { isAiFateJudgeEnabled, requestAuxJsonCompletion } from './llmClient';
-import { assessCombat, looksLikeCombatAction, lowerDcForAdvantage, parseJudgeCombat } from './combatPower';
+import {
+  assessCombat,
+  assessPressure,
+  looksLikeCombatAction,
+  lowerDcForAdvantage,
+  parseJudgeCombat,
+  type PressureAssessment,
+} from './combatPower';
 
 /**
  * AI 天道裁判 + 本地真暗骰。
@@ -335,6 +342,13 @@ export async function evaluateTurnFateDice(params: {
       judgeCombat: parseJudgeCombat(raw),
     });
     if (assessment.band === 'crush') return makeRealmCrushResult();
+    // 主角明显更弱：不管裁判是否认为要掷骰，都必须判定；裁判说不掷或没给出结果时由本地定难度
+    const pressure = pressureOf(params);
+    if (pressure) {
+      if (!verdict || !verdict.needRoll) return makeSuppressedRoll(pressure, params.forcedRoll, null);
+      const rolled = makeSuppressedRoll(pressure, params.forcedRoll, verdict);
+      return rolled;
+    }
     if (!verdict || !verdict.needRoll) return null;
     let dc = clampDc(verdict.dc);
     // 占优：只把偏高的战斗难度往低压，裁判已经更低时不动；非战斗不受影响
@@ -357,8 +371,104 @@ export async function evaluateTurnFateDice(params: {
       onFailHint: verdict.onFailHint,
     };
   } catch {
+    // 裁判超时或失败：主角明显更弱时仍由本地给出保守判定，其余情况照旧跳过
+    return localPressureFallback(params);
+  }
+}
+
+/** 被压制时的难度下限：对手高出越多越难，最高 80 */
+export function suppressedDcFloor(heroIdx: number, enemyIdx: number): number {
+  const gap = Math.max(0, enemyIdx - heroIdx);
+  if (gap >= 4) return 80;
+  if (gap === 3) return 75;
+  return 70;
+}
+
+function pressureOf(params: {
+  actionText: string;
+  recentContext: string;
+  state: CharacterState;
+  npcs?: NpcProfile[] | null;
+  activeEvents: WorldEvent[];
+}): PressureAssessment | null {
+  try {
+    const p = assessPressure({
+      actionText: params.actionText,
+      recentContext: params.recentContext,
+      state: params.state,
+      npcs: params.npcs,
+      activeEvents: params.activeEvents,
+    });
+    return p.suppressed ? p : null;
+  } catch {
     return null;
   }
+}
+
+function rollOrForced(forced?: number): number {
+  return typeof forced === 'number' && Number.isFinite(forced) ? Math.min(100, Math.max(1, Math.round(forced))) : rollD100();
+}
+
+/** 主角明显更弱、而裁判没有给出可用判定时，本地按境界差定难度并摇骰 */
+function makeSuppressedRoll(p: PressureAssessment, forced?: number, verdict?: FateJudgeVerdict | null): FateRollResult {
+  const floor = suppressedDcFloor(p.heroIdx, p.enemyIdx);
+  const dc = verdict && verdict.needRoll ? Math.max(floor, clampDc(verdict.dc)) : floor;
+  const rawRoll = rollOrForced(forced);
+  const rolledOutcome = outcomeForJudgeRoll(rawRoll, dc);
+  // 强弱悬殊时，成功也只能算险胜：险之又险地脱身或勉强得手
+  const outcome: FateOutcome = rolledOutcome === '顺遂' || rolledOutcome === '大成功' ? '险胜' : rolledOutcome;
+  const who = p.enemyLabel ? '眼前的对手或追兵（' + clip(p.enemyLabel, 30) + '）' : '眼前的对手或追兵';
+  const reason =
+    verdict && verdict.reason
+      ? verdict.reason
+      : who + '的境界明显高出主角，' + (p.escape ? '想要从对方手里脱身' : '这一步') + '凶险极大，稍有不慎便会被追上或重创。';
+  return {
+    rawRoll,
+    modifier: 0,
+    finalRoll: rawRoll,
+    outcome,
+    modifiers: [{ label: SUPPRESSED_MARK, value: 0 }],
+    trigger: '境界被压制',
+    kind: 'ai_judge',
+    dc,
+    reason,
+    onSuccessHint: verdict?.onSuccessHint || '',
+    onFailHint: verdict?.onFailHint || '',
+  };
+}
+
+function localPressureFallback(params: {
+  actionText: string;
+  recentContext: string;
+  state: CharacterState;
+  npcs?: NpcProfile[] | null;
+  activeEvents: WorldEvent[];
+  forcedRoll?: number;
+}): FateRollResult | null {
+  const p = pressureOf({ ...params, actionText: (params.actionText || '').trim() });
+  return p ? makeSuppressedRoll(p, params.forcedRoll, null) : null;
+}
+
+/**
+ * 裁判关闭或本回合没有经过裁判时，若主角明显更弱，仍由本地给出保守判定；否则返回 null。
+ * 供调用方在跳过裁判的情况下补上这一步。
+ */
+export function evaluateSuppressedWithoutJudge(params: {
+  actionText: string;
+  recentContext: string;
+  state: CharacterState;
+  npcs?: NpcProfile[] | null;
+  activeEvents: WorldEvent[];
+  forcedRoll?: number;
+}): FateRollResult | null {
+  if (!(params.actionText || '').trim()) return null;
+  return localPressureFallback(params);
+}
+
+export const SUPPRESSED_MARK = '境界被压制';
+
+export function isSuppressedRoll(roll: FateRollResult | null | undefined): boolean {
+  return Boolean(roll && Array.isArray(roll.modifiers) && roll.modifiers.some((m) => m && m.label === SUPPRESSED_MARK));
 }
 
 /** 境界碾压直通结果：不摇骰，只用于把碾压说明交给主模型；不显示暗骰印章 */
@@ -397,8 +507,24 @@ function isFailureOutcome(o: FateOutcome): boolean {
 }
 
 /** 拼成隐蔽导演指令，注入本回合动态上下文尾部（新版 3 行） */
+export const SUPPRESSED_PROMPT_LINES = [
+  '【境界压制 · 本回合】主角的境界明显低于眼前的对手或追兵，强弱悬殊。玩家选择的行动只表示主角想做什么，能不能做到要看双方实力、准备和处境。',
+  '若上面的走向是「失手」或「大失败」：主角不能轻松脱身或轻易得手，应写成被追上、被重创、被困住、被擒住，或付出很大代价（重伤、燃烧精血、损失重宝等）才换来一线生机；失败不等于必死，除非伤势致命或主角执意硬拼到底。',
+  '若上面的走向是成功：也只能是险之又险的脱身或勉强得手，代价明显，对手或追兵不会就此罢休，威胁仍在，不要写成彻底甩开、安然无事。',
+  '正文中不要出现骰子、判定之类的说法，只把结果自然写进剧情。',
+];
+
 export function formatFateDicePromptBlock(roll: FateRollResult): string {
   if (roll.kind === 'realm_crush') return REALM_CRUSH_PROMPT_BLOCK;
+  if (isSuppressedRoll(roll)) {
+    const guide = OUTCOME_GUIDE[roll.outcome] || OUTCOME_GUIDE['顺遂'];
+    const analysis = clip(roll.reason || roll.trigger, 120);
+    return [
+      '【暗定天机 · 本回合走向】' + roll.outcome + '：' + guide,
+      '局势分析：' + (analysis || '对手境界明显高出主角'),
+      ...SUPPRESSED_PROMPT_LINES,
+    ].join('\n');
+  }
   const guide = OUTCOME_GUIDE[roll.outcome] || OUTCOME_GUIDE['顺遂'];
   if (roll.kind === 'ai_judge' || typeof roll.dc === 'number') {
     const hint = isFailureOutcome(roll.outcome) ? roll.onFailHint : roll.onSuccessHint;

@@ -287,3 +287,235 @@ export function shouldBlockCrushHpLoss(params: { actionText?: string; narrative?
   if (HP_EXCEPTION_RE.test(text)) return false;
   return FRONTAL_HURT_RE.test(params.narrative || '');
 }
+
+// ---------------------------------------------------------------------------
+// 主角明显更弱（被压制）的判定：与上面「主角更强」的碾压/占优互为另一面。
+// 对手境界依次取：本回合点名的人物志人物 → 进行中的危险事件 → 最近剧情里与眼前威胁连在一起的境界词。
+// 保守处理：传闻、往事、阵法禁制、主角自己要突破的目标，都不算眼前的对手。
+// ---------------------------------------------------------------------------
+
+export type RealmGapBand = CombatBand | 'suppressed';
+
+/** 本回合行动里的逃跑、遁走、脱身意图 */
+export const ESCAPE_INTENT_RE =
+  /逃|跑路|跑掉|溜走|开溜|撤退|退走|退避|遁走|遁逃|遁离|远遁|遁去|甩开|甩脱|脱身|逃离|逃脱|逃走|逃遁|走为上|离开此地/;
+
+/** 本回合行动里主动冲着强敌或险地去的意图（夺宝、硬闯、强攻、突破等） */
+const CONFRONT_INTENT_RE =
+  /夺|抢|偷|盗|闯|潜入|潜伏|强取|强攻|硬拼|硬闯|硬抗|吞噬|搅乱|破坏|毁掉|袭|杀|战|斗|挑战|迎|截|伏击|阻止|阻拦|突破|冲击|出手|动手/;
+
+export function looksLikeEscapeAction(actionText: string): boolean {
+  return ESCAPE_INTENT_RE.test(typeof actionText === 'string' ? actionText : '');
+}
+
+/** 需要比较双方强弱的局面：交锋、逃跑，或主动冲着对方去 */
+export function looksLikeContestedAction(actionText: string): boolean {
+  const t = typeof actionText === 'string' ? actionText : '';
+  return looksLikeCombatAction(t) || ESCAPE_INTENT_RE.test(t) || CONFRONT_INTENT_RE.test(t);
+}
+
+function majorRealmOf(idx: number): number {
+  if (idx <= 0) return 0;
+  if (idx <= 7) return 1;
+  if (idx <= 19) return 2;
+  if (idx <= 29) return 3;
+  return 4;
+}
+
+/** 对手是否明显强于主角：高出至少 2 阶，或跨到更高的大境界 */
+export function isClearlyStronger(heroIdx: number, enemyIdx: number): boolean {
+  if (heroIdx < 0 || enemyIdx < 0) return false;
+  if (enemyIdx - heroIdx >= 2) return true;
+  return enemyIdx > heroIdx && majorRealmOf(enemyIdx) > majorRealmOf(heroIdx);
+}
+
+const REALM_WORD_RE =
+  /羽化(?:境|级)?(?:[一二三四五六七八九十]+重)?|仙人境|(?:通灵)?[一二三四五六七八九十]+重(?:（[^）]{1,4}）)?|(?:法相|金丹|金身|灵台|神通|神识|凝神|知命|信命|改命)境/g;
+
+/** 境界词后面紧跟这些字，说明是阵法、禁制之类，不是对手本人 */
+const FORMATION_AFTER_RE = /^[的之]?\s*(?:禁制|阵法|大阵|阵纹|光幕|封印|法阵|护阵|结界|阵眼|禁阵|残阵|剑阵|杀阵|困阵|迷阵|符阵)/;
+/** 境界词前面是这些说法，说明是传闻、往事或别处的事 */
+const RUMOR_OR_PAST_BEFORE_RE =
+  /(?:传闻|据说|听说|传说|传言|曾|当年|昔日|从前|早年|古籍|记载|故事|上古|远古)[^。！？；\n]{0,14}$/;
+/** 境界词前面是这些说法，说明是主角自己要突破或达到的目标 */
+/** 境界词附近是远处、偶尔感应到的气息，不是正在对上的对手 */
+const DISTANT_NEAR_RE = /偶尔|远处|远方|遥远|天边|更高处|一闪而逝|隐约|隐晦/;
+const GOAL_BEFORE_RE =
+  /(?:突破|冲击|叩关|迈入|踏入|跨入|晋升|晋入|进阶|达到|摸到|冲击到|冲上|破入|升到|修到|修至|成就|冲击至|直指|窥探|觊觎)[^。！？；\n]{0,6}$/;
+/** 境界词前后出现这些，才算眼前的威胁 */
+const THREAT_NEAR_RE =
+  /神念|威压|气息|巨头|强者|老怪|高手|大能|追杀|追兵|追捕|搜捕|追缉|追来|追至|封锁|锁定|来袭|袭来|杀来|扑来|压来|降临|出手|敌人|对手|强敌|掌教|老祖|妖皇|横扫|笼罩|逼近|围堵|堵截/;
+/** 境界词附近说的是主角自己，不算对手 */
+const SELF_NEAR_RE = /你|主角|自身|自己|本座/;
+
+export interface RealmMention {
+  text: string;
+  idx: number;
+  accepted: boolean;
+  why: string;
+}
+
+/** 从一段文字里找出「眼前威胁」的境界；传闻、往事、阵法、突破目标会被排除 */
+export function findThreatRealmMentions(text: string, heroIdx: number): RealmMention[] {
+  const src = typeof text === 'string' ? text : '';
+  const out: RealmMention[] = [];
+  if (!src) return out;
+  for (const m of src.matchAll(REALM_WORD_RE)) {
+    const word = m[0];
+    const at = m.index ?? 0;
+    const before = src.slice(Math.max(0, at - 18), at);
+    const after = src.slice(at + word.length, at + word.length + 8);
+    const near = src.slice(Math.max(0, at - 18), at + word.length + 18);
+    const idx = locateRealmOnLadder(word.replace(/级$/, '境'));
+    const push = (accepted: boolean, why: string) => out.push({ text: word, idx, accepted, why });
+    if (idx < 0) {
+      push(false, '认不出境界');
+      continue;
+    }
+    if (FORMATION_AFTER_RE.test(after)) {
+      push(false, '阵法禁制');
+      continue;
+    }
+    if (RUMOR_OR_PAST_BEFORE_RE.test(before)) {
+      push(false, '传闻或往事');
+      continue;
+    }
+    if (GOAL_BEFORE_RE.test(before)) {
+      push(false, '突破目标');
+      continue;
+    }
+    if (idx <= heroIdx) {
+      push(false, '不高于主角');
+      continue;
+    }
+    if (SELF_NEAR_RE.test(near) && !THREAT_NEAR_RE.test(near)) {
+      push(false, '说的是主角自己');
+      continue;
+    }
+    if (DISTANT_NEAR_RE.test(near) && !/锁定|追杀|搜捕|追捕|追来|封锁整|正在封锁/.test(near)) {
+      push(false, '远处或偶尔感应到的气息');
+      continue;
+    }
+    if (!THREAT_NEAR_RE.test(near)) {
+      push(false, '没有眼前威胁的说法');
+      continue;
+    }
+    push(true, '眼前威胁');
+  }
+  return out;
+}
+
+export interface PressureAssessment {
+  suppressed: boolean;
+  heroIdx: number;
+  enemyIdx: number;
+  enemySource: 'npc' | 'event' | 'story' | 'none';
+  enemyLabel: string;
+  contested: boolean;
+  escape: boolean;
+}
+
+function isActiveDangerForLife(e: WorldEvent | null | undefined, life: number): e is WorldEvent {
+  if (!e || e.status !== 'active') return false;
+  if ((e.lifeNumber ?? life) !== life) return false;
+  return e.category === 'danger' || e.risk === '高险';
+}
+
+/**
+ * 判断本回合主角是否明显弱于眼前的对手或追兵。
+ * 只在交锋、逃跑或主动冲着对方去的回合判断；认不出对手时不算被压制。
+ */
+export function assessPressure(params: {
+  actionText: string;
+  recentContext?: string;
+  state: CharacterState;
+  npcs?: NpcProfile[] | null;
+  activeEvents?: WorldEvent[] | null;
+}): PressureAssessment {
+  const actionText = params.actionText || '';
+  const state = params.state;
+  const heroIdx = locateRealmOnLadder(state?.realm || '');
+  const escape = looksLikeEscapeAction(actionText);
+  const contested = looksLikeContestedAction(actionText);
+  const none: PressureAssessment = {
+    suppressed: false,
+    heroIdx,
+    enemyIdx: -1,
+    enemySource: 'none',
+    enemyLabel: '',
+    contested,
+    escape,
+  };
+  if (!contested || heroIdx < 0) return none;
+  const life = state?.lifeNumber ?? 1;
+  const npcs = Array.isArray(params.npcs) ? params.npcs : [];
+
+  // 1. 本回合行动点名的人物志人物：以其中最高者为对手；他们不强于主角时，不再往后找
+  // 只在交锋或逃跑时，才把点名的人物当作对手；复命、呈报这类事里点到的长辈不算对手
+  const askingOthers = /呈报|复命|禀报|禀告|求助|求援|求见|借.{0,8}之手|请.{0,6}出手|搬救兵/;
+  const named =
+    (looksLikeCombatAction(actionText) || escape) && !askingOthers.test(actionText)
+      ? matchMentionedLivingNpcs(actionText, npcs)
+      : [];
+  if (named.length) {
+    const idxs = named.map(npcRealmIndex);
+    if (idxs.every((i) => i >= 0)) {
+      let best = 0;
+      idxs.forEach((v, i) => {
+        if (v > idxs[best]) best = i;
+      });
+      const enemyIdx = idxs[best];
+      return {
+        ...none,
+        suppressed: isClearlyStronger(heroIdx, enemyIdx),
+        enemyIdx,
+        enemySource: 'npc',
+        enemyLabel: named[best].name + '（' + named[best].realm + '）',
+      };
+    }
+  }
+
+  // 2. 进行中的危险事件
+  let eventBest = -1;
+  let eventLabel = '';
+  for (const e of Array.isArray(params.activeEvents) ? params.activeEvents : []) {
+    if (!isActiveDangerForLife(e, life)) continue;
+    if (e.category === 'rumor') continue;
+    const text = (e.title || '') + '。' + (e.summary || '');
+    for (const hit of findThreatRealmMentions(text, heroIdx)) {
+      if (hit.accepted && hit.idx > eventBest) {
+        eventBest = hit.idx;
+        eventLabel = e.title + '：' + hit.text;
+      }
+    }
+  }
+  if (eventBest >= 0) {
+    return {
+      ...none,
+      suppressed: isClearlyStronger(heroIdx, eventBest),
+      enemyIdx: eventBest,
+      enemySource: 'event',
+      enemyLabel: eventLabel,
+    };
+  }
+
+  // 3. 最近剧情里与眼前威胁连在一起的境界词
+  let storyBest = -1;
+  let storyLabel = '';
+  for (const hit of findThreatRealmMentions(params.recentContext || '', heroIdx)) {
+    if (hit.accepted && hit.idx > storyBest) {
+      storyBest = hit.idx;
+      storyLabel = hit.text;
+    }
+  }
+  if (storyBest >= 0) {
+    return {
+      ...none,
+      suppressed: isClearlyStronger(heroIdx, storyBest),
+      enemyIdx: storyBest,
+      enemySource: 'story',
+      enemyLabel: storyLabel,
+    };
+  }
+  return none;
+}

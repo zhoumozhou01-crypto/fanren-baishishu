@@ -42,8 +42,8 @@ import {
   runCrossLifeEvolution,
   buildLocalCrossLifeEvolution,
 } from '../services/crossLifeEvolution';
-import { fateSealLabel, evaluateTurnFateDice } from '../services/fateDice';
-import { shouldBlockCrushHpLoss } from '../services/combatPower';
+import { fateSealLabel, evaluateTurnFateDice, evaluateSuppressedWithoutJudge, isSuppressedRoll } from '../services/fateDice';
+import { assessPressure, shouldBlockCrushHpLoss, type PressureAssessment } from '../services/combatPower';
 import { discoverLandmarksFromTurn, rollbackDynamicLandmarksByTurnId } from '../services/dynamicMap';
 import {
   advanceCalamityAfterTurn,
@@ -58,6 +58,7 @@ import { requestStateRepairDetailed, streamCompletion, isAiFateJudgeEnabled, typ
 import { streamMockCompletion } from '../services/mockEngine';
 import {
   applyGameStatePayload,
+  applySuppressedCheapCost,
   compressOldMessages,
   buildFallbackSettlement,
   executeReincarnation,
@@ -164,6 +165,7 @@ import {
   countActiveEvents,
   shouldAppendThreeExitsReminder,
   fallbackDangerFromNewKarma,
+  keepPursuitOpenAfterCheapEscape,
   THREE_EXITS_TAIL_REMINDER,
 } from '../services/worldEvents';
 
@@ -1041,6 +1043,39 @@ export const GamePlay: React.FC<Props> = ({
         }
       }
 
+      // 主角明显更弱时，本回合必须有判定：裁判关闭或没给出结果时，由本地按境界差补上
+      let pressure: PressureAssessment | null = null;
+      if (!isOpening) {
+        try {
+          const pressureRecent = workingSave.messages
+            .filter((m) => m.role === 'assistant')
+            .slice(-2)
+            .map((m) => m.content)
+            .join('\n');
+          const p = assessPressure({
+            actionText,
+            recentContext: pressureRecent,
+            state: workingSave.state,
+            npcs: workingSave.npcs ?? [],
+            activeEvents: workingSave.worldEvents ?? [],
+          });
+          if (p.suppressed) {
+            pressure = p;
+            if (!fateRoll) {
+              fateRoll = evaluateSuppressedWithoutJudge({
+                actionText,
+                recentContext: pressureRecent,
+                state: workingSave.state,
+                npcs: workingSave.npcs ?? [],
+                activeEvents: workingSave.worldEvents ?? [],
+              });
+            }
+          }
+        } catch {
+          pressure = null;
+        }
+      }
+
       let fullRaw = '';
       let llmStats: StreamCompletionStats | undefined;
       const llmStartedAt = performance.now();
@@ -1269,6 +1304,31 @@ export const GamePlay: React.FC<Props> = ({
       if (karmaFallback) {
         eventResult.events = [...eventResult.events, karmaFallback];
         eventResult.added = [...eventResult.added, karmaFallback];
+      }
+
+      // 主角明显更弱，却被写成代价很小的脱身或得手：追杀、搜捕等危险事件不在本回合结案，并补上相称的气血代价
+      if (pressure && !emptyNarrativeTurn && parsed.payload) {
+        const failed =
+          isSuppressedRoll(fateRoll) &&
+          (fateRoll?.outcome === '失手' || fateRoll?.outcome === '大失败' || fateRoll?.outcome === '小挫折');
+        const minRatio = failed ? 0.25 : 0.15;
+        const lost = Math.max(0, snapshotBefore.hp - applied.nextState.hp);
+        const cheap = applied.nextState.hp > 0 && lost < Math.round((applied.nextState.maxHp || snapshotBefore.maxHp) * minRatio);
+        const captured = /被擒|擒下|擒住|活捉|束手就擒|生擒/.test(parsed.narrative || '');
+        if (cheap && !captured) {
+          const kept = keepPursuitOpenAfterCheapEscape(
+            workingSave.worldEvents,
+            eventResult.events,
+            aiMessageId,
+            applied.nextState.lifeNumber
+          );
+          eventResult.events = kept.events;
+          if (kept.reopened.length) {
+            const reopenedIds = new Set(kept.reopened);
+            eventResult.resolved = eventResult.resolved.filter((e) => !reopenedIds.has(e.title));
+          }
+          applySuppressedCheapCost(snapshotBefore, applied.nextState, applied.deltas, minRatio);
+        }
       }
 
       // 人物志：应用本回合 npc_updates（支持新增、好感增减与撤回回滚）
