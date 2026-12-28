@@ -1347,6 +1347,8 @@ export const GamePlay: React.FC<Props> = ({
           turnId: aiMessageId,
           lifeNumber: applied.nextState.lifeNumber,
           skip: emptyNarrativeTurn || !parsed.payload,
+          narrative: parsed.narrative || '',
+          protagonistName: snapshotBefore.identity?.name,
         }
       );
 

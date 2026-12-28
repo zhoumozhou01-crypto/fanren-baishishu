@@ -79,12 +79,181 @@ export function getAffinityTier(affinity: number): AffinityTierMeta {
   };
 }
 
-export function normalizeNpcStatus(v: unknown): NpcStatus {
+const ESCAPE_STATUS_RE =
+  /逃跑|逃走|逃脱|逃生|逃亡|流亡|遁走|遁逃|逃遁|逃离|逃掉|逃出|逃入|逃进|逃往|逃窜|逃过|死里逃生|杀出重围|脱身|跑掉|撤走|撤离|远遁|遁去|遁离/;
+
+/** 明确表示本人已经死亡的说法。单个「死、亡、故、杀、陨」字不算。 */
+const CLEAR_DEATH_RE =
+  /死亡|身故|身亡|已故|故去|故亡|亡故|已死|死去|死了|病死|老死|惨死|横死|战死|猝死|暴毙|毙命|丧命|殒命|陨落|陨灭|坐化|身陨|仙逝|逝世|去世|过世|离世|阵亡|殉难|殉命|气绝|断气|咽气|命丧|遇害|被杀|被.{0,4}(?:杀死|斩杀|击杀|诛杀|杀害|所杀)|尸骨无存|魂飞魄散|香消玉殒|生死道消|dead|deceased/;
+
+const NEGATED_DEATH_RE =
+  /(?:未|没|没有|并未|不曾|尚未|未曾|不是|并非|不会|不至于|免于|免遭)(?:有|曾|会|被|遭)?(?:死亡|身故|身亡|死去|死|陨落|丧命|遇害|被杀)/;
+
+const ALIVE_STATUS_RE = /^(?:alive|living)$|在世|活着|存活|生还|尚在|健在|还活着/;
+
+const UNKNOWN_STATUS_RE = /^(?:unknown|missing)$|失联|失踪|未知|下落不明/;
+
+/**
+ * 判断模型写下的人物状态。
+ * 只有明确死亡才返回 dead；逃跑、逃生、逃亡等仍算在世。
+ * 返回 null 表示原文看不出生死。
+ */
+export function classifyNpcStatus(v: unknown): NpcStatus | null {
   const s = String(v ?? '').trim().toLowerCase();
-  if (!s) return 'alive';
-  if (s === 'dead' || /死|亡|故|陨|坐化|身陨|杀/.test(s)) return 'dead';
-  if (s === 'unknown' || /失联|失踪|未知|下落不明/.test(s)) return 'unknown';
-  return 'alive';
+  if (!s) return null;
+  if (s === 'dead') return 'dead';
+  const escaped = ESCAPE_STATUS_RE.test(s);
+  const negated = NEGATED_DEATH_RE.test(s);
+  if (!escaped && !negated && CLEAR_DEATH_RE.test(s)) return 'dead';
+  // 「死里逃生」带「活」以外的情况：先认逃跑，再认失联，避免「逃亡」被当成死亡
+  if (escaped || negated) return 'alive';
+  if (UNKNOWN_STATUS_RE.test(s)) return 'unknown';
+  if (ALIVE_STATUS_RE.test(s)) return 'alive';
+  return null;
+}
+
+export function normalizeNpcStatus(v: unknown): NpcStatus {
+  return classifyNpcStatus(v) ?? 'alive';
+}
+
+const NARRATIVE_ESCAPE_RE =
+  /逃跑|逃走|逃脱|逃生|逃亡|遁走|遁逃|逃遁|逃离|逃掉|逃出|逃入|逃进|逃往|逃去|逃开|逃窜|逃过一劫|逃过了一劫|逃过此劫|逃过了这一劫|逃过一难|逃过了这一难|逃出生天|死里逃生|杀出重围|得以脱身|脱身而去|跑掉|撤走|撤离|遁入|遁出|遁离/;
+
+const NARRATIVE_ESCAPE_NEG_RE =
+  /(?:没能|未能|没有|无法|不曾|来不及|难以|不能|不得)(?:再|及时)?(?:逃跑|逃走|逃脱|逃生|逃离|逃出|逃掉|脱身|遁走)|逃不掉|逃不了|无路可逃|无处可逃|插翅难逃|在劫难逃/;
+
+const NARRATIVE_DEATH_STATE_RE =
+  /死亡|身故|身亡|已故|故去|亡故|已死|死去|死了|惨死|横死|战死|暴毙|毙命|丧命|殒命|陨落|坐化|身陨|气绝|断气|咽气|命丧|魂飞魄散|尸骨无存|香消玉殒|没了气息|没有了气息|停止了呼吸|生机断绝|生机全无/;
+
+const NARRATIVE_KILL_RE =
+  /杀死|斩杀|击杀|诛杀|杀害|杀掉|砍死|刺死|打死|灭杀|格杀|轰杀|镇杀|所杀/;
+
+const NARRATIVE_DEATH_NEG_RE =
+  /(?:未|没|没有|并未|不曾|尚未|未曾|不是|并非)(?:有|曾|被|遭)?(?:死亡|身故|身亡|死去|死|陨落|丧命)/;
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function namesInOrder(clause: string, names: string[]): string[] {
+  return names
+    .filter((x) => x.length >= 2 && clause.includes(x))
+    .sort((a, b) => clause.indexOf(a) - clause.indexOf(b));
+}
+
+/** 判断一个点名分句里，这个人是逃走了还是死了。 */
+function judgeNamedClause(clause: string, name: string, names: string[]): { escaped: boolean; died: boolean } {
+  const out = { escaped: false, died: false };
+  const escapedHere = NARRATIVE_ESCAPE_RE.test(clause) && !NARRATIVE_ESCAPE_NEG_RE.test(clause);
+  const negatedDeath = NARRATIVE_DEATH_NEG_RE.test(clause);
+  const stateDeath = NARRATIVE_DEATH_STATE_RE.test(clause) && !negatedDeath;
+  const kill = NARRATIVE_KILL_RE.test(clause) && !negatedDeath;
+  if (!stateDeath && !kill) {
+    out.escaped = escapedHere;
+    return out;
+  }
+
+  const n = escapeRegExp(name);
+  const killVerb = '(?:杀死|斩杀|击杀|诛杀|杀害|杀掉|砍死|刺死|打死|灭杀|格杀|轰杀|镇杀)';
+  // 本人是动手的一方：渊主斩杀了追兵 / 追兵被渊主斩杀
+  const isKiller =
+    new RegExp(n + '[^，。]{0,4}' + killVerb).test(clause) ||
+    new RegExp('被' + n + '[^，。]{0,4}' + killVerb).test(clause);
+  // 本人是被害的一方：斩杀了渊主 / 渊主被斩杀
+  const isVictim =
+    new RegExp(killVerb + '了?' + n).test(clause) ||
+    new RegExp(n + '[^，。]{0,8}被[^，。]{0,12}' + killVerb).test(clause) ||
+    new RegExp(n + '[^，。]{0,6}被[^，。]{0,8}所杀').test(clause);
+
+  if (isVictim) out.died = true;
+  else if (stateDeath && !isKiller) {
+    const others = names.filter((o) => o !== name && o.length >= 2 && clause.includes(o));
+    if (others.length === 0) out.died = true;
+    else {
+      const deathIdx = clause.search(NARRATIVE_DEATH_STATE_RE);
+      const dist = (who: string) => {
+        let best = Infinity;
+        let from = 0;
+        while (true) {
+          const i = clause.indexOf(who, from);
+          if (i < 0) break;
+          best = Math.min(best, Math.abs(i - deathIdx));
+          from = i + who.length;
+        }
+        return best;
+      };
+      out.died = dist(name) <= Math.min(...others.map(dist));
+    }
+  } else if (kill && !isKiller) {
+    // 有杀戮说法但分不清谁死：不认定这个人逃掉了
+    out.died = true;
+  }
+  if (escapedHere && !out.died) out.escaped = true;
+  return out;
+}
+
+/**
+ * 本回合正文是否明确写了这个已有人物逃走，并且没有写这个人死亡。
+ * 按人名就近判断；「你」或主角的死亡不算到同伴身上。
+ */
+export function narrativeShowsEscapedAlive(
+  narrative: string | undefined | null,
+  name: string,
+  knownNames: string[],
+  protagonistName?: string
+): boolean {
+  const story = typeof narrative === 'string' ? narrative : '';
+  const who = (name || '').trim();
+  if (!story || who.length < 2 || !story.includes(who)) return false;
+  const hero = (protagonistName || '').trim();
+  const names = Array.from(
+    new Set([who, ...knownNames.map((x) => (x || '').trim()), hero].filter((x) => x.length >= 2))
+  );
+  let escaped = false;
+  let died = false;
+  const sentences = story.split(/(?<=[。！？!?\n])/);
+  for (const sentence of sentences) {
+    if (!sentence.includes(who)) continue;
+    const clauses = sentence.split(/[，,；;、：:]/).map((c) => c.trim()).filter(Boolean);
+    let lastNamed: string[] = [];
+    for (const clause of clauses) {
+      const named = namesInOrder(clause, names);
+      if (named.length > 0) {
+        const jointEscape =
+          !named.includes(who) &&
+          lastNamed.includes(who) &&
+          /一同|一起|一道|二人|两人|两人|双双|结伴|同行/.test(clause) &&
+          NARRATIVE_ESCAPE_RE.test(clause) &&
+          !NARRATIVE_ESCAPE_NEG_RE.test(clause);
+        if (jointEscape) escaped = true;
+        lastNamed = named.includes(who) || jointEscape ? Array.from(new Set([...lastNamed, ...named])) : named;
+        if (!named.includes(who)) continue;
+        const v = judgeNamedClause(clause, who, names);
+        if (v.died) died = true;
+        if (v.escaped) escaped = true;
+        continue;
+      }
+      if (!lastNamed.includes(who)) continue;
+      const aboutHero = /你|主角/.test(clause) || (hero.length >= 2 && clause.includes(hero));
+      if (aboutHero) continue;
+      const deathHere =
+        (NARRATIVE_DEATH_STATE_RE.test(clause) ||
+          /被[^，。]{0,10}(?:杀死|斩杀|击杀|诛杀|杀害|所杀)/.test(clause)) &&
+        !NARRATIVE_DEATH_NEG_RE.test(clause);
+      const escapeHere = NARRATIVE_ESCAPE_RE.test(clause) && !NARRATIVE_ESCAPE_NEG_RE.test(clause);
+      if (deathHere) {
+        const reflexive = /自己|自身/.test(clause);
+        if (reflexive && lastNamed.length > 1) {
+          if (lastNamed[0] === who) died = true;
+        } else {
+          died = true;
+        }
+      } else if (escapeHere) {
+        escaped = true;
+      }
+    }
+  }
+  return escaped && !died;
 }
 
 const normName = (n: string) => n.replace(/[\s【】\[\]「」《》]/g, '').toLowerCase();
@@ -294,7 +463,7 @@ function readNpcOptional(raw: NpcUpdateInput, keys: string[], max: number): stri
 export function applyNpcUpdates(
   current: NpcProfile[] | undefined,
   updates: unknown,
-  ctx: { turnId: string; lifeNumber: number; skip?: boolean }
+  ctx: { turnId: string; lifeNumber: number; skip?: boolean; narrative?: string; protagonistName?: string }
 ): ApplyNpcUpdatesResult {
   const npcs: NpcProfile[] = Array.isArray(current)
     ? current.map((n) => ({
@@ -363,7 +532,27 @@ export function applyNpcUpdates(
         existing.personality = String(raw.personality).trim().slice(0, 60);
       }
       if (raw.status !== undefined && String(raw.status).trim()) {
-        existing.status = normalizeNpcStatus(raw.status);
+        const judged = classifyNpcStatus(raw.status);
+        if (judged === 'dead') {
+          const escapedAlive =
+            prevStatus !== 'dead' &&
+            narrativeShowsEscapedAlive(
+              ctx.narrative,
+              existing.name,
+              npcs.map((n) => n.name),
+              ctx.protagonistName
+            );
+          // 正文写明此人逃走且没写此人死亡时，不把活人改成身故
+          if (!escapedAlive) existing.status = 'dead';
+        } else if (judged === 'unknown') {
+          if (prevStatus !== 'dead') existing.status = 'unknown';
+        } else if (judged === 'alive') {
+          const rawText = String(raw.status).trim().toLowerCase();
+          const explicitAlive = ALIVE_STATUS_RE.test(rawText);
+          // 逃跑类说法不能让已经身故的人复活；明确写在世才恢复
+          if (prevStatus !== 'dead' || explicitAlive) existing.status = 'alive';
+        }
+        // 原文看不出生死时，保留原来的状态
       }
       if (raw.summary && String(raw.summary).trim()) {
         existing.summary = String(raw.summary).trim().slice(0, 220);

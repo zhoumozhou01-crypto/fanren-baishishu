@@ -9,7 +9,7 @@ import type {
 import { isCrossLifeEvolutionEnabled, requestAuxJsonCompletion } from './llmClient';
 import { effectiveVisibility } from './memoryDb';
 import { generateEraChronicleText, resolveWorldYear } from './chronicle';
-import { archivePastLifeAffinityForNewLife } from './npcBook';
+import { archivePastLifeAffinityForNewLife, classifyNpcStatus } from './npcBook';
 import { parseMapChanges, type CrossLifeMapChange } from './dynamicMap';
 
 export interface CrossLifeNpcFate {
@@ -313,10 +313,11 @@ function extractJsonObject(text: string): any {
 
 function normalizeNpcStatus(raw: unknown): NpcStatus | null {
   if (typeof raw !== 'string') return null;
+  const judged = classifyNpcStatus(raw);
+  if (judged) return judged;
   const v = raw.trim().toLowerCase();
-  if (v === 'alive' || v.includes('在世') || v.includes('活')) return 'alive';
-  if (v === 'dead' || v.includes('故') || v.includes('死') || v.includes('亡') || v.includes('陨')) return 'dead';
-  if (v === 'unknown' || v.includes('不明') || v.includes('失踪') || v.includes('下落')) return 'unknown';
+  if (v.includes('在世') || v.includes('活')) return 'alive';
+  if (v.includes('不明') || v.includes('失踪') || v.includes('下落')) return 'unknown';
   return null;
 }
 
