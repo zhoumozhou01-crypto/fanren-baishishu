@@ -51,7 +51,7 @@ export interface ImageGenConfig {
 }
 
 export type NarrativePerson = 'second' | 'third' | 'first';
-export type WritingStyle = 'plain' | 'classical';
+export type WritingStyle = 'plain' | 'classical' | 'free';
 export type StoryLength = 'brief' | 'short' | 'medium' | 'long';
 export type ThinkingMode = 'default' | 'off' | 'low' | 'high';
 export type BodyFontMode = 'serif' | 'sans';

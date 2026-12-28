@@ -122,6 +122,8 @@ export interface DynamicContextOptions {
   fateRoll?: FateRollResult | null;
   /** 后台增强开关；false 时不使用 AI 前情脉络，回退本地摘要。缺省视为开启 */
   backgroundEnhanceEnabled?: boolean;
+  /** 正文文风；free 时跳过本回合禁复读词与收尾避重。缺省按通俗/古风原样保留提醒 */
+  writingStyle?: WritingStyle;
 }
 
 export function buildDynamicContextBlock(
@@ -334,8 +336,9 @@ export function buildDynamicContextBlock(
   const worldYearLine = buildWorldYearContext(worldYear, save.eraChronicles, s.lifeNumber);
   const evolutionBlock = buildCrossLifeEvolutionOpeningBlock(save);
   const timeSkipReminder = buildPreviousTurnTimeSkipReminder(save);
-  const slopReminder = buildSlopReminder(save.messages);
-  const endingAvoidReminder = buildEndingAvoidReminder(save);
+  const freeWriting = normalizeWritingStyle(dynamicOptions?.writingStyle) === 'free';
+  const slopReminder = freeWriting ? '' : buildSlopReminder(save.messages);
+  const endingAvoidReminder = freeWriting ? '' : buildEndingAvoidReminder(save);
 
   // 历世最高境界：只读前世记录，不改存档。无法识别的境界跳过；没有任何可识别的前世境界时为 null
   const pastLifeRecords = Array.isArray(save.pastLives) ? save.pastLives : [];
@@ -652,7 +655,7 @@ ${(() => {
         : recent.action;
     return buildStyleRule(writingStyle, storyLength, turnAction, recent.narrative);
   })()}
-${buildDynamicContextBlock(save, memoryContext, dynamicOptions)}`;
+${buildDynamicContextBlock(save, memoryContext, { ...dynamicOptions, writingStyle })}`;
 }
 
 export function buildChatMessages(save: SaveSlot, maxTurns = 6): ChatMessage[] {
@@ -699,8 +702,12 @@ export function appendFormatReminder(
   return out;
 }
 
+/** 自由叙事 · 无束缚：只留极简叙事指引，不带通俗/古风的密文风禁令。 */
+export const FREE_STYLE_RULE_BLOCK =
+  '【自由叙事模式】用自然生动、有代入感的暗黑修仙小说笔法自由推进剧情（每回合正文约 600~1000 字），贴合玩家所选行动与人物性格顺势展开，不写战报腔或系统说明书腔；数值、物品与选项均交由末尾 <game_state> 处理。';
+
 export function normalizeWritingStyle(v: unknown): WritingStyle {
-  return v === 'classical' ? 'classical' : 'plain';
+  return v === 'free' ? 'free' : v === 'classical' ? 'classical' : 'plain';
 }
 
 /** 通俗大白话网文风铁律（默认，动态区，不改动静态世界书前缀） */
@@ -770,7 +777,13 @@ export function buildStyleRule(
   recentNarrative?: string
 ): string {
   const range = getStoryLengthRange(storyLength);
-  const base = normalizeWritingStyle(style) === 'classical' ? STYLE_RULE_BLOCK : PLAIN_STYLE_RULE_BLOCK;
+  const normalizedStyle = normalizeWritingStyle(style);
+  const base =
+    normalizedStyle === 'free'
+      ? FREE_STYLE_RULE_BLOCK
+      : normalizedStyle === 'classical'
+        ? STYLE_RULE_BLOCK
+        : PLAIN_STYLE_RULE_BLOCK;
   const text = base.replace(/600~1000/g, range);
   const note = briefLengthNote(storyLength);
   let body = note ? text + '\n' + note : text;

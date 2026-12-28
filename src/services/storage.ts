@@ -170,7 +170,10 @@ export function loadApiConfig(): ApiConfig {
         parsed?.narrativePerson === 'third' || parsed?.narrativePerson === 'first'
           ? parsed.narrativePerson
           : 'second',
-      writingStyle: parsed?.writingStyle === 'classical' ? 'classical' : 'plain',
+      writingStyle:
+        parsed?.writingStyle === 'free' || parsed?.writingStyle === 'classical'
+          ? parsed.writingStyle
+          : 'plain',
       storyLength:
         parsed?.storyLength === 'brief' || parsed?.storyLength === 'short' || parsed?.storyLength === 'long'
           ? parsed.storyLength

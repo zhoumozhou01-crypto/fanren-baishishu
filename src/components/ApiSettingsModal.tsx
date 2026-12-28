@@ -94,7 +94,10 @@ function hydrateConfig(config: ApiConfig): ApiConfig {
         ? config.narrativePerson
         : 'second',
     ...config,
-    writingStyle: config.writingStyle === 'classical' ? 'classical' : 'plain',
+    writingStyle:
+      config.writingStyle === 'free' || config.writingStyle === 'classical'
+        ? config.writingStyle
+        : 'plain',
     storyLength: config.storyLength === 'brief' || config.storyLength === 'short' || config.storyLength === 'long' ? config.storyLength : 'medium',
     disableStreaming: Boolean(config.disableStreaming),
     thinkingMode:
@@ -1664,12 +1667,13 @@ export const ApiSettingsModal: React.FC<Props> = ({ open, initialSection = null,
               role="radiogroup"
               aria-label="正文文风"
               data-testid="writing-style-group"
-              className="grid grid-cols-2 gap-1.5"
+              className="grid grid-cols-3 gap-1.5"
             >
               {(
                 [
-                  { id: 'plain', label: '通俗大白话（推荐）', sub: '一眼看懂，直接讲透' },
-                  { id: 'classical', label: '典雅古风', sub: '白描冷峻仙侠风' },
+                  { id: 'plain', label: '通俗白话', sub: '清晰直白' },
+                  { id: 'classical', label: '典雅古风', sub: '冷峻白描' },
+                  { id: 'free', label: '自由叙事', sub: '无束缚·省流' },
                 ] as const
               ).map((opt) => {
                 const active = (draft.writingStyle ?? 'plain') === opt.id;
