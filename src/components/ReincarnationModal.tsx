@@ -259,7 +259,7 @@ export const ReincarnationModal: React.FC<Props> = ({
               <div className="text-[var(--accent-jade)] font-semibold break-words">
                 本世结算获得：+{settlement.pointsEarned} 轮回点数（总计 {basePoints} 点）
               </div>
-              {judging && settlement.judgedByAi !== true && (
+              {judging && (
                 <div
                   data-testid="settlement-judging"
                   className="text-[11px] text-[var(--text-muted)] animate-pulse break-words"
@@ -267,17 +267,17 @@ export const ReincarnationModal: React.FC<Props> = ({
                   百世书正在核定本世功过与点数…
                 </div>
               )}
-              {!judging && !settlement.judgedByAi && judgeAvailable && onRetrySettlementJudge && (
+              {!judging && judgeAvailable && onRetrySettlementJudge && (
                 <button
                   type="button"
                   data-testid="settlement-judge-retry"
                   onClick={() => onRetrySettlementJudge()}
                   className="mt-1 inline-flex max-w-full items-center gap-1 rounded-lg border border-[var(--accent-gold-border)] bg-[var(--accent-gold-soft)] px-2 py-0.5 text-[11px] font-sans-ui text-[var(--accent-gold)] leading-snug break-words active:scale-[0.98] transition"
                 >
-                  <span className="min-w-0">✨ 重新请天道核定功过</span>
+                  <span className="min-w-0">{settlement.judgedByAi === true ? '重新核定功过' : '✨ 重新请天道核定功过'}</span>
                 </button>
               )}
-              {!judging && judgeFailureReason && settlement.judgedByAi !== true && (
+              {!judging && judgeFailureReason && (
                 <div
                   data-testid="settlement-judge-failure"
                   className="text-[11px] leading-relaxed text-[var(--text-muted)] break-words"

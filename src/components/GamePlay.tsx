@@ -1891,7 +1891,8 @@ export const GamePlay: React.FC<Props> = ({
     const start = saveLatestRef.current;
     if (!start || !start.pendingSettlement) return;
     const base = start.pendingSettlement;
-    if (base.judgedByAi === true) return;
+    // 自动核算在已经核定成功后不再调用；玩家手动点「重新核定」时，即使已经核定过也继续
+    if (!manual && base.judgedByAi === true) return;
     // 自动核算仍是每世只触发一次；手动重试可以在已经尝试过、但尚未核定成功时再请一次
     if (!manual && base.judgeAttempted === true) return;
     if (!isSettlementJudgeAvailable(apiConfig)) {
@@ -1938,7 +1939,9 @@ export const GamePlay: React.FC<Props> = ({
       const judged = outcome.settlement;
       const latest = saveLatestRef.current;
       if (!stillSameSettlement(latest) || !latest?.pendingSettlement) return;
-      if (latest.pendingSettlement.judgedByAi === true) return;
+      // 自动核算：若等待期间已经核定成功，丢弃这次结果，避免覆盖。
+      // 手动重新核定：成功后用新结果整份替换旧结算，点数按新明细重算，不会叠加上去。
+      if (!manual && latest.pendingSettlement.judgedByAi === true) return;
       if (!judged) {
         if (manual && mountedRef.current) {
           setSettlementJudgeFailure(outcome.failureReason || '返回格式异常');
@@ -3190,7 +3193,7 @@ export const GamePlay: React.FC<Props> = ({
           open={settlementModalOpen}
           state={save.state}
           settlement={save.pendingSettlement}
-          judging={settlementJudging && save.pendingSettlement.judgedByAi !== true}
+          judging={settlementJudging}
           judgeAvailable={isSettlementJudgeAvailable(apiConfig)}
           onRetrySettlementJudge={retrySettlementJudge}
           judgeFailureReason={settlementJudgeFailure}

@@ -196,7 +196,102 @@ const JUDGE_SYSTEM_PROMPT =
   '5. 秘境与奇遇：探险地古墓、破解上古秘辛、收得异宝 +20~80。' +
   '6. 壮举与道心：救下众人、守城护民、越级斩魔、逆天改命、改变一方格局或坚守道心至死不悔 +30~150，按实际影响大小客观给分。' +
   '反刷分铁律：若本世极短（仅 1~2 回合便刻意寻死自杀、毫无作为），总评必须给「凡庸」，全部点数合计严格限制在 0~10 点。' +
+  '严格按六维基准大方核定，刷新历史最高境界至金身/法相/逆天三境时境界项须落在 200~400 点，严禁克扣压低应得点数。' +
   '只依据给出的生平材料，不得编造材料中没有的事迹。';
+
+/** 本世终局境界对应的境界突破全额保底（对照世界书六维基准的下限） */
+function realmBaseFloor(rank: number): number {
+  if (rank >= 30) return 1000; // 仙人境
+  if (rank >= 25) return 750; // 羽化六至十重
+  if (rank >= 20) return 500; // 羽化一至五重
+  if (rank >= 17) return 320; // 通灵十重·逆天三境（知命/信命/改命）
+  if (rank === 16) return 260; // 通灵九重·法相
+  if (rank === 15) return 200; // 通灵八重·金身
+  if (rank === 14) return 140; // 通灵七重·金丹
+  if (rank === 13) return 90; // 通灵六重·灵台
+  if (rank >= 11) return 65; // 通灵四至五重
+  if (rank >= 8) return 40; // 通灵一至三重
+  if (rank >= 3) return 15; // 一流至大先天
+  return 0; // 凡人/三流/二流或无法识别
+}
+
+/**
+ * 境界突破保底下限：按本世终局境界给基准下限；
+ * 若有前世且本世没有刷新历世最高境界，则折半，避免重复旧境界刷分。
+ */
+export function computeRealmPointsFloor(save: SaveSlot): number {
+  const rank = realmRank(save.state?.realm);
+  const baseFloor = realmBaseFloor(rank);
+  if (baseFloor <= 0) return 0;
+  let pastMaxRank = -1;
+  for (const p of save.pastLives ?? []) {
+    const r = realmRank(p?.finalRealm);
+    if (r > pastMaxRank) pastMaxRank = r;
+  }
+  if (pastMaxRank >= 0 && rank <= pastMaxRank) return Math.floor(baseFloor * 0.5);
+  return baseFloor;
+}
+
+export const FEAT_HARBINGER_FLOOR = 80;
+
+function dimensionIndex(items: SettlementPointBreakdownItem[], name: string): number {
+  return items.findIndex((it) => it && dimensionCap(it.dimension || '').name === name);
+}
+
+function dimensionSum(items: SettlementPointBreakdownItem[], name: string): number {
+  return items.reduce(
+    (a, it) => (it && dimensionCap(it.dimension || '').name === name ? a + (Number.isFinite(it.points) ? it.points : 0) : a),
+    0
+  );
+}
+
+/** 把某一维度抬到 floor：已有该项则补足差额，没有则补一条 */
+function raiseDimension(
+  items: SettlementPointBreakdownItem[],
+  name: string,
+  floor: number,
+  deed: string
+): SettlementPointBreakdownItem[] {
+  if (floor <= 0) return items;
+  const idx = dimensionIndex(items, name);
+  if (idx < 0) return [...items, { dimension: name, deed: clip(deed, 60), points: floor }];
+  const sum = dimensionSum(items, name);
+  if (sum >= floor) return items;
+  const next = items.map((it) => ({ ...it }));
+  next[idx].points += floor - sum;
+  return next;
+}
+
+const HARBINGER_TEXT_RE = /劫子|羽化/;
+
+/** 本世是否曾为大劫劫子，或死因/总结写到劫子、羽化（如硬撼羽化级强者） */
+export function isHarbingerOrFacedAscended(
+  save: SaveSlot,
+  texts: (string | undefined | null)[] = []
+): boolean {
+  if (save.activeCalamity && save.activeCalamity.protagonistRole === 'harbinger') return true;
+  return texts.some((t) => typeof t === 'string' && HARBINGER_TEXT_RE.test(t));
+}
+
+/**
+ * 代码保底：境界突破不低于境界保底；劫子/硬撼羽化时壮举与道心不低于 80。
+ * 调用方必须先排除反刷分短世（shortFarm），本函数不自行判断。
+ */
+export function applySettlementFloors(
+  items: SettlementPointBreakdownItem[],
+  save: SaveSlot,
+  texts: (string | undefined | null)[] = []
+): SettlementPointBreakdownItem[] {
+  let next = items.map((it) => ({ ...it }));
+  const realmFloor = computeRealmPointsFloor(save);
+  if (realmFloor > 0) {
+    next = raiseDimension(next, '境界突破', realmFloor, '本世修至' + (save.state?.realm ?? ''));
+  }
+  if (isHarbingerOrFacedAscended(save, texts)) {
+    next = raiseDimension(next, '壮举与道心', FEAT_HARBINGER_FLOOR, '本世身为大劫劫子或硬撼羽化强者');
+  }
+  return next;
+}
 
 export interface JudgeLifeSettlementParams {
   save: SaveSlot;
@@ -302,6 +397,18 @@ export async function judgeLifeSettlementWithAI(params: JudgeLifeSettlementParam
     }
     if (items.length === 0) return { settlement: null, failureReason: '返回格式异常' };
 
+    const aiSummary = clip(raw.summary, 300);
+    const aiCause = clip(raw.causeOfDeath, 80);
+    // 代码保底：反刷分短世绝不抬升
+    if (!shortFarm) {
+      items = applySettlementFloors(items, save, [
+        baseSettlement.causeOfDeath,
+        baseSettlement.summary,
+        aiCause,
+        aiSummary,
+      ]);
+    }
+
     items = scaleDown(items, SETTLEMENT_MAX_POINTS);
     let rating: RatingGrade =
       typeof raw.rating === 'string' && VALID_RATINGS.includes(raw.rating.trim() as RatingGrade)
@@ -316,8 +423,8 @@ export async function judgeLifeSettlementWithAI(params: JudgeLifeSettlementParam
     const highlights = Array.isArray(raw.highlightEvents)
       ? raw.highlightEvents.map((h) => clip(h, 40)).filter(Boolean).slice(0, 6)
       : [];
-    const summary = clip(raw.summary, 300);
-    const cause = clip(raw.causeOfDeath, 80);
+    const summary = aiSummary;
+    const cause = aiCause;
 
     return {
       settlement: {
