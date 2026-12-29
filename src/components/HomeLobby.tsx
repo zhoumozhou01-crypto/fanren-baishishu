@@ -284,6 +284,7 @@ export const HomeLobby: React.FC<Props> = ({
   const handleGenerateOneCode = async (slot: SaveSlot) => {
     if (codeBusyId) return;
     setCodeBusyId(slot.id);
+    setImportMsg(null);
     setCodeCopyMsg('');
     setCodeCopied(false);
     try {
@@ -302,6 +303,7 @@ export const HomeLobby: React.FC<Props> = ({
   const handleGenerateAllCodes = async () => {
     if (codeBusyId || saves.length === 0) return;
     setCodeBusyId('__all__');
+    setImportMsg(null);
     setCodeCopyMsg('');
     setCodeCopied(false);
     try {
@@ -802,7 +804,7 @@ export const HomeLobby: React.FC<Props> = ({
           onClick={() => setCodeResult(null)}
         >
           <div
-            className="w-full max-w-[358px] rounded-2xl border border-[var(--accent-gold-border)] bg-[var(--bg-surface)] p-3 text-[var(--text-primary)] shadow-lg"
+            className="w-full max-w-[358px] max-h-[calc(100dvh-24px)] overflow-y-auto overflow-x-hidden rounded-2xl border border-[var(--accent-gold-border)] bg-[var(--bg-surface)] p-3 text-[var(--text-primary)] shadow-lg"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2 mb-2">
@@ -818,7 +820,11 @@ export const HomeLobby: React.FC<Props> = ({
             </div>
             <div
               data-testid="save-code-value"
-              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3 py-3 text-center font-mono text-2xl tracking-wider break-all"
+              className={
+                codeResult.code.length > 24
+                  ? 'max-h-[36dvh] overflow-y-auto overflow-x-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3 py-3 text-left font-mono text-xs leading-relaxed break-all [overflow-wrap:anywhere]'
+                  : 'rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3 py-3 text-center font-mono text-2xl tracking-wider break-all'
+              }
             >
               {codeResult.code}
             </div>

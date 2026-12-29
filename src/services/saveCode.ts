@@ -186,6 +186,102 @@ async function uploadPasteRs(json: string): Promise<string> {
   return 'P1-' + assertKey(id);
 }
 
+const CHUNK_CHARS = 35000;
+const CHUNK_GAP_MS = 1100;
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const step = 0x2000;
+  for (let i = 0; i < bytes.length; i += step) {
+    const slice = bytes.subarray(i, i + step);
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(text: string): Uint8Array {
+  const cleaned = text.replace(/\s+/g, '');
+  const binary = atob(cleaned);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+async function gzipText(text: string): Promise<Uint8Array> {
+  const stream = new Blob([new TextEncoder().encode(text)]).stream().pipeThrough(new CompressionStream('gzip'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+async function gunzipToText(bytes: Uint8Array): Promise<string> {
+  if (typeof DecompressionStream !== 'function') {
+    throw new Error('当前设备不支持解开这个存档码，请更新系统后再试');
+  }
+  const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return await new Response(stream).text();
+}
+
+function splitChunks(text: string): string[] {
+  const chunks: string[] = [];
+  for (let i = 0; i < text.length; i += CHUNK_CHARS) chunks.push(text.slice(i, i + CHUNK_CHARS));
+  return chunks.length ? chunks : [''];
+}
+
+/** 上传一段分片到 dpaste，返回分片编号。 */
+async function uploadDpasteChunk(content: string): Promise<string> {
+  const body = new URLSearchParams();
+  body.set('content', content);
+  body.set('expiry_days', '30');
+  body.set('syntax', 'text');
+  const res = await fetchWithRetry('https://dpaste.com/api/v2/', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'User-Agent': 'fanren-baishishu-save-code',
+    },
+    body: body.toString(),
+  });
+  if (!res.ok) throw new Error('dpaste chunk upload failed');
+  const text = (await res.text()).trim();
+  const location = res.headers.get('location') || text;
+  const match = location.match(/dpaste\.com\/([A-Za-z0-9]+)/i) || text.match(/dpaste\.com\/([A-Za-z0-9]+)/i);
+  const id = match?.[1] || (/^[A-Za-z0-9]+$/.test(text) ? text : '');
+  if (!id || !/^[A-Za-z0-9]{4,80}$/.test(id)) throw new Error('dpaste id missing');
+  return id;
+}
+
+/**
+ * 所有短码通道都失败时的兜底：先 gzip 压缩再转 base64（设备不支持压缩时直接把原文转 base64），
+ * 按每段最多 35000 字切开，逐段存到 dpaste，段与段之间稍等以避开频率限制。
+ * 压缩的码以 D2- 开头，未压缩的以 D3- 开头，各段编号用下划线连接。
+ */
+async function uploadChunkedFallback(json: string): Promise<SaveCodeUploadResult> {
+  const bytes = utf8Bytes(json);
+  let prefix: 'D2' | 'D3' = 'D3';
+  let encoded: string;
+  if (typeof CompressionStream === 'function') {
+    try {
+      encoded = bytesToBase64(await gzipText(json));
+      prefix = 'D2';
+    } catch {
+      encoded = bytesToBase64(new TextEncoder().encode(json));
+      prefix = 'D3';
+    }
+  } else {
+    encoded = bytesToBase64(new TextEncoder().encode(json));
+  }
+  const chunks = splitChunks(encoded);
+  const ids: string[] = [];
+  for (let i = 0; i < chunks.length; i += 1) {
+    if (i > 0) await sleep(CHUNK_GAP_MS);
+    ids.push(await uploadDpasteChunk(chunks[i]));
+  }
+  return {
+    code: prefix + '-' + ids.join('_'),
+    provider: prefix === 'D2' ? 'dpaste-gzip-chunks' : 'dpaste-plain-chunks',
+    bytes,
+  };
+}
+
 async function uploadJsonAsCode(json: string): Promise<SaveCodeUploadResult> {
   const bytes = utf8Bytes(json);
   const attempts: Array<{ provider: string; run: () => Promise<string> }> = [
@@ -202,7 +298,12 @@ async function uploadJsonAsCode(json: string): Promise<SaveCodeUploadResult> {
       // 当前通道失败或超时，换下一个免费通道
     }
   }
-  throw new Error('存档码生成失败：云端暂时连不上，请稍后再试');
+  // 短码通道都不可用（例如存档太大被拒收）时，改用分段存档码
+  try {
+    return await uploadChunkedFallback(json);
+  } catch {
+    throw new Error('存档码生成失败：云端暂时连不上，请稍后再试');
+  }
 }
 
 export async function uploadSaveAsCode(
@@ -218,12 +319,46 @@ export async function uploadAllSavesAsCode(entries: SaveBundleEntry[]): Promise<
   return uploadJsonAsCode(buildAllSavesCodePayload(entries));
 }
 
-function parseCode(raw: string): { prefix: CodePrefix; key: string } {
+type ParsedCode =
+  | { prefix: CodePrefix; key: string }
+  | { prefix: 'D2' | 'D3'; ids: string[] };
+
+function parseCode(raw: string): ParsedCode {
   const text = String(raw ?? '').trim().replace(/\s+/g, '');
+  const chunked = text.match(/^(D2|D3)-([A-Za-z0-9_]+)$/i);
+  if (chunked) {
+    const ids = chunked[2].split('_');
+    if (!ids.length || ids.some((id) => !/^[A-Za-z0-9]{4,80}$/.test(id))) {
+      throw new Error('存档码格式有误');
+    }
+    return { prefix: chunked[1].toUpperCase() as 'D2' | 'D3', ids };
+  }
   const match = text.match(/^(B1|D1|P1|S1)-([A-Za-z0-9_-]+)$/i);
   if (!match) throw new Error('存档码格式有误');
   const prefix = match[1].toUpperCase() as CodePrefix;
   return { prefix, key: assertKey(match[2]) };
+}
+
+async function downloadChunkedText(prefix: 'D2' | 'D3', ids: string[]): Promise<string> {
+  const parts: string[] = [];
+  for (let i = 0; i < ids.length; i += 1) {
+    if (i > 0) await sleep(CHUNK_GAP_MS);
+    const piece = await downloadText('https://dpaste.com/' + encodeURIComponent(ids[i]) + '.txt');
+    parts.push(piece.replace(/\s+/g, ''));
+  }
+  let bytes: Uint8Array;
+  try {
+    bytes = base64ToBytes(parts.join(''));
+  } catch {
+    throw new Error('存档码内容不完整，请重新复制完整存档码');
+  }
+  if (prefix === 'D3') return new TextDecoder().decode(bytes);
+  try {
+    return await gunzipToText(bytes);
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('不支持解开')) throw err;
+    throw new Error('存档码内容不完整，请重新复制完整存档码');
+  }
 }
 
 function looksLikeSavePayload(value: unknown): boolean {
@@ -252,14 +387,18 @@ async function downloadText(url: string): Promise<string> {
 export async function fetchSaveByCode(code: string): Promise<unknown> {
   const parsedCode = parseCode(code);
   let text = '';
-  if (parsedCode.prefix === 'B1') {
-    text = await downloadText('https://bytebin.lucko.me/' + encodeURIComponent(parsedCode.key));
-  } else if (parsedCode.prefix === 'D1') {
-    text = await downloadText('https://dpaste.com/' + encodeURIComponent(parsedCode.key) + '.txt');
-  } else if (parsedCode.prefix === 'S1') {
-    text = await downloadText('https://api.pastes.dev/' + encodeURIComponent(parsedCode.key));
-  } else {
-    text = await downloadText('https://paste.rs/' + encodeURIComponent(parsedCode.key));
+  if (parsedCode.prefix === 'D2' || parsedCode.prefix === 'D3') {
+    text = await downloadChunkedText(parsedCode.prefix, parsedCode.ids);
+  } else if ('key' in parsedCode) {
+    if (parsedCode.prefix === 'B1') {
+      text = await downloadText('https://bytebin.lucko.me/' + encodeURIComponent(parsedCode.key));
+    } else if (parsedCode.prefix === 'D1') {
+      text = await downloadText('https://dpaste.com/' + encodeURIComponent(parsedCode.key) + '.txt');
+    } else if (parsedCode.prefix === 'S1') {
+      text = await downloadText('https://api.pastes.dev/' + encodeURIComponent(parsedCode.key));
+    } else {
+      text = await downloadText('https://paste.rs/' + encodeURIComponent(parsedCode.key));
+    }
   }
   let parsed: unknown;
   try {
