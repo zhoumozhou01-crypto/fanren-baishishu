@@ -693,12 +693,18 @@ export function appendFormatReminder(
     `（文末必须输出合法 JSON 的 <game_state>...</game_state>，不要用代码块包裹。3~4 个行动选项只写在 choices 里，严禁在剧情正文里写出选项列表。\n` +
     `${shortPersonRule(narrativePerson, gender)}正文约 ${range} 字。${briefNote}` +
     `\n同一反派或查案抓内鬼线一旦头目伏诛或已连演 2~3 回合，严禁再靠「灭口、失踪狱卒/杂役、还有幕后黑手」无限续杯，必须干脆大收官并切入全新剧情方向。` +
+    '\n玩家输入均代表主角当场的行动或对在场人物说的话（不是向旁白提问，也不是把决定权交给模型）；若玩家只是发问、试探或征求意见（如「你打算怎么做」），须写主角向在场人物开口发问及对方的回应，严禁替主角越权拍板、跳过交涉或擅自代打后续大动作。' +
     `${extraReminder ? '\n' + extraReminder : ''}` +
     '\n本回合服药、耗符、送出或损毁的随身物务必写入 removeSkills（数量减少用同名更新）；经历数月或半年时 ageDelta 可填 0.25 或 0.5，勿填 0 吞掉时间。）';
   const out = messages.map((m) => ({ ...m }));
   const last = out[out.length - 1];
   if (last && last.role === 'user') {
-    last.content = `${last.content}\n\n${reminder}`;
+    const isOpeningInstruction =
+      last.content.startsWith('【启卷入世】') || /^【第\s*\d+\s*世重开】/.test(last.content);
+    const currentContent = isOpeningInstruction
+      ? last.content
+      : `【主角本回合的行动或对在场人物的发言】\n${last.content}`;
+    last.content = `${currentContent}\n\n${reminder}`;
     return out;
   }
   out.push({ role: 'user', content: reminder });
